@@ -11,6 +11,7 @@ x-db: &db
 x-api: &api
   image: crat-home-api:local
   environment:
+    CRAT_ARTIFACT_ROOT: /var/lib/crat/artifacts
     CRAT_DATABASE_URL: postgresql+psycopg://crat:${CRAT_PASSWORD:?missing}@crat-db:5432/crat
   networks: [crat]
 
@@ -56,6 +57,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/api.Dockerfile
+    volumes: [crat-artifacts:/var/lib/crat/artifacts]
     restart: unless-stopped
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -109,6 +111,7 @@ networks:
   crat: {}
   lms: {}
 volumes:
+  crat-artifacts: {}
   crat-db: {}
   moodle-db: {}
   moodle-data: {}
