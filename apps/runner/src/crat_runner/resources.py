@@ -11,6 +11,7 @@ from crat_contracts.ipc import SOURCE_LIMIT, Prepare
 from crat_scenario import ParsedScenario, parse_scenario
 from crat_scenario.check_hardware import parse_document
 from crat_scenario.hardware import get_platform
+from crat_scenario.image import MAX_FIRMWARE_BYTES, image_error
 
 from .steps import validate_subset
 
@@ -40,6 +41,7 @@ class RunFiles:
         lab = parse_scenario(self.scenario.decode())
         profile = parse_document(self.profile.decode(), HardwareProfile)
         bindings = _bindings(lab, profile, assignment.profile.version, len(self.firmware))
+        _check_image(lab, self.firmware)
         return Prepare(
             kind="prepare",
             scenario=assignment.scenario,
@@ -58,14 +60,17 @@ class RunFiles:
         (directory / "firmware.bin").write_bytes(self.firmware)
 
 
+def _check_image(lab: ParsedScenario, firmware: bytes) -> None:
+    reason = image_error(firmware, get_platform(lab.model.target.platform))
+    if reason:
+        raise ValueError(reason)
+
+
 def _bindings(
     lab: ParsedScenario, profile: HardwareProfile, version: int, size: int
 ) -> tuple[JournalBinding, ...]:
     validate_subset(lab.model)
-    if (
-        profile.version != version
-        or not 0 < size <= get_platform(lab.model.target.platform).flash.size_bytes
-    ):
+    if profile.version != version or not 0 < size <= MAX_FIRMWARE_BYTES:
         raise ValueError("Wrong profile version or firmware size")
     return tuple(JournalBinding(**asdict(b)) for b in lab.check_profile(profile))
 
@@ -81,4 +86,5 @@ def load_resources(request: Prepare) -> tuple[ParsedScenario, HardwareProfile, b
         raise ValueError("Different instrument bindings")
     image = _read("firmware.bin", request.firmware_bytes)
     _check(image, request.firmware_bytes, request.firmware_sha256)
+    _check_image(lab, image)
     return lab, profile, image

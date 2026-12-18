@@ -83,9 +83,14 @@ class VirtualInstrument:
 class VirtualProgrammer(VirtualInstrument):
     def __init__(self, dut: VirtualDut, name: str, platform: Platform):
         super().__init__(dut, name, "virtual.jlink", frozenset({"flash", "reset"}))
+        self._target = platform.id
         self._base = platform.flash.start
         self._flash = bytearray(b"\xff" * platform.flash.size_bytes)
         self.ram = bytearray(platform.sram.size_bytes)
+
+    def identify_target(self) -> str:
+        self.check_operation("identify")
+        return self._target
 
     @property
     def flash_contents(self) -> bytes:
