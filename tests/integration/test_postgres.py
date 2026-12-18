@@ -711,6 +711,11 @@ def test_staff_http_access(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> N
         assert "manage_benches" in listed["items"][0]["permissions"]
         next_url = labs + "?cursor=" + cursor
         assert a.get(next_url).status_code == 400
+        # Cursor context belongs to the user, not the session that issued it.
+        assert t.post(prefix + "/logout", headers=headers(staff_session)).status_code == 200
+        t.cookies.clear()
+        enter(t, teacher)
+        assert t.get(next_url).status_code == 200
         other_lab = t.get(next_url).json()["items"][0]
         assert "grade" in other_lab["permissions"]
         assert "manage_benches" not in other_lab["permissions"]
@@ -733,6 +738,17 @@ def test_staff_http_access(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> N
                 == 3
             )
         assert t.get(labs).status_code == 401
+        assert root.user is not None
+        own = lab_b + "/members/" + str(root.user.id)
+        demote = grant | {"expected_revision": 1}
+        for roles in ([], ["teacher"]):
+            denied = a.put(own, json=demote | {"roles": roles}, headers=headers(root))
+            assert denied.status_code == 409 and denied.json()["code"] == "last_lab_admin"
+        assert a.get(lab_b + "/members").status_code == 200
+        promote = demote | {"roles": ["admin"]}
+        assert a.put(lab_b + target, json=promote, headers=headers(root)).status_code == 200
+        assert a.put(own, json=demote, headers=headers(root)).status_code == 200
+        assert a.get(lab_b + "/members").status_code == 403
         signed_out = a.post(prefix + "/logout", headers=headers(root))
         assert signed_out.json()["user"] is None
         assert signed_out.json()["csrf_token"] != root.csrf_token

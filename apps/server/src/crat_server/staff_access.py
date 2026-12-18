@@ -1,6 +1,8 @@
 """K5 routes backed by PostgreSQL, independent from the UI demonstration fixtures."""
 
-import hmac
+import os
+import secrets
+from functools import cache
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -8,7 +10,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import Connection, text
 
 from crat_contracts import staff
-from crat_contracts.rest import API_PREFIX, SESSION_COOKIE, ErrorResponse, PageQuery
+from crat_contracts.rest import API_PREFIX, ErrorResponse, PageQuery
 
 from .authorization import Principal
 from .idempotency import command_key, execute_once
@@ -87,10 +89,21 @@ def require(db: Connection, actor: Principal, lab: UUID, permission: staff.Permi
         raise ApiProblem(403, "forbidden")
 
 
+@cache
+def _cursor_secret() -> bytes:
+    # Local single-process development. Deployments can share a stable private key.
+    key = os.getenv("CRAT_CURSOR_KEY")
+    if not key:
+        return secrets.token_bytes(32)
+    if len(key.encode()) < 32:
+        raise RuntimeError("CRAT_CURSOR_KEY must contain at least 32 bytes")
+    return key.encode()
+
+
 def _page(
-    request: Request, actor: Principal, query: PageQuery, lab: UUID | None
+    actor: Principal, query: PageQuery, lab: UUID | None
 ) -> tuple[Pagination, dict[str, object]]:
-    key = hmac.digest(request.cookies[SESSION_COOKIE].encode(), b"crat:pagination", "sha256")
+    key = _cursor_secret()
     page = Pagination(key, actor, "listMembers" if lab else "listLaboratories", {"lab": str(lab)})
     after = page.after(query)
     return page, {
@@ -106,7 +119,7 @@ def _page(
 def laboratories(request: Request, query: Annotated[PageQuery, Query()]) -> staff.LaboratoryPage:
     with staff_engine().begin() as db:
         actor = authenticate(db, request)
-        page, params = _page(request, actor, query, None)
+        page, params = _page(actor, query, None)
         rows = (
             db.execute(
                 text("""
@@ -237,7 +250,7 @@ def members(request: Request, lab: UUID, query: Annotated[PageQuery, Query()]) -
     with staff_engine().begin() as db:
         actor = authenticate(db, request)
         require(db, actor, lab, "manage_members")
-        page, params = _page(request, actor, query, lab)
+        page, params = _page(actor, query, lab)
         rows = (
             db.execute(
                 text("""
@@ -294,6 +307,12 @@ def set_roles(request: Request, lab: UUID, id: UUID, body: staff.SetRoles) -> st
             revision = db.scalar(text(sql), params)
             if not revision:
                 raise ApiProblem(409, "revision_conflict")
+            # The per-lab lock above serializes even simultaneous demotions.
+            if "admin" not in body.roles and not db.scalar(
+                text("SELECT 1 FROM lab_members WHERE lab_id=:lab AND 'admin'=ANY(roles) LIMIT 1"),
+                {"lab": lab},
+            ):
+                raise ApiProblem(409, "last_lab_admin")
             audit(db, actor, lab, "setMemberRoles", id, body.reason)
             return staff.Member(
                 schema_version="1.0", staff_id=id, name=name, revision=revision, roles=body.roles
