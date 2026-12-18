@@ -92,8 +92,14 @@ export function createStaffClient(send: typeof fetch = fetch) {
       body: payload,
     });
     if (!response.ok) {
-      if (response.status === 401 && sent === epoch) csrf = undefined;
-      throw new StaffError(response.status, await response.json());
+      const problem: Schema["ErrorResponse"] = await response.json();
+      if (!sessionChange && sent === epoch && (response.status === 401 || problem.code === "csrf_failed")) {
+        // A failed read can also invalidate the previous CSRF token. Refresh
+        // the session only; the caller decides whether to retry the operation.
+        csrf = undefined;
+        await request("getSession", {});
+      }
+      throw new StaffError(response.status, problem);
     }
     if (binary) {
       const file = await response.blob();
