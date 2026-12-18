@@ -36,11 +36,32 @@ final class outbox {
             array_values($rows));
     }
 
+    /** One head per pair per pass. A blocked or deferred head holds back its own successors only. */
+    public static function drain(callable $send): array {
+        global $DB;
+        $sql = "SELECT q.id, q.assignmentid, q.userid
+                  FROM {local_cratprobe_queue} q
+                 WHERE q.attemptuuid IS NULL AND q.blocked IS NULL AND q.nexttry <= ?
+                   AND NOT EXISTS (
+                       SELECT 1 FROM {local_cratprobe_queue} older
+                        WHERE older.assignmentid = q.assignmentid AND older.userid = q.userid
+                          AND older.attemptuuid IS NULL
+                          AND (older.submittedat < q.submittedat OR
+                              (older.submittedat = q.submittedat AND older.id < q.id)))
+              ORDER BY q.nexttry, q.submittedat, q.id";
+        $counts = [];
+        foreach ($DB->get_records_sql($sql, [time()], 0, 10) as $pair) {
+            $status = self::dispatch((int)$pair->assignmentid, (int)$pair->userid, $send, true);
+            $counts[$status] = ($counts[$status] ?? 0) + 1;
+        }
+        return $counts;
+    }
+
     /**
      * One call attempts the oldest unconfirmed delivery. A transient exception or a lost reply
      * leaves it pending. A conflict requires a human decision before this pair can advance.
      */
-    public static function dispatch(int $assignment, int $student, callable $send): string {
+    public static function dispatch(int $assignment, int $student, callable $send, bool $scheduled = false): string {
         global $DB;
         $factory = \core\lock\lock_config::get_lock_factory('local_cratprobe');
         $lock = $factory->get_lock("local_cratprobe_{$assignment}_{$student}", 0);
@@ -58,27 +79,45 @@ final class outbox {
             if ($row->blocked !== null) {
                 return 'blocked';
             }
-            $item = json_decode($row->payload, true, 512, JSON_THROW_ON_ERROR);
-            $meta = $item['metadata'];
-            $bytes = hex2bin($item['firmware_hex']);
-            if ($bytes === false || strlen($bytes) !== $meta['firmware']['size_bytes'] ||
-                    hash('sha256', $bytes) !== $meta['firmware']['sha256']) {
-                throw new \UnexpectedValueException('Invalid stored firmware');
+            if ($row->nexttry > time()) {
+                return 'deferred';
             }
-            $reply = $send($item);
-            $code = $reply['code'] ?? null;
-            if (in_array($code, ['binding_mismatch', 'submission_conflict'], true)) {
-                $DB->set_field(self::TABLE, 'blocked', $code, ['id' => $row->id]);
+            try {
+                $reply = self::submit($row->payload, $send);
+            } catch (\RuntimeException | \JsonException $error) {
+                if (!$scheduled) {
+                    throw $error;
+                }
+                // The HTTP adapter puts Retry-After (seconds) in the exception code.
+                $delay = max(60, (int)$error->getCode());
+                $DB->set_field(self::TABLE, 'nexttry', time() + min($delay, 2147483647), ['id' => $row->id]);
+                return 'deferred';
+            }
+            if (isset($reply['code'])) {
+                $DB->set_field(self::TABLE, 'blocked', $reply['code'], ['id' => $row->id]);
                 return 'blocked';
-            }
-            if (!self::matches($meta, $reply)) {
-                throw new \UnexpectedValueException('Invalid CrAT registration receipt');
             }
             $DB->set_field(self::TABLE, 'attemptuuid', $reply['id'], ['id' => $row->id]);
             return 'registered';
         } finally {
             $lock->release();
         }
+    }
+
+    private static function submit(string $payload, callable $send): array {
+        $item = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
+        $meta = $item['metadata'];
+        $bytes = hex2bin($item['firmware_hex']);
+        if ($bytes === false || strlen($bytes) !== $meta['firmware']['size_bytes'] ||
+                hash('sha256', $bytes) !== $meta['firmware']['sha256']) {
+            throw new \UnexpectedValueException('Invalid stored firmware');
+        }
+        $reply = $send($item);
+        if (!in_array($reply['code'] ?? null, ['binding_mismatch', 'submission_conflict'], true) &&
+                !self::matches($meta, $reply)) {
+            throw new \UnexpectedValueException('Invalid CrAT registration receipt');
+        }
+        return $reply;
     }
 
     private static function positive_count(mixed $value): bool {

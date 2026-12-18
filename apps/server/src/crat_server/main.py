@@ -6,6 +6,7 @@ from crat_contracts.health import HealthResponse
 from crat_contracts.rest import API_PREFIX, SUPPORTED, ApiVersions
 
 from .catalog import Json, describe
+from .lms_http import router as lms_router
 from .rest import install_rest, public_responses
 from .staff_access import router
 
@@ -20,6 +21,7 @@ class Server(FastAPI):
 app = Server(title="CrAT API", version=version("crat-server"))
 install_rest(app)
 app.include_router(router)
+app.include_router(lms_router)
 
 
 @app.get(API_PREFIX + "/system/health", tags=["system"], responses=public_responses())

@@ -2,9 +2,15 @@
 
 import json
 import sqlite3
+import ssl
+import subprocess
+from collections.abc import Callable, Iterator
+from contextlib import closing
+from dataclasses import dataclass, field
 from datetime import timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from unittest.mock import patch
+from threading import Thread
 from uuid import UUID, uuid4
 
 import pytest
@@ -120,44 +126,256 @@ def test_local_expiry_and_identity_checks(unexpected: dict[str, object]) -> None
     assert client.active_run() is None
 
 
-def test_https_poll_contract_and_retry() -> None:
-    for bad in ("http://server", "https://user@host", "https://host/path"):
-        with pytest.raises(ValueError):
-            HTTPSClaims(bad)
-    client = ClaimClient(
-        sqlite3.connect(":memory:"), CREDENTIALS, HTTPSClaims("https://server:9443")
+@pytest.mark.parametrize("origin", ["http://server", "https://user@host", "https://host/path"])
+def test_invalid_origins(origin: str) -> None:
+    with pytest.raises(ValueError):
+        HTTPSClaims(origin)
+
+
+@pytest.fixture(scope="module")
+def certificate(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    folder = tmp_path_factory.mktemp("runner-tls")
+    key = folder / "key.pem"
+    cert = folder / "cert.pem"
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=localhost",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1",
+            "-keyout",
+            str(key),
+            "-out",
+            str(cert),
+        ],
+        check=True,
+        capture_output=True,
     )
-    with patch("crat_runner.claims.HTTPSConnection") as connect:
-        conn = connect.return_value
-        response = conn.getresponse.return_value
+    return cert, key
+
+
+@dataclass
+class Reply:
+    status: int
+    body: bytes = b""
+    headers: dict[str, str] = field(default_factory=dict[str, str])
+
+
+@dataclass
+class Peer:
+    origin: str
+    transport: HTTPSClaims
+    handle: Callable[[bytes], Reply | None]
+    requests: list[tuple[str, str, bytes]] = field(default_factory=list[tuple[str, str, bytes]])
+
+
+@pytest.fixture
+def peer(certificate: tuple[Path, Path]) -> Iterator[Peer]:
+    cert, key = certificate
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+        def serve(self) -> None:
+            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            state.requests.append((self.command, self.path, body))
+            if (
+                self.headers.get("Authorization") != "Bearer " + CREDENTIALS.token
+                or self.headers.get(api.PROTOCOL_HEADER) != CREDENTIALS.protocol_version
+                or self.headers.get("Accept") != "application/json"
+                or (body and self.headers.get("Content-Type") != "application/json")
+            ):
+                self.send_error(401)
+                return
+            response = state.handle(body)
+            if response is None:
+                # Simulate a server-side COMMIT followed by a broken connection.
+                self.close_connection = True
+                return
+            self.send_response(response.status)
+            headers = {"X-Request-ID": str(uuid4()), "Cache-Control": "no-store"}
+            if response.headers.get("Transfer-Encoding") == "chunked":
+                headers["Content-Type"] = "application/json"
+            elif response.status != 204:
+                headers.update(
+                    {"Content-Type": "application/json", "Content-Length": str(len(response.body))}
+                )
+            for name, value in (headers | response.headers).items():
+                self.send_header(name, value)
+            self.end_headers()
+            if response.headers.get("Transfer-Encoding") == "chunked":
+                self.wfile.write(
+                    f"{len(response.body):X}\r\n".encode() + response.body + b"\r\n0\r\n\r\n"
+                )
+            elif response.body:
+                self.wfile.write(response.body)
+
+        do_GET = serve
+        do_POST = serve
+
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(cert, key)
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+        origin = f"https://127.0.0.1:{server.server_port}"
+        state = Peer(origin, HTTPSClaims(origin, ca_file=str(cert)), lambda _: Reply(204))
+        worker = Thread(target=lambda: server.serve_forever(poll_interval=0.01), daemon=True)
+        worker.start()
+        try:
+            yield state
+        finally:
+            server.shutdown()
+            worker.join(timeout=5)
+
+
+def test_https_lost_reply_replay_and_reconcile(peer: Peer, tmp_path: Path) -> None:
+    path = tmp_path / "controller.sqlite"
+    runs: list[RunProtocol] = []
+    now = JOB.run.assigned_at + timedelta(seconds=10)
+
+    def process(body: bytes) -> Reply | None:
+        if not body:
+            return Reply(
+                200,
+                runs[0].snapshot(now).model_dump_json().encode(),
+                {"Transfer-Encoding": "chunked"},
+            )
+        claim = api.Claim.model_validate_json(body)
+        if not runs:
+            check_ready(READY, CREDENTIALS.profile, claim)
+            job = JOB.model_copy(update={"request_id": claim.request_id})
+            runs.append(RunProtocol(CREDENTIALS.runner_id, claim, job))
+            return None
+        return Reply(200, runs[0].replay_claim(now, claim).model_dump_json().encode())
+
+    peer.handle = process
+    with closing(sqlite3.connect(path)) as first:
+        client = ClaimClient(first, CREDENTIALS, peer.transport)
         with pytest.raises(ClaimError):
             client.poll(READY, ACK.model_copy(update={"action": "STOP"}))
-        connect.assert_not_called()
-        response.status = 503
-        response.read.return_value = json.dumps(
-            {
-                "code": "unavailable",
-                "request_id": str(uuid4()),
-                "retryable": True,
-                "message": "retry",
-            }
-        ).encode()
-        response.getheader.return_value = "12"
-        with pytest.raises(Rejected) as err:
+        assert not peer.requests
+        with pytest.raises(ClaimError):
             client.poll(READY, ACK)
-        assert err.value.retry_after == 12
-        method, path, body, headers = conn.request.call_args.args
-        assert (method, path) == ("POST", "/api/v1/runner/claims")
-        assert headers["Authorization"] == "Bearer " + CREDENTIALS.token
-        assert headers[api.PROTOCOL_HEADER] == "1.0"
-        claim = api.Claim.model_validate_json(body)
-        response.status = 200
-        response.read.return_value = (
-            JOB.model_copy(update={"request_id": claim.request_id}).model_dump_json().encode()
-        )
-        assert client.poll(READY, ACK)
-        assert body == conn.request.call_args.args[2]
-        assert conn.close.call_count == 2
+    with closing(sqlite3.connect(path)) as second:
+        client = ClaimClient(second, CREDENTIALS, peer.transport, clock=lambda: 1000)
+        result = client.poll(READY, ACK)
+        assert result and result.deadline_ns == 50_000_001_000
+        assert result.assignment.lease.lease_id == JOB.lease.lease_id
+        assert len(runs) == 1 and peer.requests[0] == peer.requests[1]
+        assert peer.requests[0][:2] == ("POST", "/api/v1/runner/claims")
+    with closing(sqlite3.connect(path)) as third:
+        client = ClaimClient(third, CREDENTIALS, peer.transport)
+        assert client.reconcile(peer.transport.snapshot) == runs[0].snapshot(now)
+        assert peer.requests[-1] == ("GET", f"/api/v1/runner/runs/{JOB.run.id}", b"")
+        with pytest.raises(ClaimError):
+            client.poll(READY, ACK)
+        now = JOB.lease.expires_at
+        expired = runs[0].snapshot(now)
+        assert expired.lease is None
+        wrong = expired.model_copy(update={"run": expired.run.model_copy(update={"id": uuid4()})})
+        peer.handle = lambda _: Reply(200, wrong.model_dump_json().encode())
+        with pytest.raises(ClaimError):
+            client.reconcile(peer.transport.snapshot)
+        assert client.active_run() == JOB.run.id
+        peer.handle = process
+        assert client.reconcile(peer.transport.snapshot) == expired
+        assert client.active_run() is None
+        assert client.reconcile(peer.transport.snapshot) is None
+        assert len(peer.requests) == 5
+
+
+def test_https_untrusted_certificate(peer: Peer) -> None:
+    with pytest.raises(ClaimError):
+        HTTPSClaims(peer.origin)(CREDENTIALS, api.Claim.model_validate(DATA["claim"]))
+    assert not peer.requests
+
+
+def test_https_claim_retries(peer: Peer) -> None:
+    with closing(sqlite3.connect(":memory:")) as db:
+        client = ClaimClient(db, CREDENTIALS, peer.transport)
+        request_id = str(uuid4())
+        error = json.dumps(
+            {"request_id": request_id, "code": "unavailable", "message": "retry", "retryable": True}
+        ).encode()
+        headers = {"X-Request-ID": request_id, "Retry-After": "12"}
+        peer.handle = lambda _: Reply(503, error, headers)
+        with pytest.raises(Rejected) as rejection:
+            client.poll(READY, ACK)
+        assert rejection.value.retry_after == 12 and rejection.value.status == 503
+        peer.handle = lambda _: Reply(204)
+        assert client.poll(READY, ACK) is None
+        assert client.poll(READY, ACK) is None
+        assert peer.requests[0] == peer.requests[1] != peer.requests[2]
+
+
+def test_https_invalid_responses_keep_poll(peer: Peer) -> None:
+    error = json.dumps(
+        {
+            "request_id": str(uuid4()),
+            "code": "lease_expired",
+            "message": "expired",
+            "retryable": False,
+        }
+    ).encode()
+    with closing(sqlite3.connect(":memory:")) as db:
+        client = ClaimClient(db, CREDENTIALS, peer.transport)
+        for response in [
+            Reply(204, headers={"Content-Length": "1"}),
+            Reply(204, headers={"Cache-Control": "public"}),
+            Reply(204, headers={"X-Request-ID": "broken"}),
+            Reply(307, headers={"Location": peer.origin}),
+            Reply(200, CREDENTIALS.token.encode()),
+            Reply(200, bytes(65537)),
+            Reply(409, error),  # Error and header correlation UUIDs differ.
+        ]:
+            peer.handle = lambda _, value=response: value
+            with pytest.raises(ClaimError) as exc:
+                client.poll(READY, ACK)
+            assert not isinstance(exc.value, (Rejected, Expired))
+            assert CREDENTIALS.token not in str(exc.value)
+        claim = api.Claim.model_validate_json(peer.requests[0][2])
+        body = JOB.model_copy(update={"request_id": claim.request_id}).model_dump_json().encode()
+        # Even a parseable JSON assignment must not survive a truncated transfer.
+        for headers in [
+            {"Content-Length": str(len(body) + 1), "Connection": "close"},
+            {"Content-Type": "text/html"},
+        ]:
+            peer.handle = lambda _, h=headers: Reply(200, body, h)
+            with pytest.raises(ClaimError):
+                client.poll(READY, ACK)
+        assert len(peer.requests) == 9 and len(set(peer.requests)) == 1
+        assert client.active_run() is None
+
+
+def test_https_expired_lease_ends_pending_poll(peer: Peer) -> None:
+    request_id = str(uuid4())
+    error = json.dumps(
+        {
+            "request_id": request_id,
+            "code": "lease_expired",
+            "message": "expired",
+            "retryable": False,
+        }
+    ).encode()
+    peer.handle = lambda _: Reply(409, error, {"X-Request-ID": request_id})
+    with closing(sqlite3.connect(":memory:")) as db:
+        client = ClaimClient(db, CREDENTIALS, peer.transport)
+        with pytest.raises(Expired):
+            client.poll(READY, ACK)
+        peer.handle = lambda _: Reply(204)
+        assert client.poll(READY, ACK) is None
+        assert peer.requests[0] != peer.requests[1]
 
 
 @pytest.mark.parametrize("outcome", ["empty", "lease_expired", "bench_not_ready", "assigned"])
@@ -204,3 +422,136 @@ def test_lost_poll_with_disconnected_optional_instrument(outcome: str) -> None:
         assert calls[-1].request_id != calls[0].request_id
         assert "optional" not in calls[-1].available_instruments
     db.close()
+
+
+def test_heartbeat_controls_access_to_claims(peer: Peer) -> None:
+    with closing(sqlite3.connect(":memory:")) as db:
+        client = ClaimClient(db, CREDENTIALS, peer.transport)
+        for action in ("STOP", "RELOAD_PROFILE", "SELF_TEST", "MAINTENANCE", "CONTINUE"):
+            ack = ACK.model_copy(update={"action": action})
+            peer.handle = lambda _, a=ack: Reply(200, a.model_dump_json().encode())
+            reply = peer.transport.heartbeat(CREDENTIALS, READY)
+            assert reply == ack
+            assert peer.requests[-1] == (
+                "POST",
+                "/api/v1/runner/heartbeats",
+                READY.model_dump_json().encode(),
+            )
+            peer.handle = lambda _: Reply(204)
+            if action == "CONTINUE":
+                assert client.poll(READY, reply) is None
+            else:
+                with pytest.raises(ClaimError):
+                    client.poll(READY, reply)
+        assert len(peer.requests) == 6
+        for body in (
+            b"",
+            b"{}",
+            ACK.model_copy(update={"protocol_version": "2.0"}).model_dump_json().encode(),
+        ):
+            peer.handle = lambda _, data=body: Reply(200 if data else 204, data)
+            with pytest.raises(ClaimError):
+                peer.transport.heartbeat(CREDENTIALS, READY)
+
+
+def grant(credentials: api.RunnerCredentials, claim: api.Claim) -> api.Assignment:
+    return JOB.model_copy(update={"request_id": claim.request_id})
+
+
+def test_durable_https_renewal_replays_only_unconfirmed_request(peer: Peer, tmp_path: Path) -> None:
+    path = tmp_path / "renewals.sqlite"
+    clock = 0
+    with closing(sqlite3.connect(path)) as db:
+        client = ClaimClient(db, CREDENTIALS, grant, clock=lambda: clock * 1_000_000_000)
+        first = client.poll(READY, ACK)
+        assert first is not None
+        claim = api.Claim.model_validate(DATA["claim"]).model_copy(
+            update={"request_id": first.assignment.request_id}
+        )
+        server = RunProtocol(CREDENTIALS.runner_id, claim, first.assignment)
+
+        def renew(body: bytes) -> Reply | None:
+            request = api.Renewal.model_validate_json(body)
+            lease = server.renew(JOB.run.assigned_at + timedelta(seconds=clock), request)
+            if len(peer.requests) == 1:
+                return None
+            return Reply(200, lease.model_dump_json().encode())
+
+        peer.handle = renew
+        clock = 15
+        with pytest.raises(ClaimError):
+            client.renew(first, peer.transport.renew)
+        assert first.deadline_ns == 60_000_000_000
+    with closing(sqlite3.connect(path)) as reopened:
+        client = ClaimClient(reopened, CREDENTIALS, grant, clock=lambda: clock * 1_000_000_000)
+        clock = 17
+        second = client.renew(first, peer.transport.renew)
+        assert second.deadline_ns == 75_000_000_000
+        assert len(server.renewals) == 1
+        clock = 30
+        third = client.renew(second, peer.transport.renew)
+        assert third.deadline_ns == 90_000_000_000
+        assert len(server.renewals) == 2
+        assert peer.requests[0] == peer.requests[1] != peer.requests[2]
+        assert peer.requests[0][:2] == ("POST", f"/api/v1/runner/runs/{JOB.run.id}/renewals")
+        client.confirm_terminal(server.snapshot(server.expiry))
+        with pytest.raises(ClaimError, match="Unknown run"):
+            client.renew(third, peer.transport.renew)
+        assert len(peer.requests) == 3
+    for secret in (CREDENTIALS.token, str(JOB.lease.lease_id)):
+        assert secret.encode() not in path.read_bytes()
+
+
+def test_renewal_checks_identity_and_last_confirmed_deadline(peer: Peer) -> None:
+    now = 0
+    with closing(sqlite3.connect(":memory:")) as db:
+        client = ClaimClient(db, CREDENTIALS, grant, clock=lambda: now)
+        first = client.poll(READY, ACK)
+        assert first is not None
+        for response in [
+            Reply(204),
+            Reply(200, b"{}"),
+            Reply(200, JOB.lease.model_copy(update={"run_id": uuid4()}).model_dump_json().encode()),
+            Reply(
+                200, JOB.lease.model_copy(update={"lease_id": uuid4()}).model_dump_json().encode()
+            ),
+        ]:
+            peer.handle = lambda _, value=response: value
+            with pytest.raises(ClaimError):
+                client.renew(first, peer.transport.renew)
+        assert len(set(peer.requests)) == 1
+
+        def delayed(_: api.RunnerCredentials, run_id: UUID, request: api.Renewal) -> api.Lease:
+            nonlocal now
+            now = first.deadline_ns
+            return JOB.lease
+
+        now = first.deadline_ns - 1
+        with pytest.raises(Expired):
+            client.renew(first, delayed)
+        with pytest.raises(Expired):
+            client.renew(first, peer.transport.renew)
+        assert len(peer.requests) == 4
+        assert client.active_run() == JOB.run.id
+
+
+@pytest.mark.parametrize("reason", ["lease_expired", "lease_mismatch"])
+def test_refused_renewal_keeps_run_until_terminal_snapshot(reason: str) -> None:
+    def refuse(_: api.RunnerCredentials, run_id: UUID, request: api.Renewal) -> api.Lease:
+        raise Rejected(409, reason)
+
+    with closing(sqlite3.connect(":memory:")) as db:
+        client = ClaimClient(db, CREDENTIALS, grant)
+        first = client.poll(READY, ACK)
+        assert first is not None
+        with pytest.raises(Expired):
+            client.renew(first, refuse)
+        with pytest.raises(ClaimError, match="existing run"):
+            client.poll(READY, ACK)
+        claim = api.Claim.model_validate(DATA["claim"]).model_copy(
+            update={"request_id": first.assignment.request_id}
+        )
+        server = RunProtocol(CREDENTIALS.runner_id, claim, first.assignment)
+        client.confirm_terminal(server.snapshot(server.expiry))
+        assert db.execute("SELECT count(*) FROM runner_renewals").fetchone() == (0,)
+        assert client.poll(READY, ACK) is not None

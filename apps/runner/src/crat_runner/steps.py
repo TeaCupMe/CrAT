@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Any, cast
 
 from crat_contracts import scenario as dsl
+from crat_scenario.requirements import uart_mode
 from crat_scenario.values import QUANTITY, REF, UNITS
 
 from .bench import Bench
@@ -71,10 +72,13 @@ def validate_subset(doc: dsl.Scenario) -> None:
             elif not isinstance(
                 step,
                 (
+                    dsl.ConfigureStep,
                     dsl.FlushStep,
                     dsl.ReceiveStartStep,
                     dsl.ReceiveWaitStep,
                     dsl.ReadStep,
+                    dsl.WriteStep,
+                    dsl.WaitEventStep,
                     dsl.CaptureStopStep,
                     dsl.WaitUntilStep,
                     dsl.DelayStep,
@@ -191,7 +195,14 @@ class Operations:
         return "continue"
 
     def perform(self, step: dsl.Step, scope: Scope, record: StepResult) -> dsl.Action:
-        if isinstance(step, dsl.FlushStep):
+        if isinstance(step, dsl.ConfigureStep):
+            record.endpoint = step.args.interface
+            mode = uart_mode(step.args)
+            self.bench.uart(record.endpoint).configure(mode)
+            record.detail = (
+                f"{mode.baudrate} {mode.data_bits}{mode.parity[0].upper()}{mode.stop_bits}"
+            )
+        elif isinstance(step, dsl.FlushStep):
             record.endpoint = step.args.interface
             record.reading = self.bench.uart(step.args.interface).flush()
         elif isinstance(step, dsl.ReceiveStartStep):
@@ -232,6 +243,34 @@ class Operations:
             del scope.captures[step.args.handle]
             record.measurement = scope.prefix + step.args.save_as
             scope.names["iteration." + step.args.save_as] = record.reading
+        elif isinstance(step, dsl.WriteStep):
+            record.endpoint = step.args.pin
+            value = scope.resolve(step.args.value)
+            if not isinstance(value, bool):
+                raise ValueError("Ожидается логический уровень GPIO")
+            self.bench.write(step.args.pin, value)
+            record.detail = "HIGH" if value else "LOW"
+        elif isinstance(step, dsl.WaitEventStep):
+            event = step.args
+            record.endpoint = event.pin
+            record.measurement = scope.prefix + event.save_as
+            deadline = self.clock.now_ns + ns(scope.resolve(event.timeout))
+            trace = self.bench.wait_edge(event.pin, event.edge, min(deadline, self.deadline))
+            record.reading = trace
+            if not trace.quality.complete:
+                raise DriverError(trace.source.instrument, "wait_event", "incomplete")
+            received = any(
+                event.edge == "both" or edge.level == (event.edge == "rising")
+                for edge in trace.edges
+            )
+            if not received and deadline > self.deadline:
+                raise TimeoutError("Срок сценария истёк до конца наблюдения GPIO")
+            scope.names["iteration." + event.save_as + ".received"] = received
+            if not received:
+                record.status = "timeout"
+                action = step.on_timeout or "continue"
+                record.detail = action
+                return action
         elif isinstance(step, dsl.ReadStep):
             record.endpoint = step.args.pin
             record.reading = self.bench.read(step.args.pin)

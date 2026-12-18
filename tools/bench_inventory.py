@@ -3,7 +3,9 @@
 import argparse
 import errno
 import json
+import os
 import re
+import stat
 import struct
 import sys
 from pathlib import Path
@@ -51,7 +53,42 @@ def decode_chip(raw: bytes) -> dict[str, str | int]:
     }
 
 
-def inventory(root: Path, *, host_only: bool = False, gpio_info: bool = False) -> dict[str, object]:
+def check_node(root: Path, name: str) -> dict[str, str]:
+    """Check the invoking user's permissions without opening the device."""
+    path = root / "dev" / name
+    try:
+        mode = path.lstat().st_mode
+    except OSError as exc:
+        status = errno.errorcode.get(exc.errno or 0, "io_error")
+    else:
+        if not stat.S_ISCHR(mode):
+            status = "not_character_device"
+        else:
+            status = "rw" if os.access(path, os.R_OK | os.W_OK) else "access_denied"
+    return {"path": "/dev/" + name, "status": status}
+
+
+def adapter_access(root: Path, role: str, device: Device) -> dict[str, str]:
+    if role == "serial":
+        return check_node(root, device["tty"][0])
+    # SEGGER uses the USB device itself, not the optional virtual COM port.
+    node = root / "sys/bus/usb/devices" / device["port"]
+    numbers = [read(node / key) for key in ("busnum", "devnum")]
+    if not all(re.fullmatch(r"[0-9]{1,3}", n) and int(n) > 0 for n in numbers):
+        return {"status": "usb_address_unavailable"}
+    return check_node(root, "bus/usb/" + "/".join(n.zfill(3) for n in numbers))
+
+
+def inventory(
+    root: Path,
+    *,
+    host_only: bool = False,
+    gpio_info: bool = False,
+    usb_access: bool = False,
+    expect_usb: tuple[str, str] | None = None,
+) -> dict[str, object]:
+    if host_only and (usb_access or expect_usb):
+        raise ValueError("USB access requires bench scope")
     model = read(root / "proc/device-tree/model")
     os_info = dict(
         line.split("=", 1) for line in read(root / "etc/os-release").splitlines() if "=" in line
@@ -117,7 +154,7 @@ def inventory(root: Path, *, host_only: bool = False, gpio_info: bool = False) -
         pid = read(usb / "idProduct").lower()
         if (vid, pid) == ("1366", "0105") or re.search(r"\bJ-Link\b", product, re.I):
             role = "probe"
-        elif re.search(r"\bCP210[2x]\w*\b", product, re.I):
+        elif (vid, pid) == ("10c4", "ea60") or re.search(r"\bCP210[2x]\w*\b", product, re.I):
             role = "serial"
         elif vid:
             role = ""
@@ -139,14 +176,32 @@ def inventory(root: Path, *, host_only: bool = False, gpio_info: bool = False) -
                 "tty": ports,
             }
         )
+    access: dict[str, dict[str, str]] = {}
+    expected = (
+        {"probe": (expect_usb[0], "1366", "0105"), "serial": (expect_usb[1], "10c4", "ea60")}
+        if expect_usb
+        else {}
+    )
     for role, matches in devices.items():
         if host_only:
             continue
         if len(matches) != 1:
             problems.append(f"{role}_missing" if not matches else f"{role}_ambiguous")
-        elif role == "serial" and len(matches[0]["tty"]) != 1:
+            continue
+        device = matches[0]
+        if expected and (device["port"], device["vid"], device["pid"]) != expected[role]:
+            problems.append(f"{role}_binding_mismatch")
+            continue
+        if role == "serial" and (
+            len(device["tty"]) != 1 or not device["tty"][0].startswith("ttyUSB")
+        ):
             problems.append("tty_unresolved")
+        elif usb_access:
+            access[role] = adapter_access(root, role, device)
+            if access[role]["status"] != "rw":
+                problems.append(f"{role}_access_unavailable")
     return {
+        **({"usb_access": access} if usb_access else {}),
         "schema": "crat.bench.inventory/1",
         "scope": "host" if host_only else "bench",
         "host": model,
@@ -169,14 +224,34 @@ def inventory(root: Path, *, host_only: bool = False, gpio_info: bool = False) -
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--host-only", action="store_true", help="Check host without adapters")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument(
+        "--usb-access",
+        action="store_true",
+        help="Check USB and UART permissions without opening devices",
+    )
+    scope.add_argument("--host-only", action="store_true", help="Check host without adapters")
     parser.add_argument(
         "--gpio-info",
         action="store_true",
         help="Open GPIO chips read-only to query labels and line counts",
     )
+    parser.add_argument(
+        "--expect-usb",
+        nargs=2,
+        metavar=("JLINK_PORT", "CP2102_PORT"),
+        help="Require the BluePill Basic USB IDs at these physical ports",
+    )
     args = parser.parse_args()
-    result = inventory(Path("/"), host_only=args.host_only, gpio_info=args.gpio_info)
+    if args.host_only and args.expect_usb:
+        parser.error("--expect-usb requires bench scope")
+    result = inventory(
+        Path("/"),
+        host_only=args.host_only,
+        gpio_info=args.gpio_info,
+        usb_access=args.usb_access,
+        expect_usb=tuple(args.expect_usb) if args.expect_usb else None,
+    )
     print(json.dumps(result, indent=2))
     return 1 if result["problems"] else 0
 

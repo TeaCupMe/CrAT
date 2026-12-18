@@ -9627,7 +9627,6 @@
           "lms"
         ],
         "x-idempotency": "submission",
-        "x-implementation-status": "planned",
         "x-lms-errors": {
           "binding_mismatch": 409,
           "checksum_mismatch": 422,
@@ -9768,7 +9767,6 @@
           "lms"
         ],
         "x-idempotency": "safe",
-        "x-implementation-status": "planned",
         "x-lms-errors": {
           "not_found": 404
         }
@@ -12821,7 +12819,6 @@
           "staff"
         ],
         "x-idempotency": "safe",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "forbidden": 403,
           "not_found": 404

@@ -122,23 +122,27 @@ ensure_probe(outbox::dispatch($module->id, $other->id,
 $unexpected = static fn() => throw new RuntimeException('Unexpected delivery');
 ensure_probe(outbox::dispatch($module->id, $other->id, $unexpected) === 'blocked', 'Conflict lost');
 
+$scheduled = \core\task\manager::get_scheduled_task(\local_cratprobe\task\deliver::class);
+ensure_probe($scheduled !== false && $scheduled->get_name() !== '', 'Missing delivery task');
+$scheduled->execute(); // Unconfigured installations must never send data.
 $sent = [];
 $send = static function(array $item) use (&$sent, $exchange): array {
     $reply = $exchange(['action' => 'submit'] + $item);
     $sent[] = $reply;
     if (count($sent) === 1) {
-        throw new RuntimeException('lost acknowledgement');
+        throw new RuntimeException('lost acknowledgement', 120);
     }
     return $reply;
 };
-try {
-    outbox::dispatch($module->id, $uid, $send);
-    throw new RuntimeException('Expected lost reply');
-} catch (RuntimeException $error) {
-    ensure_probe($error->getMessage() === 'lost acknowledgement', 'Unexpected first delivery');
-}
+$before = time();
+ensure_probe(outbox::drain($send) === ['deferred' => 1], 'Expected lost reply');
+$head = ['submissionid' => (int)$queue[0]['metadata']['external_attempt_id']];
+ensure_probe($DB->get_field('local_cratprobe_queue', 'nexttry', $head) >= $before + 120, 'Retry too soon');
+ensure_probe(outbox::drain($unexpected) === [], 'Blocked or deferred work advanced');
+ensure_probe(outbox::dispatch($module->id, $uid, $unexpected) === 'deferred', 'Lost retry deadline');
+$DB->set_field('local_cratprobe_queue', 'nexttry', $before, $head);
 foreach ($queue as $n => $item) {
-    ensure_probe(outbox::dispatch($module->id, $uid, $send) === 'registered', 'Delivery failed');
+    ensure_probe(outbox::drain($send) === ['registered' => 1], 'Delivery failed');
     ensure_probe(outbox::matches($item['metadata'], $sent[$n + 1]), 'Out-of-order submission');
 }
 ensure_probe($sent[0] === $sent[1], 'Submission replay changed');

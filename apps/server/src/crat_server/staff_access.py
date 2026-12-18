@@ -10,8 +10,11 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import Connection, text
 
 from crat_contracts import staff
+from crat_contracts.api import DIGEST_HEADER
 from crat_contracts.rest import API_PREFIX, ErrorResponse, PageQuery
 
+from .artifacts import Artifacts, IntegrityError, configured_files
+from .attempts import load_attempt
 from .authorization import Principal
 from .idempotency import command_key, execute_once
 from .pagination import Pagination, Position
@@ -159,6 +162,52 @@ def audit(
         VALUES (:actor,:lab,:action,:target,:reason)
     """),
         {"actor": actor.id, "lab": lab, "action": action, "target": target, "reason": reason},
+    )
+
+
+@router.get("/attempts/{id}/firmware", operation_id="downloadFirmware")
+def download_firmware(request: Request, id: UUID) -> Response:
+    if request.url.scheme != "https":
+        raise ApiProblem(403, "forbidden")
+    with staff_engine().begin() as db:
+        actor = authenticate(db, request)
+        # Resolve every scope from the original submission. A browser cannot pick a
+        # different lab, integration, course, assignment or blob by supplying a UUID.
+        lab = db.scalar(
+            text("""
+                SELECT b.lab_id FROM submission_inputs i
+                JOIN assignment_bindings b USING (instance_id, binding_id)
+                JOIN moodle_firmware_access a ON a.instance_id=b.instance_id
+                    AND a.course_id=b.course_id AND a.assignment_id=b.assignment_id
+                WHERE i.attempt_id=:attempt AND a.staff_id=:staff
+                    AND a.checked_at>clock_timestamp()-interval '5 minutes'
+                FOR SHARE OF a
+            """),
+            {"attempt": id, "staff": actor.id},
+        )
+        if lab is None:
+            raise ApiProblem(404, "not_found")
+        require(db, actor, lab, "download_firmware")
+        file = load_attempt(db, id).submission.firmware
+        try:
+            with Artifacts(db, configured_files()).verified(
+                file.object_id, expected_sha256=file.sha256
+            ) as source:
+                data = source.read()
+        except (KeyError, IntegrityError, OSError):
+            raise ApiProblem(503, "unavailable") from None
+        audit(db, actor, lab, "downloadFirmware", id, str(file.object_id))
+
+    # Commit the audit before returning any bytes. A raw Response bypasses _private.
+    return Response(
+        data,
+        media_type="application/octet-stream",
+        headers={
+            "Cache-Control": "no-store",
+            DIGEST_HEADER: file.sha256,
+            "Content-Disposition": 'attachment; filename="firmware.bin"',
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 

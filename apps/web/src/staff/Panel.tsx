@@ -119,6 +119,7 @@ export function Panel() {
           <button className="primary" onClick={() => session(true)}>
             Войти в деморежим
           </button>
+          <p><a className="staff-entry" href="#staff">Вход для сотрудников</a></p>
           <p role="alert">{error}</p>
         </section>
       </div>
@@ -211,6 +212,9 @@ export function Panel() {
                 <b>{active}</b>
               </div>
               <div className="actions">
+                <a className="staff-entry" aria-label="Вход для сотрудников" href="#staff">
+                  Вход<span> для сотрудников</span>
+                </a>
                 <button
                   aria-label="Переключить тему"
                   onClick={() => {

@@ -1,8 +1,10 @@
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, Suspense, lazy, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { checkApi, healthPath } from "./health";
 import "./style.css";
-import { Panel } from "./staff/Panel";
+import { StaffSession } from "./staff/StaffSession";
+
+const Panel = lazy(async () => ({ default: (await import("./staff/Panel")).Panel }));
 
 const labels = {
   pending: "Проверяем соединение…",
@@ -66,13 +68,16 @@ function Root() {
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
+  if (hash === "#staff") return <StaffSession />;
   return hash === "#health" ? (
     <div className="health">
       <App />
       <a href="#">Вернуться в панель</a>
     </div>
   ) : (
-    <Panel />
+    <Suspense fallback={<p>Открываем деморежим…</p>}>
+      <Panel />
+    </Suspense>
   );
 }
 

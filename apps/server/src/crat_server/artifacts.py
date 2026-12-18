@@ -14,6 +14,8 @@ from sqlalchemy import Connection, Engine, text
 
 from crat_contracts.common import Artifact
 
+from .rest import ApiProblem
+
 CHUNK = 256 * 1024
 
 
@@ -112,6 +114,13 @@ class LocalFiles:
                 raise IntegrityError("Повреждение объекта: размер или SHA-256 не совпадает")
             snapshot.seek(0)
             yield snapshot
+
+
+def configured_files() -> LocalFiles:
+    directory = os.getenv("CRAT_ARTIFACT_ROOT")
+    if not directory or not Path(directory).is_absolute():
+        raise ApiProblem(503, "unavailable")
+    return LocalFiles(Path(directory))
 
 
 class Artifacts:

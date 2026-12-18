@@ -8,5 +8,6 @@ COPY apps/runner/pyproject.toml apps/runner/pyproject.toml
 COPY packages packages
 RUN uv sync --locked --no-dev --package crat-server --no-editable
 ENV PATH="/app/.venv/bin:${PATH}"
+RUN install -d -m 0700 -o 10001 -g 10001 /var/lib/crat/artifacts
 USER 10001:10001
 CMD ["uvicorn", "crat_server.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]
