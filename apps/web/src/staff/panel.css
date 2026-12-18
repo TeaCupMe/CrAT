@@ -584,6 +584,14 @@
     text-align: center;
     transform: translateY(20vh);
   }
+  .revision {
+    background: var(--bg);
+    border: 1px solid var(--line);
+    padding: 12px;
+    overflow: auto;
+    max-height: 40vh;
+    font: 13px/22px Consolas, monospace;
+  }
   .code > div {
     padding: 14px;
   }

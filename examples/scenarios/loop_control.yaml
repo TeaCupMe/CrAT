@@ -1,0 +1,53 @@
+schema_version: "1.0"
+kind: scenario
+metadata: {id: loop_control, name: Повторный запрос состояния}
+target: {platform: stm32f103c8t6}
+limits: {timeout: 5s, max_operations: 20}
+defaults: {reset: before_test, startup_delay: 1s}
+interfaces:
+  USART1: {baudrate: 115200, data_bits: 8, parity: none, stop_bits: 1}
+variables: {period: 100ms}
+sequences:
+  probe:
+    parameters: {command: string}
+    steps:
+      - uart.flush: {interface: USART1}
+      - uart.receive.start: {interface: USART1, until: "\r\n", handle: rx}
+      - uart.send: {interface: USART1, data: "${params.command}\r\n"}
+        id: tx
+      - uart.receive.wait:
+          handle: rx
+          deadline: {after: tx.end, offset: 500ms}
+          save_as: reply
+        on_timeout: skip_test
+tests:
+  - id: startup
+    name: Состояние при включении
+    steps:
+      - repeat:
+          count: 2
+          steps:
+            - call: {sequence: probe, args: {command: "STATUS"}}
+              id: status
+            - if:
+                condition:
+                  all:
+                    - {left: "${iteration.status.reply}", operator: eq, right: {hex: "4F 46 46 0D 0A"}}
+                    - {left: "${scenario.period}", operator: ge, right: 0.1s}
+                then:
+                  - delay: {duration: "${scenario.period}"}
+                else:
+                  - abort_scenario: {reason: Неверный ответ}
+        id: poll
+      - gpio.read: {pin: PA5, save_as: high}
+    after_each:
+      - log: {message: Сбор завершён}
+  - id: verification
+    name: Независимый замер после сброса при исходном LOW
+    when: {left: "${results.startup.high}", operator: eq, right: false}
+    steps:
+      - gpio.read: {pin: PA5, save_as: high}
+      - if:
+          condition: "${iteration.high}"
+          then: [{abort_scenario: {reason: Ожидался LOW}}]
+          else: [{log: {message: LOW}}]
