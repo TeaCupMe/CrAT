@@ -93,7 +93,9 @@ def recover_bench(bench: Bench) -> bool:
 
 async def _spawn(directory: Path) -> asyncio.subprocess.Process:
     # Use a fresh interpreter, never fork a copy of the authenticated controller.
-    env = {"SystemRoot": os.environ["SystemRoot"]} if sys.platform == "win32" else {}
+    env: dict[str, str] = {}
+    if sys.platform == "win32":
+        env["SystemRoot"] = os.environ["SystemRoot"]
     return await asyncio.create_subprocess_exec(
         sys.executable,
         "-I",
