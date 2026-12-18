@@ -200,6 +200,14 @@ def test_pi_usb_tree_uses_nearest_device(tmp_path: Path):
     ]
 
     assert "usb_access" not in result
+    ports = ("1-1.5", "1-1.4")
+    put(tmp_path, hub + "/1-1.4/product", "")
+    assert inventory(tmp_path, expect_usb=ports)["problems"] == []
+    with patch("tools.bench_inventory.adapter_access") as access:
+        swapped = inventory(tmp_path, expect_usb=("1-1.4", "1-1.5"), usb_access=True)
+        assert swapped["problems"] == ["probe_binding_mismatch", "serial_binding_mismatch"]
+        access.assert_not_called()
+    assert swapped["admission"] == "requires_engineer"
     put(tmp_path, hub + "/1-1.5/busnum", "1")
     put(tmp_path, hub + "/1-1.5/devnum", "12")
     probe = tmp_path / "dev/bus/usb/001/012"
@@ -230,3 +238,16 @@ def test_access_ambiguous_probe_and_missing_tty(tmp_path: Path):
     for port, product in enumerate(("J-Link", "J-Link", "CP2102")):
         put(tmp_path, f"sys/bus/usb/devices/1-{port}/product", product)
     assert inventory(tmp_path, usb_access=True)["usb_access"] == {}
+
+
+def test_binding_checks_id_even_if_product_matches(tmp_path: Path):
+    import pytest
+
+    base = "sys/bus/usb/devices/1-1.4/"
+    put(tmp_path, base + "product", "CP2102")
+    put(tmp_path, base + "idVendor", "10c4")
+    put(tmp_path, base + "idProduct", "ffff")
+    ports = ("1-1.5", "1-1.4")
+    assert "serial_binding_mismatch" in str(inventory(tmp_path, expect_usb=ports)["problems"])
+    with pytest.raises(ValueError):
+        inventory(tmp_path, expect_usb=ports, host_only=True)

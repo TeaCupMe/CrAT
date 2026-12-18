@@ -80,9 +80,14 @@ def adapter_access(root: Path, role: str, device: Device) -> dict[str, str]:
 
 
 def inventory(
-    root: Path, *, host_only: bool = False, gpio_info: bool = False, usb_access: bool = False
+    root: Path,
+    *,
+    host_only: bool = False,
+    gpio_info: bool = False,
+    usb_access: bool = False,
+    expect_usb: tuple[str, str] | None = None,
 ) -> dict[str, object]:
-    if host_only and usb_access:
+    if host_only and (usb_access or expect_usb):
         raise ValueError("USB access requires bench scope")
     model = read(root / "proc/device-tree/model")
     os_info = dict(
@@ -149,7 +154,7 @@ def inventory(
         pid = read(usb / "idProduct").lower()
         if (vid, pid) == ("1366", "0105") or re.search(r"\bJ-Link\b", product, re.I):
             role = "probe"
-        elif re.search(r"\bCP210[2x]\w*\b", product, re.I):
+        elif (vid, pid) == ("10c4", "ea60") or re.search(r"\bCP210[2x]\w*\b", product, re.I):
             role = "serial"
         elif vid:
             role = ""
@@ -172,15 +177,27 @@ def inventory(
             }
         )
     access: dict[str, dict[str, str]] = {}
+    expected = (
+        {"probe": (expect_usb[0], "1366", "0105"), "serial": (expect_usb[1], "10c4", "ea60")}
+        if expect_usb
+        else {}
+    )
     for role, matches in devices.items():
         if host_only:
             continue
         if len(matches) != 1:
             problems.append(f"{role}_missing" if not matches else f"{role}_ambiguous")
-        elif role == "serial" and len(matches[0]["tty"]) != 1:
+            continue
+        device = matches[0]
+        if expected and (device["port"], device["vid"], device["pid"]) != expected[role]:
+            problems.append(f"{role}_binding_mismatch")
+            continue
+        if role == "serial" and (
+            len(device["tty"]) != 1 or not device["tty"][0].startswith("ttyUSB")
+        ):
             problems.append("tty_unresolved")
         elif usb_access:
-            access[role] = adapter_access(root, role, matches[0])
+            access[role] = adapter_access(root, role, device)
             if access[role]["status"] != "rw":
                 problems.append(f"{role}_access_unavailable")
     return {
@@ -219,9 +236,21 @@ def main() -> int:
         action="store_true",
         help="Open GPIO chips read-only to query labels and line counts",
     )
+    parser.add_argument(
+        "--expect-usb",
+        nargs=2,
+        metavar=("JLINK_PORT", "CP2102_PORT"),
+        help="Require the BluePill Basic USB IDs at these physical ports",
+    )
     args = parser.parse_args()
+    if args.host_only and args.expect_usb:
+        parser.error("--expect-usb requires bench scope")
     result = inventory(
-        Path("/"), host_only=args.host_only, gpio_info=args.gpio_info, usb_access=args.usb_access
+        Path("/"),
+        host_only=args.host_only,
+        gpio_info=args.gpio_info,
+        usb_access=args.usb_access,
+        expect_usb=tuple(args.expect_usb) if args.expect_usb else None,
     )
     print(json.dumps(result, indent=2))
     return 1 if result["problems"] else 0
