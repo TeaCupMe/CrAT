@@ -2,6 +2,7 @@ import { StrictMode, Suspense, lazy, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { checkApi, healthPath } from "./health";
 import "./style.css";
+import { Logo, preferredTheme, themeProps, type Theme } from "./brand";
 import { StaffSession } from "./staff/StaffSession";
 
 const Panel = lazy(async () => ({ default: (await import("./staff/Panel")).Panel }));
@@ -12,7 +13,7 @@ const labels = {
   offline: "Нет корректного ответа API",
 };
 
-function App() {
+function App({ theme }: { theme: Theme }) {
   const [status, setStatus] = useState<keyof typeof labels>("pending");
   const [attempt, setAttempt] = useState(0);
 
@@ -30,10 +31,7 @@ function App() {
   return (
     <main>
       <header>
-        <svg width="40" height="32" viewBox="0 0 40 32" aria-hidden="true">
-          <path d="M1 25H10V7H24V25H39" fill="none" stroke="currentColor" strokeWidth="4" />
-        </svg>
-        CrAT
+        <Logo theme={theme} />
       </header>
       <h1>Проверка окружения</h1>
       <section data-status={status}>
@@ -69,9 +67,10 @@ function Root() {
     return () => window.removeEventListener("hashchange", change);
   }, []);
   if (hash === "#staff") return <StaffSession />;
+  const theme = preferredTheme();
   return hash === "#health" ? (
-    <div className="health">
-      <App />
+    <div className="health" {...themeProps(theme)}>
+      <App theme={theme} />
       <a href="#">Вернуться в панель</a>
     </div>
   ) : (

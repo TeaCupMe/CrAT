@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Logo, preferredTheme, themeProps } from "../brand";
 import { createStaffClient, type Schema } from "./client";
 import { createStaffMock } from "./mock";
 import { Assignment, Benches, Editor } from "./Workspace";
@@ -75,11 +76,7 @@ function Labs({
   );
 }
 export function Panel() {
-  const [mode, theme] = useState(
-    () =>
-      localStorage.getItem("crat-theme") ??
-      (window.matchMedia("(prefers-color-scheme:dark)").matches ? "dark" : "light"),
-  );
+  const [mode, theme] = useState(preferredTheme);
   const [page, open] = useState<Page>("Попытки");
   const [selected, pick] = useState("");
   const [round, refresh] = useState(0);
@@ -112,9 +109,9 @@ export function Panel() {
   }
   if (!user || !lab)
     return (
-      <div className="panel" data-theme={mode}>
+      <div className="panel" {...themeProps(mode)}>
         <section className="card box login">
-          <h1>CrAT</h1>
+          <h1><Logo theme={mode} /></h1>
           <p>Демонстрационная панель · локальные данные</p>
           <button className="primary" onClick={() => session(true)}>
             Войти в деморежим
@@ -141,17 +138,15 @@ export function Panel() {
     }
   }
   return (
-    <div className="panel" data-theme={mode}>
+    <div className="panel" {...themeProps(mode)}>
       {student ? (
         <Student exit={() => preview(false)} limited={limited} />
       ) : (
         <div className="shell">
           <aside className="sidebar">
             <div className="brand">
-              <span>
-                <Icon name="pulse" size={28} />
-              </span>
-              CrAT <em>Демо</em>
+              <Logo theme={mode} compact />
+              <em>Демо</em>
             </div>
             <label className="labpicker">
               <small>Лаборатория</small>

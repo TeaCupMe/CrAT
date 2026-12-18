@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createStaffClient } from "./client";
 import { readStaff, type Command, type StaffView } from "./session";
 import { Icon, roles } from "./ui";
+import { Logo, preferredTheme, themeProps } from "../brand";
 import "./panel.css";
 import "./session.css";
 
@@ -45,16 +46,13 @@ export function StaffSession() {
     };
   }, [load, view]);
 
-  const theme =
-    localStorage.getItem("crat-theme") ??
-    (window.matchMedia("(prefers-color-scheme:dark)").matches ? "dark" : "light");
+  const theme = preferredTheme();
   return (
-    <div className="panel" data-theme={theme}>
+    <div className="panel" {...themeProps(theme)}>
       <main className="staff-session">
         <header className="between">
           <div className="brand">
-            <Icon name="pulse" size={28} />
-            CrAT
+            <Logo theme={theme} compact />
           </div>
           <span>Панель сотрудников</span>
         </header>

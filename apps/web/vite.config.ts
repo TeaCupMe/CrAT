@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
@@ -8,6 +9,8 @@ if (!!cert !== !!key) throw Error("Укажите одновременно CRAT_
 
 export default defineConfig({
   plugins: [react()],
+  publicDir: fileURLToPath(new URL("../../media/web", import.meta.url)),
+  build: { assetsInlineLimit: 0 },
   server: {
     https: cert && key ? { cert: readFileSync(cert), key: readFileSync(key) } : undefined,
     host: "127.0.0.1",
