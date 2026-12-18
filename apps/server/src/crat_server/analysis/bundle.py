@@ -77,6 +77,7 @@ def _check_context(
 
 _CAPABILITIES = {
     "gpio.read": "digital_input",
+    "wait_event": "edge_detection",
     "gpio.capture.stop": "edge_detection",
     "uart.flush": "uart",
     "uart.receive.wait": "uart",
@@ -139,7 +140,7 @@ def _observation(
     loss = dict(first_loss_ns=ref.first_loss_ns, last_loss_ns=ref.last_loss_ns)
     if isinstance(item, DigitalEdges):
         if (
-            step.operation != "gpio.capture.stop"
+            step.operation not in ("gpio.capture.stop", "wait_event")
             or item.channels != (endpoint,)
             or ref.status is not None
         ):
