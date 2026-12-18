@@ -1,7 +1,10 @@
 """Cross-check the public files and the service using the same fixture as Vitest."""
 
 import json
+from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
+from struct import pack
 from typing import Any
 
 import pytest
@@ -71,8 +74,20 @@ def test_local_ipc_documents() -> None:
         (ROOT / "examples/profiles/bluepill_basic.yaml").read_bytes(),
         bytes.fromhex(runner["firmware_hex"]),
     )
-    assert parse(ipc.WorkerCommand, data["prepare"]).command == files.prepare(
-        assignment, 1024 * 1024
+    # The original wire example remains readable but its seven bytes have no vector table.
+    wire = parse(ipc.WorkerCommand, data["prepare"]).command
+    assert isinstance(wire, ipc.Prepare)
+    assert wire.firmware_bytes == assignment.firmware.size_bytes == len(files.firmware)
+    assert wire.firmware_sha256 == assignment.firmware.sha256 == sha256(files.firmware).hexdigest()
+    with pytest.raises(ValueError, match="векторов"):
+        files.prepare(assignment, 1024 * 1024)
+    image = pack("<II", 0x20005000, 0x08000009) + bytes(2)
+    artifact = assignment.firmware.model_copy(
+        update={"size_bytes": len(image), "sha256": sha256(image).hexdigest()}
+    )
+    valid = assignment.model_copy(update={"firmware": artifact})
+    assert replace(files, firmware=image).prepare(valid, 1024 * 1024) == wire.model_copy(
+        update={"firmware_bytes": len(image), "firmware_sha256": artifact.sha256}
     )
     for name in ("prepare", "flash", "cancel"):
         cmd = parse(ipc.WorkerCommand, data[name])

@@ -9,6 +9,7 @@ from dataclasses import replace
 from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
+from struct import pack
 from time import monotonic_ns
 from typing import Any
 from uuid import uuid4
@@ -21,7 +22,7 @@ from crat_contracts.hardware import HardwareProfile
 from crat_contracts.runs import RunStatus
 from crat_runner import supervisor
 from crat_runner.bench import VirtualBench
-from crat_runner.resources import RunFiles
+from crat_runner.resources import RunFiles, load_resources
 from crat_runner.simulation import Failure, Simulation
 from crat_runner.supervisor import LocalRun, recover_bench, restart_action
 from crat_scenario import parse_scenario
@@ -30,11 +31,20 @@ from crat_server.analysis.bundle import analyze_bundle
 
 ROOT = Path(__file__).resolve().parents[2] / "examples"
 RUNNER = json.loads((ROOT / "contracts/runner.json").read_bytes())
-ASSIGNMENT = Assignment.model_validate(RUNNER["assignment"])
+# The seven-byte K2 example is a wire fixture, not an executable lab image.
+IMAGE = pack("<II", 0x20005000, 0x08000009) + bytes(2)
+WIRE = Assignment.model_validate(RUNNER["assignment"])
+ASSIGNMENT = WIRE.model_copy(
+    update={
+        "firmware": WIRE.firmware.model_copy(
+            update={"size_bytes": len(IMAGE), "sha256": sha256(IMAGE).hexdigest()}
+        )
+    }
+)
 FILES = RunFiles(
     (ROOT / "scenarios/uart_gpio_control.yaml").read_bytes(),
     (ROOT / "profiles/bluepill_basic.yaml").read_bytes(),
-    bytes.fromhex(RUNNER["firmware_hex"]),
+    IMAGE,
 )
 LAB = parse_scenario(FILES.scenario.decode())
 PROFILE = parse_document(FILES.profile.decode(), HardwareProfile)
@@ -357,3 +367,48 @@ message=dict(schema_version='1.0',run_id=request['run_id'],sequence=1,event={'ki
     assert outcome.status == {"hung": "cancelled", "crashed": "worker_exited"}.get(
         mode, "protocol_error"
     )
+
+
+def test_f411_ipc_and_cross_target_image_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    image = pack("<II", 0x20020000, 0x08000009) + bytes(2)
+    artifact = ASSIGNMENT.firmware.model_copy(update={"sha256": sha256(image).hexdigest()})
+    wrong = replace(FILES, firmware=image)
+    with pytest.raises(ValueError, match="стека"):
+        wrong.prepare(ASSIGNMENT.model_copy(update={"firmware": artifact}), LIMIT)
+
+    # A valid hash from the manager is insufficient if the vectors don't fit the target.
+    monkeypatch.chdir(tmp_path)
+    wrong.write(tmp_path)
+    request = FILES.prepare(ASSIGNMENT, LIMIT)
+    with pytest.raises(ValueError, match="стека"):
+        load_resources(request.model_copy(update={"firmware_sha256": artifact.sha256}))
+
+    files = RunFiles(
+        (ROOT / "scenarios/uart_gpio_control_f411.yaml").read_bytes(),
+        (ROOT / "profiles/blackpill_basic.yaml").read_bytes(),
+        image,
+    )
+    job = ASSIGNMENT.model_copy(
+        update={
+            "firmware": artifact,
+            "profile": ASSIGNMENT.profile.model_copy(
+                update={"id": uuid4(), "sha256": sha256(files.profile).hexdigest()}
+            ),
+            "scenario": ASSIGNMENT.scenario.model_copy(
+                update={"id": uuid4(), "sha256": sha256(files.scenario).hexdigest()}
+            ),
+        }
+    )
+    run = LocalRun(job, monotonic_ns(), files, max_result_bytes=LIMIT, timeout_seconds=30)
+    result = asyncio.run(run.run(approved, lambda: True))
+    assert result.status == "completed" and result.bundle
+    receipt = Receipt(
+        schema_version="1.0",
+        run_id=run.run_id,
+        accepted_at=job.lease.server_time,
+        manifest_sha256=sha256(result.bundle.manifest).hexdigest(),
+    )
+    lab = parse_scenario(files.scenario.decode())
+    assert len(analyze_bundle(result.bundle, job, receipt, lab, files.profile).metrics) == 28

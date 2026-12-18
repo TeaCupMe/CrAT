@@ -4,6 +4,7 @@ import json
 from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
+from struct import pack
 from uuid import UUID, uuid4
 
 import pytest
@@ -44,11 +45,11 @@ def execute_lab(model: Simulation) -> RunReport:
     return execute(LAB, bench, bytes.fromhex(EXAMPLE["firmware_hex"]), sha256=JOB.firmware.sha256)
 
 
-def transfer(bundle: Bundle) -> tuple[Bundle, api.Receipt]:
+def transfer(bundle: Bundle, job: api.Assignment = JOB) -> tuple[Bundle, api.Receipt]:
     server = RunProtocol(
-        UUID(EXAMPLE["runner_id"]), api.Claim.model_validate(EXAMPLE["claim"]), JOB, block_size=256
+        UUID(EXAMPLE["runner_id"]), api.Claim.model_validate(EXAMPLE["claim"]), job, block_size=256
     )
-    now = JOB.run.assigned_at
+    now = job.run.assigned_at
     for seq, status in enumerate(("PREPARING", "EXECUTING", "UPLOADING"), 1):
         now += timedelta(seconds=1)
         server.report(
@@ -93,17 +94,48 @@ def transfer(bundle: Bundle) -> tuple[Bundle, api.Receipt]:
         (Simulation(silent_commands=frozenset({2})), 65),
     ],
 )
-def test_all_metrics_and_grade_survive_upload(model: Simulation, points: int) -> None:
-    report = execute_lab(model)
-    before = analyze(LAB, report.to_dict())
-    source = pack_report(report, JOB)
-    assert pack_report(report, JOB) == source
-    bundle, receipt = transfer(source)
+@pytest.mark.parametrize("platform", ["stm32f103c8t6", "stm32f411ceu6"])
+def test_all_metrics_and_grade_survive_upload(
+    model: Simulation, points: int, platform: str
+) -> None:
+    if platform == "stm32f411ceu6":
+        lab = load_scenario(ROOT / "scenarios/uart_gpio_control_f411.yaml")
+        profile = (ROOT / "profiles/blackpill_basic.yaml").read_bytes()
+        image = pack("<II", 0x20020000, 0x08000009) + bytes(2)
+        job = JOB.model_copy(
+            update={
+                "profile": JOB.profile.model_copy(
+                    update={"id": uuid4(), "sha256": sha256(profile).hexdigest()}
+                ),
+                "scenario": JOB.scenario.model_copy(
+                    update={"id": uuid4(), "sha256": sha256(lab.source.text.encode()).hexdigest()}
+                ),
+                "firmware": JOB.firmware.model_copy(
+                    update={
+                        "object_id": uuid4(),
+                        "sha256": sha256(image).hexdigest(),
+                        "size_bytes": len(image),
+                    }
+                ),
+            }
+        )
+        bench = VirtualBench(
+            parse_document(profile.decode(), HardwareProfile), lab.requirements, model
+        )
+        report = execute(lab, bench, image, sha256=job.firmware.sha256)
+    else:
+        lab, profile, job = LAB, PROFILE, JOB
+        report = execute_lab(model)
+    assert report.requirements.target.platform == platform and len(report.tests) == 5
+    before = analyze(lab, report.to_dict())
+    source = pack_report(report, job)
+    assert pack_report(report, job) == source
+    bundle, receipt = transfer(source, job)
     assert bundle == source
-    assert restore_report(bundle, JOB, receipt, LAB, PROFILE) == json.loads(
+    assert restore_report(bundle, job, receipt, lab, profile) == json.loads(
         json.dumps(report.to_dict())
     )
-    after = analyze_bundle(bundle, JOB, receipt, LAB, PROFILE)
+    after = analyze_bundle(bundle, job, receipt, lab, profile)
     assert len(after.metrics) == 28 and after.metrics == before.metrics
     assert after == before
     result = evaluate(after, RUBRIC, scale=SCALE)

@@ -81,6 +81,10 @@ class Bench:
                     or not isinstance(driver, protocol)
                 ):
                     raise DriverError(binding.instrument, "initialize", binding.capability)
+            if self.programmer.identify_target() != self.requirements.target.platform:
+                raise DriverError(
+                    self._routes[("flash", "SWD")].instrument, "identify", "platform_mismatch"
+                )
             for need in self.requirements.requirements:
                 if isinstance(need, UartNeed):
                     self.uart(need.interface).configure(need.mode)
