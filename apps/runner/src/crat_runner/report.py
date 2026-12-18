@@ -25,6 +25,7 @@ class StepResult:
     measurement: str | None = None
     endpoint: str | None = None
     reading: Reading | None = None
+    received: bool | None = None
     late: Reception | None = None
     detail: str | None = None
 
