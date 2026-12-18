@@ -5,7 +5,7 @@
   gap: 16px;
   padding-top: 14px;
   & > section { min-width: 0; padding: 18px; }
-  h2 { font-size: 16px; margin: 0 0 12px; overflow-wrap: anywhere; }
+  h2 { font-size: 18px; margin: 0 0 12px; overflow-wrap: anywhere; }
   small, code { display: block; color: var(--muted); font-size: 12px; }
   button[aria-pressed] {
     width: 100%; height: auto; padding: 10px 12px; text-align: left;
@@ -13,7 +13,7 @@
     background: var(--paper); color: var(--fg);
   }
   button[aria-pressed=true] {
-    background: var(--pale); border-color: var(--accent); color: var(--accent);
+    background: var(--pale); border-color: var(--link); color: var(--link);
   }
   .flow-sections button { margin-bottom: 6px; border-color: transparent; }
   .flow-canvas {
@@ -29,16 +29,16 @@
     button { display: grid; grid-template-columns: auto 1fr minmax(0, 32%); gap: 12px; min-width: 216px; }
     small { text-align: right; white-space: pre-wrap; }
   }
-  .flow-number { color: var(--accent); font: bold 12px monospace; }
+  .flow-number { color: var(--link); font-size: 12px; }
   .flow-branch { padding: 12px 0 0; strong { font-size: 12px; color: var(--muted); } }
-  select { min-width: 155px; margin: 0; color: var(--accent); }
+  select { min-width: 155px; margin: 0; color: var(--link); }
   .flow-settings {
     overflow-wrap: anywhere;
     .actions { margin-top: 12px; gap: 6px; }
     .actions button { flex: 1; white-space: nowrap; padding-inline: 6px; }
     .actions select { width: 100%; min-width: 0; }
     form { display: grid; gap: 12px; margin-top: 16px; }
-    input, textarea { width: 100%; min-width: 0; font-family: monospace; }
+    input, textarea { width: 100%; min-width: 0; font-family: var(--font); }
     textarea { resize: vertical; }
     label { display: grid; gap: 4px; min-width: 0; }
     p[role=status] { color: var(--green); }

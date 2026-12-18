@@ -8,7 +8,7 @@
     margin-bottom: 40px;
   }
   .brand {
-    color: var(--accent);
+    color: var(--link);
     padding: 0;
   }
   form {
@@ -37,8 +37,7 @@
 }
 
 .panel .staff-entry {
-  color: var(--accent);
-  font-weight: 600;
+  color: var(--link);
   padding: 8px;
   @media (max-width: 620px) {
     span { display: none; }
