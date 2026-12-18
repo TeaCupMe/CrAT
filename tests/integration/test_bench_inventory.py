@@ -103,3 +103,29 @@ def test_optional_chip_info(tmp_path: Path):
     assert report["gpio_labels"] == {"gpiochip0": "controller", "gpiochip1": ""}
     assert "gpio_info_unavailable" in str(report["problems"])
     assert report["admission"] == "requires_engineer"
+
+
+def test_observed_pi_partial_access_is_only_accepted_for_host_inventory(tmp_path: Path):
+    put(tmp_path, "proc/device-tree/model", "Raspberry Pi 3 Model B Rev 1.2")
+    put(tmp_path, "etc/os-release", 'ID=ubuntu\nVERSION_ID="24.04"\n')
+    for index in range(3):
+        put(tmp_path, f"dev/gpiochip{index}")
+    denied = {"error": "EACCES"}
+    bcm = {"name": "gpiochip0", "label": "pinctrl-bcm2835", "lines": 54}
+    info = [bcm, denied, denied]
+    with patch("tools.bench_inventory.chip_info", side_effect=info):
+        result = inventory(tmp_path, gpio_info=True, host_only=True)
+        assert result["problems"] == []
+        assert result["gpio_candidates"] == ["gpiochip0"]
+        assert result["warnings"] == ["gpiochip1_access_denied", "gpiochip2_access_denied"]
+        assert result["admission"] == "requires_engineer"
+    with patch("tools.bench_inventory.chip_info", side_effect=info):
+        assert "gpio_info_unavailable" in str(inventory(tmp_path, gpio_info=True)["problems"])
+    for first, second, error in [
+        (denied, denied, "gpio_controller_missing"),
+        (bcm, dict(bcm, name="gpiochip1"), "gpio_controller_ambiguous"),
+        (bcm, {"error": "EIO"}, "gpio_info_unavailable"),
+    ]:
+        with patch("tools.bench_inventory.chip_info", side_effect=[first, second, denied]):
+            report = inventory(tmp_path, gpio_info=True, host_only=True)
+            assert error in str(report["problems"])

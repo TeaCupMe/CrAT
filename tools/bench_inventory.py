@@ -68,8 +68,32 @@ def inventory(root: Path, *, host_only: bool = False, gpio_info: bool = False) -
         p.name for p in (root / "dev").glob("gpiochip*") if re.fullmatch(r"gpiochip[0-9]+", p.name)
     )
     chips = {name: chip_info(root / "dev" / name) for name in gpio} if gpio_info else {}
-    if any("error" in info for info in chips.values()):
-        problems.append("gpio_info_unavailable")
+    warnings: list[str] = []
+    candidates = [
+        name
+        for name, info in chips.items()
+        if info.get("name") == name
+        and info.get("label") == "pinctrl-bcm2835"
+        and info.get("lines") == 54
+    ]
+    if gpio_info and gpio:
+        errors = {name: info["error"] for name, info in chips.items() if "error" in info}
+        if len(candidates) > 1:
+            problems.append("gpio_controller_ambiguous")
+        elif not candidates:
+            problems.append("gpio_controller_missing")
+        # Only an inventory of this host can tolerate inaccessible extra devices.
+        # Never select or authorize a chip for real I/O based on partial discovery.
+        if errors:
+            if (
+                host_only
+                and not problems
+                and len(candidates) == 1
+                and all(error == "EACCES" for error in errors.values())
+            ):
+                warnings.extend(f"{name}_access_denied" for name in errors)
+            else:
+                problems.append("gpio_info_unavailable")
     if not gpio:
         problems.append("gpio_missing")
     devices: dict[str, list[Device]] = {"probe": [], "serial": []}
@@ -123,6 +147,8 @@ def inventory(root: Path, *, host_only: bool = False, gpio_info: bool = False) -
         "usb_candidates": devices,
         "other_usb": other,
         "gpio_info": chips,
+        "gpio_candidates": candidates,
+        "warnings": warnings,
         "gpio_labels": {
             name: (chips[name].get("label") if name in chips else None)
             or read(root / "sys/bus/gpio/devices" / name / "label")
