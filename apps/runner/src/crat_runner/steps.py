@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Any, cast
 
 from crat_contracts import scenario as dsl
+from crat_scenario.requirements import uart_mode
 from crat_scenario.values import QUANTITY, REF, UNITS
 
 from .bench import Bench
@@ -71,6 +72,7 @@ def validate_subset(doc: dsl.Scenario) -> None:
             elif not isinstance(
                 step,
                 (
+                    dsl.ConfigureStep,
                     dsl.FlushStep,
                     dsl.ReceiveStartStep,
                     dsl.ReceiveWaitStep,
@@ -193,7 +195,14 @@ class Operations:
         return "continue"
 
     def perform(self, step: dsl.Step, scope: Scope, record: StepResult) -> dsl.Action:
-        if isinstance(step, dsl.FlushStep):
+        if isinstance(step, dsl.ConfigureStep):
+            record.endpoint = step.args.interface
+            mode = uart_mode(step.args)
+            self.bench.uart(record.endpoint).configure(mode)
+            record.detail = (
+                f"{mode.baudrate} {mode.data_bits}{mode.parity[0].upper()}{mode.stop_bits}"
+            )
+        elif isinstance(step, dsl.FlushStep):
             record.endpoint = step.args.interface
             record.reading = self.bench.uart(step.args.interface).flush()
         elif isinstance(step, dsl.ReceiveStartStep):

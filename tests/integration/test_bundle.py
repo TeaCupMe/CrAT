@@ -19,7 +19,7 @@ from crat_runner.bundle import pack_report
 from crat_runner.execution import execute
 from crat_runner.report import RunReport
 from crat_runner.simulation import Firmware, Simulation
-from crat_scenario import load_scenario
+from crat_scenario import load_scenario, parse_scenario
 from crat_scenario.check_hardware import parse_document
 from crat_server.analysis import analyze
 from crat_server.analysis.bundle import analyze_bundle, restore_report
@@ -255,3 +255,24 @@ def test_wait_event_round_trip_preserves_trace_and_timeout() -> None:
     assert [s["status"] for s in restored["steps"] if s["operation"] == "wait_event"] == [
         "timeout"
     ] * 3
+
+
+def test_uart_configure_bundle_keeps_original_measurements() -> None:
+    source = LAB.source.text.replace(
+        "tests:\n",
+        "setup:\n"
+        "  - uart.configure: {interface: USART1, baudrate: 115200, "
+        "data_bits: 8, parity: none, stop_bits: 1}\n"
+        "tests:\n",
+    )
+    lab = parse_scenario(source)
+    bench = VirtualBench(parse_document(PROFILE.decode(), HardwareProfile), lab.requirements)
+    report = execute(lab, bench, bytes.fromhex(EXAMPLE["firmware_hex"]), sha256=JOB.firmware.sha256)
+    assert report.status == "completed" and report.steps[0].operation == "uart.configure"
+    assert report.steps[0].reading is None and report.steps[0].detail == "115200 8N1"
+    scenario = JOB.scenario.model_copy(update={"sha256": report.scenario_sha256})
+    assignment = JOB.model_copy(update={"scenario": scenario})
+    bundle, receipt = transfer(pack_report(report, assignment))
+    restored = restore_report(bundle, assignment, receipt, lab, PROFILE)
+    assert restored == json.loads(json.dumps(report.to_dict()))
+    assert len(analyze_bundle(bundle, assignment, receipt, lab, PROFILE).metrics) == 28
