@@ -1,0 +1,27 @@
+{
+  "schema_version": "1.0",
+  "kind": "platform",
+  "id": "stm32f411ceu6",
+  "package": "UFQFPN48",
+  "flash": {"start": 134217728, "size_bytes": 524288},
+  "sram": {"start": 536870912, "size_bytes": 131072},
+  "gpio": [
+    "PA0", "PA1", "PA2", "PA3", "PA4", "PA5", "PA6", "PA7",
+    "PA8", "PA9", "PA10", "PA11", "PA12", "PA13", "PA14", "PA15",
+    "PB0", "PB1", "PB2", "PB3", "PB4", "PB5", "PB6", "PB7",
+    "PB8", "PB9", "PB10", "PB12", "PB13", "PB14", "PB15",
+    "PC13", "PC14", "PC15", "PH0", "PH1"
+  ],
+  "reserved": {"PA13": "SWDIO", "PA14": "SWCLK"},
+  "uart": {
+    "USART1": [
+      {"dut_tx": "PA9", "dut_rx": "PA10"},
+      {"dut_tx": "PB6", "dut_rx": "PB7"},
+      {"dut_tx": "PA15", "dut_rx": "PB3"}
+    ],
+    "USART2": [{"dut_tx": "PA2", "dut_rx": "PA3"}],
+    "USART6": [{"dut_tx": "PA11", "dut_rx": "PA12"}]
+  },
+  "swd": {"swdio": "PA13", "swclk": "PA14"},
+  "reset": "NRST"
+}
