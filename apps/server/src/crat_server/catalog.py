@@ -538,7 +538,14 @@ def describe(document: Json, *, planned: bool) -> Json:
     schemas = spec["components"]["schemas"]
     for name, definition in schema["$defs"].items():
         if name in schemas and schemas[name] != definition:
-            raise ValueError(f"Conflicting schema for {name}")
+            # FastAPI omits explicit null defaults when serializing its OpenAPI model.
+            # Compare the other fields strictly and keep the complete v1 wire schema.
+            normalized = deepcopy(definition)
+            for prop in normalized.get("properties", {}).values():
+                if prop.get("default") is None:
+                    prop.pop("default", None)
+            if schemas[name] != normalized:
+                raise ValueError(f"Conflicting schema for {name}")
         schemas[name] = definition
     spec["components"]["responses"] = {
         f"Error{status}": {**error_spec(status), "content": content(ErrorResponse)}
