@@ -1,0 +1,126 @@
+name: crat-home
+x-db: &db
+  image: &db-image postgres:17-bookworm@sha256:d37cf83f425854e3332fe14def56d7f1562ee512fe7b7888b9754e3b62d32a85
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
+    interval: 5s
+    timeout: 4s
+    retries: 30
+
+x-api: &api
+  image: crat-home-api:local
+  environment:
+    CRAT_CURSOR_KEY: ${CRAT_CURSOR_KEY:-}
+    CRAT_DATABASE_URL: postgresql+psycopg://crat:${CRAT_PASSWORD:?missing}@crat-db:5432/crat
+  networks: [crat]
+
+x-moodle: &moodle
+  image: crat-home-moodle:local
+  networks: [lms]
+  environment: &moodle-env
+    MOODLE_DB_PASSWORD: ${MOODLE_PASSWORD:?missing}
+  volumes:
+    - moodle-data:/var/moodledata
+
+services:
+  vpn-check:
+    image: *db-image
+    network_mode: none
+    entrypoint: ["sh", "/opt/crat-vpn-ip.sh"]
+    environment:
+      HOME_VPN_IP: ${HOME_VPN_IP:?missing}
+    volumes:
+      - ./vpn-ip.sh:/opt/crat-vpn-ip.sh:ro
+
+  crat-db:
+    <<: *db
+    networks: [crat]
+    environment:
+      POSTGRES_PASSWORD: ${CRAT_PG_ROOT:?missing}
+      APP_USER: crat
+      APP_PASSWORD: ${CRAT_PASSWORD:?missing}
+    volumes:
+      - ./init-db.sh:/docker-entrypoint-initdb.d/10-app.sh:ro
+      - crat-db:/var/lib/postgresql/data
+
+  moodle-db:
+    <<: *db
+    networks: [lms]
+    environment:
+      POSTGRES_PASSWORD: ${MOODLE_PG_ROOT:?missing}
+      APP_USER: moodle
+      APP_PASSWORD: ${MOODLE_PASSWORD:?missing}
+    volumes:
+      - ./init-db.sh:/docker-entrypoint-initdb.d/10-app.sh:ro
+      - moodle-db:/var/lib/postgresql/data
+
+  migrate:
+    <<: *api
+    command: ["crat-db", "upgrade"]
+    depends_on:
+      crat-db: { condition: service_healthy }
+
+  api:
+    <<: *api
+    build:
+      context: ..
+      dockerfile: deploy/api.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/v1/system/health',timeout=3)"]
+      interval: 10s
+      retries: 12
+
+  web:
+    image: crat-home-web:local
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    restart: unless-stopped
+    networks: [crat]
+    ports: ["${HOME_VPN_IP:?missing}:9898:80"]
+    depends_on:
+      vpn-check: { condition: service_completed_successfully }
+      api: { condition: service_healthy }
+
+  moodle-init:
+    <<: *moodle
+    user: www-data
+    depends_on:
+      moodle-db: { condition: service_healthy }
+    environment:
+      <<: *moodle-env
+      MOODLE_ADMIN_PASSWORD: ${MOODLE_ADMIN_PASSWORD:?missing}
+      MOODLE_ADMIN_EMAIL: ${MOODLE_ADMIN_EMAIL:?missing}
+    volumes:
+      - moodle-data:/var/moodledata
+      - ./init-moodle.php:/opt/crat-init.php:ro
+    command: ["php", "/opt/crat-init.php"]
+
+  moodle:
+    <<: *moodle
+    build: ./moodle
+    restart: unless-stopped
+    depends_on:
+      vpn-check: { condition: service_completed_successfully }
+      moodle-init: { condition: service_completed_successfully }
+    ports: ["${HOME_VPN_IP:?missing}:9899:80"]
+
+  cron:
+    <<: *moodle
+    user: www-data
+    restart: unless-stopped
+    depends_on:
+      moodle-init: { condition: service_completed_successfully }
+    command: ["sh", "-c", "while true; do php admin/cli/cron.php; sleep 60; done"]
+
+networks:
+  crat: {}
+  lms: {}
+volumes:
+  crat-db: {}
+  moodle-db: {}
+  moodle-data: {}
