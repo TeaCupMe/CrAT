@@ -17,8 +17,17 @@ get() {
     curl -fsS --retry 5 --retry-connrefused --retry-delay 2 --noproxy '*' --connect-timeout 5 --max-time 45 \
         -H "Host: $1" -H 'X-Forwarded-Proto: https' "http://$ip:$2"
 }
-get "$web" "$webport"/ | grep -q '<div id="root">'
-echo 'OK CrAT Web'
+page=$(get "$web" "$webport"/)
+printf '%s\n' "$page" | grep -q '<div id="root">'
+printf '%s\n' "$page" | grep -q 'href="/favicon.svg"'
+# SPA fallback also returns 200 for missing files. Check the actual exported bytes.
+for asset in favicon.svg favicon.ico apple-touch-icon.png icon-192.png icon-512.png social-card.png; do
+    if ! get "$web" "$webport/$asset" | cmp -s "../media/web/$asset" -; then
+        echo "Missing or stale media/web/$asset in the deployed web image" >&2
+        exit 1
+    fi
+done
+echo 'OK CrAT Web + media'
 get "$web" "$webport"/api/v1/system/health | grep -q '"status":"ok"'
 get "$web" "$webport"/api/v1/staff/session | grep -q '"csrf_token"'
 echo 'OK CrAT API + database'
