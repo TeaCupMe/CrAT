@@ -1,3 +1,4 @@
+import f411Example from "../../../../examples/scenarios/uart_gpio_control_f411.yaml?raw";
 import { lazy, Suspense } from "react";
 import { useRef, useState } from "react";
 import { StaffError, type Schema } from "./client";
@@ -29,8 +30,7 @@ export function Editor({ api, lab, demo }: Props) {
   return <DraftEditor api={api} lab={lab} demo={demo} initial={value} />;
 }
 
-const filename = "uart_gpio_control.yaml";
-function download(text: string) {
+function download(text: string, filename: string) {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([normalizeYaml(text)], { type: "application/yaml;charset=utf-8" }));
   link.download = filename;
@@ -41,7 +41,12 @@ function download(text: string) {
 function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
   const [draft, setDraft] = useState(initial);
   const [command] = useState(() => createDraftCommands(api));
-  const [text, setText] = useState(initial.source_yaml);
+  const [draftText, setText] = useState(initial.source_yaml);
+  // Keep virtual F411 edits independent of the K5 draft and its revision.
+  const [blackPill, showBlackPill] = useState(false);
+  const [exampleText, setExampleText] = useState(() => normalizeYaml(f411Example));
+  const text = blackPill ? exampleText : draftText;
+  const filename = blackPill ? "uart_gpio_control_f411.yaml" : "uart_gpio_control.yaml";
   const [message, setMessage] = useState("");
   const [stale, setStale] = useState(false);
   const [remote, setRemote] = useState<Draft>();
@@ -55,8 +60,8 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
   const editor = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const path = { id: draft.item_id };
-  const blocked = busy || stale || forbidden;
-  const dirty = text !== draft.source_yaml;
+  const blocked = busy || (!blackPill && (stale || forbidden));
+  const dirty = draftText !== draft.source_yaml;
   const { value: versions, error } = useData(async () => {
     const refs: Schema["VersionRef"][] = [];
     let cursor: string | undefined;
@@ -69,6 +74,7 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
   }, [draft.item_id, draft.published?.id]);
 
   function edit(s: string) {
+    if (blackPill) return setExampleText(s);
     setText(s);
     setValid(false);
     setDiagnostics([]);
@@ -164,19 +170,30 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
       <div className="heading">
         <div>
           <h1>Сценарий</h1>
-          <p>
-            {draft.name} · Черновик r{draft.revision}
-            {dirty && " · Не сохранён"}
-          </p>
+          {blackPill ? (
+            <p>BlackPill STM32F411CEU6 · Виртуальный пример · Только локальный экспорт</p>
+          ) : (
+            <p>{draft.name} · Черновик r{draft.revision}{dirty && " · Не сохранён"}</p>
+          )}
         </div>
-        <button disabled={blocked || !valid || dirty} onClick={() => run(publish)}>
-          Опубликовать версию
-        </button>
+        <div className="actions">
+          <button disabled={busy} onClick={() => {
+            setVisual(false);
+            showBlackPill(!blackPill);
+          }}>
+            {blackPill ? "К черновику BluePill" : "Пример BlackPill"}
+          </button>
+          {!blackPill && (
+            <button disabled={blocked || !valid || dirty} onClick={() => run(publish)}>
+              Опубликовать версию
+            </button>
+          )}
+        </div>
       </div>
       <div className="actions">
         <button aria-pressed={!visual} onClick={() => setVisual(false)}>YAML</button>
         <button aria-pressed={visual} disabled={blocked} onClick={() => setVisual(true)}>Блоки</button>
-        {visual && <button onClick={() => download(text)}>Экспорт YAML</button>}
+        {visual && <button onClick={() => download(text, filename)}>Экспорт YAML</button>}
       </div>
       {visual && !blocked ? (
         <Suspense fallback={<p>Загружаем редактор…</p>}>
@@ -189,7 +206,7 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
         <section className="card code">
           <div className="between">
             <b>{filename}</b>
-            <span>{draft.published ? "v" + draft.published.version : "Черновик"}</span>
+            <span>{blackPill ? "Демо" : draft.published ? "v" + draft.published.version : "Черновик"}</span>
           </div>
           <textarea
             ref={editor}
@@ -200,37 +217,49 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
             onChange={(e) => edit(e.target.value)}
           />
           <div className="actions">
-            <button className="primary" disabled={blocked} onClick={() => run(check)}>
-              Сохранить и проверить
-            </button>
-            <input
-              ref={file}
-              type="file"
-              accept=".yaml,.yml"
-              aria-label="Файл YAML"
-              hidden
-              onChange={(e) => {
-                const source = e.target.files?.[0];
-                e.target.value = "";
-                if (!source) return;
-                void run(async () => {
-                  const bytes = await source.arrayBuffer();
-                  const yaml = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-                  edit(normalizeYaml(yaml));
-                  setMessage("Файл загружен в редактор. Сохраните его для проверки.");
-                });
-              }}
-            />
-            <button disabled={busy} onClick={() => file.current?.click()}>
-              Импорт YAML
-            </button>
-            <button onClick={() => download(text)}>Экспорт YAML</button>
-            <button disabled={busy} onClick={() => edit(demo.sample)}>
+            {!blackPill && <>
+              <button className="primary" disabled={blocked} onClick={() => run(check)}>
+                Сохранить и проверить
+              </button>
+              <input
+                ref={file}
+                type="file"
+                accept=".yaml,.yml"
+                aria-label="Файл YAML"
+                hidden
+                onChange={(e) => {
+                  const source = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!source) return;
+                  void run(async () => {
+                    const bytes = await source.arrayBuffer();
+                    const yaml = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+                    edit(normalizeYaml(yaml));
+                    setMessage("Файл загружен в редактор. Сохраните его для проверки.");
+                  });
+                }}
+              />
+              <button disabled={busy} onClick={() => file.current?.click()}>
+                Импорт YAML
+              </button>
+            </>}
+            <button onClick={() => download(text, filename)}>Экспорт YAML</button>
+            <button disabled={busy} onClick={() => edit(blackPill ? normalizeYaml(f411Example) : demo.sample)}>
               Вернуть образец
             </button>
           </div>
         </section>
-        <aside className="card box">
+        {blackPill ? (
+          <aside className="card box">
+            <h2>Управление PA5 через USART1</h2>
+            <p>Откройте «Блоки», чтобы изменить шаги. Редактор проверяет структуру DSL 1.0.
+              Для проверки совместимости в C4 используйте профиль blackpill_basic.</p>
+            <p className="note">Физический стенд требует допуска инженера. Пример не отправляется
+              на оборудование и не влияет на публикации в Moodle.</p>
+            <p>Правки черновика BluePill сохраняются при переключении. До выхода из раздела
+              выгрузите свои изменения через «Экспорт YAML».</p>
+          </aside>
+        ) : <aside className="card box">
           <h2>Проверка сценария</h2>
           {message && (
             <p role="status" className="note">
@@ -355,7 +384,7 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
               {forbidden ? "Вернуть доступ" : "Отозвать доступ к записи"}
             </button>
           </div>
-        </aside>
+        </aside>}
       </div>}
     </>
   );
