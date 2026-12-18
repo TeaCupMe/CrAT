@@ -115,7 +115,14 @@ class JournalStep(Contract):
         if (
             self.status in ("completed", "timeout")
             and self.operation
-            in ("gpio.read", "gpio.capture.stop", "uart.send", "uart.receive.wait", "uart.flush")
+            in (
+                "gpio.read",
+                "wait_event",
+                "gpio.capture.stop",
+                "uart.send",
+                "uart.receive.wait",
+                "uart.flush",
+            )
             and self.reading is None
         ):
             raise ValueError("Missing reading")
