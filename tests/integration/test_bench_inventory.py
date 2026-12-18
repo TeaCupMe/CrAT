@@ -198,3 +198,35 @@ def test_pi_usb_tree_uses_nearest_device(tmp_path: Path):
     assert result["other_usb"] == [
         {"port": "1-1", "product": "", "drivers": [], "vid": "0424", "pid": "9514", "tty": []}
     ]
+
+    assert "usb_access" not in result
+    put(tmp_path, hub + "/1-1.5/busnum", "1")
+    put(tmp_path, hub + "/1-1.5/devnum", "12")
+    probe = tmp_path / "dev/bus/usb/001/012"
+    serial = tmp_path / "dev/ttyUSB0"
+    with (
+        patch("tools.bench_inventory.stat.S_ISCHR", return_value=True),
+        patch("tools.bench_inventory.os.access", side_effect=[False, True]) as check,
+    ):
+        put(tmp_path, "dev/bus/usb/001/012")
+        result = inventory(tmp_path, usb_access=True)
+        assert [call.args[0] for call in check.call_args_list] == [probe, serial]
+    assert result["usb_access"] == {
+        "probe": {"path": "/dev/bus/usb/001/012", "status": "access_denied"},
+        "serial": {"path": "/dev/ttyUSB0", "status": "rw"},
+    }
+    assert result["admission"] == "requires_engineer"
+    assert result["problems"] == ["probe_access_unavailable"]
+    put(tmp_path, hub + "/1-1.5/devnum", "../123")
+    result = inventory(tmp_path, usb_access=True)
+    assert result["usb_access"] == {
+        "probe": {"status": "usb_address_unavailable"},
+        "serial": {"path": "/dev/ttyUSB0", "status": "not_character_device"},
+    }
+    assert result["problems"] == ["probe_access_unavailable", "serial_access_unavailable"]
+
+
+def test_access_ambiguous_probe_and_missing_tty(tmp_path: Path):
+    for port, product in enumerate(("J-Link", "J-Link", "CP2102")):
+        put(tmp_path, f"sys/bus/usb/devices/1-{port}/product", product)
+    assert inventory(tmp_path, usb_access=True)["usb_access"] == {}
