@@ -1,9 +1,15 @@
-import { isMap, isSeq, isScalar, parseDocument, LineCounter, visit, type YAMLSeq } from "yaml";
+import { CST, isMap, isSeq, isScalar, parseDocument, LineCounter, visit, type YAMLSeq } from "yaml";
 import Ajv2020 from "ajv/dist/2020";
 import scenarioSchema from "../../../../packages/contracts/schemas/v1/Scenario.schema.json";
 
 export type Path = (string | number)[];
-export type Field = { key: string; value: string | number | boolean; start: number; end: number };
+export type Field = {
+  key: string;
+  value: string | number | boolean;
+  start: number;
+  end: number;
+  multilinePath?: Path;
+};
 export type Block = {
   op: string; path: Path; line: number; fields: Field[]; children: Group[];
 };
@@ -45,10 +51,13 @@ export function parseSource(source: string) {
       function walk(item: unknown, parts: Path) {
         if (isScalar(item) && item.range) {
           const v = item.value;
-          // Block scalars can contain comments on the style indicator. Edit them in YAML.
-          if (item.type === "BLOCK_FOLDED" || item.type === "BLOCK_LITERAL") return;
-          if (typeof v === "string" || typeof v === "number" || typeof v === "boolean")
-            fields.push({ key: parts.join("."), value: v, start: item.range[0], end: item.range[1] });
+          if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+            const multiline = item.type === "BLOCK_FOLDED" || item.type === "BLOCK_LITERAL";
+            fields.push({
+              key: parts.join("."), value: v, start: item.range[0], end: item.range[1],
+              multilinePath: multiline ? [...at, ...parts] : undefined,
+            });
+          }
         } else if (isMap(item)) {
           for (const pair of item.items) walk(pair.value, [...parts, String(pair.key)]);
         } else if (isSeq(item)) {
@@ -79,9 +88,32 @@ export function parseSource(source: string) {
   return { groups, doc, data };
 }
 
+// Only rewrite the block scalar token. Its header may carry a comment and
+// the last line break may also separate it from the next operation.
+function replaceMultiline(source: string, field: Field, path: Path, text: string) {
+  const { doc } = parseSource(source);
+  const node = doc.getIn(path, true);
+  if (!isScalar(node) || node.srcToken?.type !== "block-scalar" ||
+      node.range?.[0] !== field.start || node.range?.[1] !== field.end)
+    throw Error("Шаг изменился. Выберите его заново.");
+  const token = node.srcToken;
+  CST.setScalarValue(token, text, { afterKey: true });
+  const original = source.slice(field.start, field.end);
+  const nl = original.includes("\r\n") ? "\r\n" : "\n";
+  let replacement = CST.stringify(token).replace(/\r?\n/g, nl);
+  if (!original.endsWith("\n") && replacement.endsWith(nl))
+    replacement = replacement.slice(0, -nl.length);
+  const next = source.slice(0, field.start) + replacement + source.slice(field.end);
+  node.value = text;
+  if (JSON.stringify(parseSource(next).data) !== JSON.stringify(doc.toJS()))
+    throw Error("Не удалось сохранить переносы строк. Проверьте значение в YAML.");
+  return next;
+}
+
 export function replaceField(source: string, field: Field, text: string) {
   const { start, end, value } = field;
   if (text === String(value)) return source;
+  if (field.multilinePath) return replaceMultiline(source, field, field.multilinePath, text);
   let replacement: string;
   if (typeof value === "string") replacement = JSON.stringify(text);
   else if (typeof value === "boolean" && /^(true|false)$/.test(text)) replacement = text;

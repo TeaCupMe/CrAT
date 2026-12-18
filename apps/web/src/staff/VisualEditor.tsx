@@ -136,7 +136,7 @@ export default function VisualEditor({ source, edit, jump }: Props) {
             let next = source;
             for (const f of active.fields.slice().reverse()) {
               const raw = String(data.get(String(f.start)));
-              const v = typeof f.value === "string" ? JSON.parse('"' + raw + '"') : raw;
+              const v = typeof f.value === "string" && !f.multilinePath ? JSON.parse('"' + raw + '"') : raw;
               next = replaceField(next, f, v);
             }
             commit(next);
@@ -144,14 +144,18 @@ export default function VisualEditor({ source, edit, jump }: Props) {
         }}>
           {active.fields.map(f => <label key={f.start}>
             {f.key.startsWith(active.op + ".") ? f.key.slice(active.op.length + 1) : f.key}
-            <input name={String(f.start)} defaultValue={typeof f.value === "string" ? JSON.stringify(f.value).slice(1,-1) : String(f.value)} />
+            {f.multilinePath ? (
+              <textarea name={String(f.start)} rows={5} defaultValue={String(f.value)} />
+            ) : (
+              <input name={String(f.start)} defaultValue={typeof f.value === "string" ? JSON.stringify(f.value).slice(1,-1) : String(f.value)} />
+            )}
           </label>)}
           {active.fields.length > 0 && <button type="submit" className="primary">Применить</button>}
         </form>
       </>}
       <p role="status">{problem ? "" : notice}</p>
       {problem && <p role="alert" className="note error">{problem}</p>}
-      <small>Для переноса строки используйте \n. Многострочные блоки и состав этапов меняются в YAML. Здесь проверяется структура DSL 1.0.</small>
+      <small>В однострочном поле перенос задаётся через \n, в многострочном — клавишей Enter. Состав этапов меняется в YAML. Здесь проверяется структура DSL 1.0.</small>
     </section>
   </div>;
 }

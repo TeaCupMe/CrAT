@@ -88,3 +88,39 @@ describe("moving and inserting YAML steps", () => {
     expect(changeBlock(moved, list(moved)[1]!, -1)).toBe(control);
   });
 });
+
+describe("multiline operation parameters", () => {
+  const nestedReason = (s: string) =>
+    parseSource(s).groups[1]!.blocks[0]!.children[0]!.blocks[1]!.children[1]!.blocks[0]!.fields[0]!;
+
+  it.each(["\n", "\r\n"])("preserves comments, folded values and surrounding YAML with %j", nl => {
+    for (const style of ["|-", ">-", "|", ">+", "|2-"]) {
+      const source = control.replace(
+        "- abort_scenario: {reason: Неверный ответ}",
+        "- abort_scenario:\n                      reason: " + style +
+          " # оставить комментарий\n                        Первая\n                        Вторая",
+      ).replaceAll("\n", nl);
+      const field = nestedReason(source);
+      expect(field.multilinePath).toBeDefined();
+      expect(replaceField(source, field, String(field.value))).toBe(source);
+      const text = 'Ошибка "UART"\n# это строка сообщения\n\n  Проверьте вход\n';
+      const next = replaceField(source, field, text);
+      const changed = nestedReason(next);
+      expect(changed.value).toBe(text);
+      expect(next.slice(0, changed.start)).toBe(source.slice(0, field.start));
+      expect(next.slice(changed.end)).toBe(source.slice(field.end));
+      expect(next).toContain(style[0] + " # оставить комментарий" + nl);
+      if (nl === "\r\n") expect(next.replaceAll(nl, "")).not.toContain("\n");
+    }
+  });
+
+  it("keeps an unterminated final literal and indentation in nested YAML", () => {
+    const source = control.replace(/else: \[\{log: \{message: LOW\}\}\]\s*$/,
+      "else:\n            - log:\n                message: |- # метка\n                  LOW");
+    const last = (s: string) =>
+      parseSource(s).groups.at(-1)!.blocks[1]!.children[1]!.blocks[0]!.fields[0]!;
+    const edited = replaceField(source, last(source), "Новое\nзначение");
+    expect(edited).toBe(source.replace(/LOW$/, "Новое\n                  значение"));
+    expect(last(edited).value).toBe("Новое\nзначение");
+  });
+});

@@ -38,7 +38,8 @@
     .actions button { flex: 1; white-space: nowrap; padding-inline: 6px; }
     .actions select { width: 100%; min-width: 0; }
     form { display: grid; gap: 12px; margin-top: 16px; }
-    input { width: 100%; min-width: 0; font-family: monospace; }
+    input, textarea { width: 100%; min-width: 0; font-family: monospace; }
+    textarea { resize: vertical; }
     label { display: grid; gap: 4px; min-width: 0; }
     p[role=status] { color: var(--green); }
   }
