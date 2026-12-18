@@ -1,4 +1,4 @@
-import { StaffError, type StaffClient } from "./client";
+import type { StaffClient } from "./client";
 
 export const normalizeYaml = (source: string) => source.replace(/\r\n?/g, "\n");
 
@@ -16,20 +16,9 @@ export function createDraftCommands(api: StaffClient) {
     const previous = pending.get(action);
     const key = previous?.fingerprint === fingerprint ? previous.key : crypto.randomUUID();
     pending.set(action, { fingerprint, key });
-    try {
-      const result = await api(action, { ...input, key } as Parameters<typeof api<K>>[1]);
-      pending.delete(action);
-      return result;
-    } catch (error) {
-      if (error instanceof StaffError) {
-        if (error.status === 401 || error.problem.code === "csrf_failed") {
-          // Refresh the cookie/CSRF pair without silently sending a write under a new identity.
-          await api("getSession", {});
-        } else if (!error.problem.retryable && error.status < 500) {
-          pending.delete(action);
-        }
-      }
-      throw error;
-    }
+    // A later refusal cannot disprove a previous commit whose response was lost.
+    const result = await api(action, { ...input, key } as Parameters<typeof api<K>>[1]);
+    pending.delete(action);
+    return result;
   };
 }

@@ -151,12 +151,51 @@ describe("Review regressions for the scenario editor", () => {
     const input = { path, body: { ...revision, comment: "retry-test" } };
     const before = (await api("listVersions", { path })).items.length;
     await expect(command("publishDraft", input)).rejects.toThrow("lost reply");
+    mock.setEditable(false);
+    await expect(command("publishDraft", input)).rejects.toMatchObject({ status: 403 });
+    mock.setEditable(true);
     await command("validateDraft", { path, body: revision });
     await command("publishDraft", input);
-    expect(keys[1]).toBe(keys[0]);
+    expect(keys.slice(0, 3)).toEqual([keys[0], keys[0], keys[0]]);
     expect((await api("listVersions", { path })).items).toHaveLength(before + 1);
     await command("publishDraft", input);
-    expect(keys[2]).not.toBe(keys[0]);
+    expect(keys[3]).not.toBe(keys[0]);
+  });
+
+  it("refreshes after a failed GET and leaves the next save to the user", async () => {
+    const { mock, path, revision } = await login();
+    const requests: string[] = [];
+    const api = createStaffClient(async (url, init) => {
+      requests.push(String(url));
+      if (requests.length === 2) return Response.json({ code: "unauthenticated" }, { status: 401 });
+      return mock.send(url, init);
+    });
+    await api("getSession", {});
+    await expect(api("listVersions", { path })).rejects.toMatchObject({ status: 401 });
+    expect(requests).toHaveLength(3);
+    expect(requests[2]).toEqual(requests[0]);
+    const saved = await createDraftCommands(api)("saveDraft", {
+      path, body: { ...revision, source_yaml: "edited" },
+    });
+    expect(saved.source_yaml).toBe("edited");
+  });
+
+  it("recovers on manual save if the automatic session refresh was offline", async () => {
+    const { mock, path, revision } = await login();
+    const methods: string[] = [];
+    const api = createStaffClient(async (url, init) => {
+      methods.push(init!.method!);
+      if (methods.length === 2) return Response.json({ code: "unauthenticated" }, { status: 401 });
+      if (methods.length === 3) throw Error("offline");
+      return mock.send(url, init);
+    });
+    await api("getSession", {});
+    await expect(api("getDraft", { path })).rejects.toThrow("offline");
+    const saved = await createDraftCommands(api)("saveDraft", {
+      path, body: { ...revision, source_yaml: "local edits" },
+    });
+    expect(saved.source_yaml).toBe("local edits");
+    expect(methods).toEqual(["GET", "GET", "GET", "GET", "PUT"]);
   });
 
   it.each([401, 403])("refreshes session after HTTP %i without replaying a write", async status => {
