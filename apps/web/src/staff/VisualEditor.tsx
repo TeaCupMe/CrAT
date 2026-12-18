@@ -1,5 +1,6 @@
+import { isSeq } from "yaml";
 import { useMemo, useState } from "react";
-import { appendBlock, choices, parseSource, replaceField, type Block, type Group } from "./visualModel";
+import { appendBlock, changeBlock, choices, parseSource, replaceField, type Block, type Group } from "./visualModel";
 import { Icon } from "./ui";
 import "./visual.css";
 
@@ -51,6 +52,7 @@ export default function VisualEditor({ source, edit, jump }: Props) {
   const [index, setIndex] = useState(0);
   const [selected, choose] = useState("");
   const [previous, remember] = useState<string[]>([]);
+  const [redo, storeRedo] = useState<string[]>([]);
   const [notice, notify] = useState("");
   const [problem, fail] = useState("");
   if ("error" in result) return <div className="card box">
@@ -68,9 +70,21 @@ export default function VisualEditor({ source, edit, jump }: Props) {
   function commit(next: string) {
     if (next !== source) {
       remember([...previous.slice(-19), source]);
+      storeRedo([]);
       edit(next);
     }
     notify("Черновик обновлён"); fail("");
+  }
+  const position = Number(active?.path.at(-1));
+  const siblings = active ? result.doc.getIn(active.path.slice(0, -1)) : null;
+  const count = isSeq(siblings) ? siblings.items.length : 0;
+  function change(action: -1 | 1 | keyof typeof choices) {
+    if (!active) return;
+    try {
+      commit(changeBlock(source, active, action));
+      const next = position + (typeof action === "number" ? action : 0);
+      choose(JSON.stringify([...active.path.slice(0, -1), next]));
+    } catch (error) { fail((error as Error).message); }
   }
   return <div className="visual-editor">
     <section className="card flow-sections">
@@ -84,9 +98,16 @@ export default function VisualEditor({ source, edit, jump }: Props) {
     <section className="card flow-canvas">
       <div className="between">
         <h2>{group.title}</h2>
-        <button disabled={!previous.length} onClick={() => {
-          edit(previous.at(-1)!); remember(previous.slice(0,-1)); select();
-        }}>Отменить</button>
+        <div className="actions">
+          <button disabled={!previous.length} onClick={() => {
+            storeRedo([...redo, source]);
+            edit(previous.at(-1)!); remember(previous.slice(0,-1)); select();
+          }}>Отменить</button>
+          <button disabled={!redo.length} onClick={() => {
+            remember([...previous, source]);
+            edit(redo.at(-1)!); storeRedo(redo.slice(0,-1)); select();
+          }}>Вернуть</button>
+        </div>
       </div>
       <Flow group={group} active={active} select={select} add={(g, k) => {
         try {
@@ -99,6 +120,15 @@ export default function VisualEditor({ source, edit, jump }: Props) {
       <h2>Параметры шага</h2>
       {active && <>
         <button onClick={() => jump(active.line)}><Icon name="code" /> YAML · строка {active.line}</button>
+        <div className="actions">
+          <button disabled={position === 0} onClick={() => change(-1)}>↑ Выше</button>
+          <button disabled={position + 1 >= count} onClick={() => change(1)}>↓ Ниже</button>
+          <select aria-label="Вставить перед шагом" value=""
+            onChange={e => change(e.target.value as keyof typeof choices)}>
+            <option value="" disabled>＋ Вставить перед</option>
+            {Object.keys(choices).map(k => <option key={k}>{k}</option>)}
+          </select>
+        </div>
         <form key={keyOf(active) + JSON.stringify(active.fields)} onSubmit={e => {
           e.preventDefault();
           const data = new FormData(e.currentTarget);
