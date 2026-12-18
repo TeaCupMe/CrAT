@@ -1,4 +1,5 @@
 LICENSES.md
+MANIFEST.txt
 README.md
 brand/crat-logo-mono.svg
 brand/crat-logo-on-dark.png
@@ -41,6 +42,16 @@ icons/sun.svg
 icons/sync.svg
 icons/up.svg
 icons/warn.svg
+references/EdTech-2026.pdf
+references/RDC2-0064-UserManual.pdf
+references/team-design.pdf
+screenshots/u1/dark.png
+screenshots/u1/desktop.png
+screenshots/u1/engineer.png
+screenshots/u1/fault.png
+screenshots/u1/mobile.png
+screenshots/u1/preview.png
+screenshots/u1/student.png
 source/README.md
 source/brand-master.svg
 source/icons-master.svg
@@ -50,4 +61,3 @@ web/favicon.svg
 web/icon-192.png
 web/icon-512.png
 web/social-card.png
-MANIFEST.txt

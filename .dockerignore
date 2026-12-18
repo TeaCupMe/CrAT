@@ -25,6 +25,17 @@
 !examples/
 !examples/contracts/**
 !examples/scenarios/**
+!media/
+!media/brand/
+!media/brand/*.svg
+!media/icons/
+!media/icons/*.svg
+!media/guide/
+!media/guide/colors.json
+!media/web/
+!media/web/*.svg
+!media/web/*.ico
+!media/web/*.png
 !deploy/
 !deploy/crat.conf
 **/__pycache__

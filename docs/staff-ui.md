@@ -6,7 +6,7 @@
 
 После [установки](development.md) запустите `corepack pnpm dev:web` и откройте [панель](http://127.0.0.1:5173/). Это интерактивный макет на синтетических данных [K5](staff-api.md). Открыт демосеанс сотрудника. Для проверки входа выйдите кнопкой у имени и выберите «Войти в деморежим». Перезагрузка страницы сбрасывает данные. Выбранная тема сохраняется. Работа с Moodle и оборудованием имитируется.
 
-Снимки экранов из Chrome показывают [попытки](u1/desktop.png), [перерасчёт](u1/preview.png), [сбой стенда](u1/fault.png), [ограниченный отчёт](u1/student.png) и [диагностику инженера](u1/engineer.png). Также доступны [тёмная тема](u1/dark.png) и [узкий экран](u1/mobile.png).
+Снимки экранов из Chrome показывают [попытки](../media/screenshots/u1/desktop.png), [перерасчёт](../media/screenshots/u1/preview.png), [сбой стенда](../media/screenshots/u1/fault.png), [ограниченный отчёт](../media/screenshots/u1/student.png) и [диагностику инженера](../media/screenshots/u1/engineer.png). Также доступны [тёмная тема](../media/screenshots/u1/dark.png) и [узкий экран](../media/screenshots/u1/mobile.png).
 
 ### Преподаватель
 
