@@ -150,8 +150,9 @@ class ClaimClient:
         if active:
             raise ClaimError("Resolve the existing run before polling")
         claim = api.Claim.model_validate_json(body)
-        if not set(claim.available_instruments).issubset(available):
-            raise ClaimError("Pending claim requires unavailable instruments")
+        # Replay the original request even when an optional instrument disappeared.
+        # Reconcile the outcome before deciding whether the job may be handed off.
+        missing = not set(claim.available_instruments).issubset(available)
 
         sent = self.clock()
         try:
@@ -160,6 +161,9 @@ class ClaimClient:
             if exc.status == 409 and exc.code == "lease_expired":
                 self._finish_poll(body, None)
                 raise Expired("Server lease expired") from None
+            if missing and exc.status == 409 and exc.code == "bench_not_ready":
+                # A first request rejected by the server has no reservation.
+                self._finish_poll(body, None)
             raise
         if job is None:
             self._finish_poll(body, None)
@@ -172,6 +176,10 @@ class ClaimClient:
             raise ClaimError("Unexpected assignment")
         reservation = Reservation(job, job.lease.local_deadline_ns(sent))
         reservation.require_active(self.clock())
+        if missing:
+            # Do not start or forget a live reservation. Retry its exact request
+            # until expiry or a fresh diagnosis restores all instruments.
+            raise ClaimError("Pending claim requires unavailable instruments")
         self._finish_poll(body, job.run.id)
         reservation.require_active(self.clock())
         return reservation

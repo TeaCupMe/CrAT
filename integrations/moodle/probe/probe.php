@@ -98,6 +98,9 @@ foreach ($fixture['submissions'] as $n => $example) {
     $meta = $example['metadata'];
     $meta['assignment_id'] = (string)$module->id;
     $meta['student_id'] = (string)$other->id;
+    // Registration order breaks ties, even if attempt numbers run backwards.
+    $meta['attempt_number'] = 2 - $n;
+    $meta['submitted_at'] = '2026-12-01T12:00:00Z';
     $meta['scale']['maximum'] = $n === 0 ? '5' : '100';
     outbox::enqueue($meta, hex2bin($example['firmware_hex']));
     outbox::enqueue($meta, 'changed');
@@ -106,8 +109,16 @@ $isolated = outbox::snapshots($module->id, $other->id);
 ensure_probe(count($isolated) === 2 && $isolated[0]['metadata']['scale']['maximum'] === '5' &&
     $isolated[1]['metadata']['scale']['maximum'] === '100' &&
     $isolated[0]['firmware_hex'] === $fixture['submissions'][0]['firmware_hex'], 'Scale or image changed');
+$earlier = $meta;
+$earlier['external_attempt_id'] = '987654321';
+$earlier['attempt_number'] = 3;
+$earlier['submitted_at'] = '2026-12-01T11:59:59Z';
+outbox::enqueue($earlier, hex2bin($example['firmware_hex']));
 ensure_probe(outbox::dispatch($module->id, $other->id,
-    static fn() => ['code' => 'submission_conflict']) === 'blocked', 'Conflict ignored');
+    static function(array $item) use ($earlier): array {
+        ensure_probe($item['metadata']['external_attempt_id'] === $earlier['external_attempt_id'], 'Wrong order');
+        return ['code' => 'submission_conflict'];
+    }) === 'blocked', 'Conflict ignored');
 $unexpected = static fn() => throw new RuntimeException('Unexpected delivery');
 ensure_probe(outbox::dispatch($module->id, $other->id, $unexpected) === 'blocked', 'Conflict lost');
 
