@@ -19,9 +19,9 @@ final class observer {
             throw new \RuntimeException('Expected exactly one submitted firmware');
         }
         $file = reset($files);
-        if ($file->get_filesize() < 1 || $file->get_filesize() > 65536 ||
-                strtolower(pathinfo($file->get_filename(), PATHINFO_EXTENSION)) !== 'bin') {
-            throw new \RuntimeException('Expected a BluePill .bin image up to 65536 bytes');
+        firmware::check_size($file->get_filesize());
+        if (strtolower(pathinfo($file->get_filename(), PATHINFO_EXTENSION)) !== 'bin') {
+            throw new \RuntimeException('Expected one .bin firmware image');
         }
         $bytes = $file->get_content();
         $meta = self::$binding;

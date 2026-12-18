@@ -13,6 +13,7 @@ final class outbox {
         if ($DB->record_exists(self::TABLE, $key)) {
             return; // A duplicate event cannot replace the original snapshot.
         }
+        firmware::check_size(strlen($bytes));
         $metadata['firmware'] = [
             'object_id' => \core\uuid::generate(),
             'sha256' => hash('sha256', $bytes),
@@ -107,11 +108,7 @@ final class outbox {
     private static function submit(string $payload, callable $send): array {
         $item = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
         $meta = $item['metadata'];
-        $bytes = hex2bin($item['firmware_hex']);
-        if ($bytes === false || strlen($bytes) !== $meta['firmware']['size_bytes'] ||
-                hash('sha256', $bytes) !== $meta['firmware']['sha256']) {
-            throw new \UnexpectedValueException('Invalid stored firmware');
-        }
+        firmware::decode($item);
         $reply = $send($item);
         if (!in_array($reply['code'] ?? null, ['binding_mismatch', 'submission_conflict'], true) &&
                 !self::matches($meta, $reply)) {

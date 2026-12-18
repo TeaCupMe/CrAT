@@ -14,15 +14,7 @@ final class lms_client {
 
     public function submit(array $item): array {
         $meta = $item['metadata'];
-        $hex = $item['firmware_hex'];
-        if (!is_string($hex) || strlen($hex) > 131072 || strlen($hex) % 2 || !ctype_xdigit($hex)) {
-            throw new \UnexpectedValueException('Invalid firmware encoding or length');
-        }
-        $bytes = hex2bin($hex);
-        if (strlen($bytes) !== $meta['firmware']['size_bytes'] ||
-                hash('sha256', $bytes) !== $meta['firmware']['sha256']) {
-            throw new \UnexpectedValueException('Invalid firmware snapshot');
-        }
+        $bytes = firmware::decode($item);
         $boundary = 'crat-' . bin2hex(random_bytes(24));
         $body = "--$boundary\r\nContent-Disposition: form-data; name=\"metadata\"\r\n" .
             "Content-Type: application/json\r\n\r\n" . json_encode($meta, JSON_THROW_ON_ERROR) .

@@ -4,10 +4,12 @@ if (PHP_SAPI !== 'cli') {
     exit(1);
 }
 define('MOODLE_INTERNAL', true);
+require __DIR__ . '/local_cratprobe/classes/firmware.php';
 require __DIR__ . '/local_cratprobe/classes/delivery.php';
 require __DIR__ . '/local_cratprobe/classes/outbox.php';
 require __DIR__ . '/local_cratprobe/classes/lms_client.php';
 use local_cratprobe\lms_client;
+use local_cratprobe\firmware;
 use local_cratprobe\delivery;
 use local_cratprobe\outbox;
 
@@ -51,6 +53,22 @@ function reject_response(callable $operation): void {
     }
     throw new RuntimeException('Accepted invalid CrAT transport data');
 }
+// Both F103 and F411 are limited to 64 KiB for laboratory 1. The server
+// validates vectors against the original binding, never a client MCU hint.
+foreach ([0x20005000, 0x20020000] as $stack) {
+    $bytes = str_pad(pack('VV', $stack, 0x08000009), 65536, "\0");
+    firmware::check_size(strlen($bytes));
+    $descriptor = ['size_bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
+    $item = ['metadata' => ['firmware' => $descriptor], 'firmware_hex' => bin2hex($bytes)];
+    if (firmware::decode($item) !== $bytes) {
+        throw new RuntimeException('Firmware bytes changed');
+    }
+    foreach (['', '0', 'gg', 'ff' . $item['firmware_hex'], str_repeat('ab', 65536)] as $bad) {
+        reject_response(fn() => firmware::decode(['firmware_hex' => $bad] + $item));
+    }
+}
+reject_response(fn() => firmware::check_size(0));
+reject_response(fn() => firmware::check_size(65537));
 $headers = [
     'x-request-id' => '07032dbb-3300-474f-8006-50bd62036245',
     'content-type' => 'application/json; charset=utf-8',
