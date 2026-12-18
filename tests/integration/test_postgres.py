@@ -78,7 +78,9 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
     with engine.begin() as connection:
         upgrade(connection)
         context = MigrationContext.configure(connection)
-        assert context.get_current_heads() == ("0006_lms_keys",)
+        assert context.get_current_heads() == ("0007_firmware_access",)
+        command.downgrade(migration_config(connection), "0006_lms_keys")
+        assert connection.scalar(text("SELECT to_regclass('moodle_firmware_access')")) is None
         command.downgrade(migration_config(connection), "0005_attempts")
         assert context.get_current_revision() == "0005_attempts"
         assert connection.scalar(text("SELECT to_regclass('lms_keys')")) is None
@@ -95,7 +97,7 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
         )
         lookup = text("SELECT name FROM laboratories WHERE id=:id")
         upgrade(connection)
-        assert context.get_current_heads() == ("0006_lms_keys",)
+        assert context.get_current_heads() == ("0007_firmware_access",)
         assert connection.scalar(text("SELECT count(*) FROM attempts")) == 0
         assert connection.scalar(lookup, {"id": lab}) == "Lab S1"
         command.downgrade(migration_config(connection), "0004_access")
@@ -780,7 +782,7 @@ def test_staff_http_access(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def _deliveries(
-    engine: Engine, instance: UUID
+    engine: Engine, instance: UUID, *, lab: UUID | None = None
 ) -> tuple[VersionRef, list[tuple[MoodleSubmission, bytes]]]:
     examples = json.loads((EXAMPLES / "contracts/moodle.json").read_bytes())
     deliveries: list[tuple[MoodleSubmission, bytes]] = []
@@ -819,7 +821,7 @@ def _deliveries(
             binding = AssignmentBinding.model_validate(
                 examples["bindings"][n] | {"check_version_id": version.id}
             )
-            record_binding(db, instance, binding)
+            record_binding(db, instance, binding, lab_id=lab)
             request = MoodleSubmission.model_validate(
                 wire["metadata"]
                 | {"check_version_id": version.id, "scale": {"maximum": "5" if n else "100"}}
@@ -827,6 +829,119 @@ def _deliveries(
             deliveries.append((request, bytes.fromhex(wire["firmware_hex"])))
 
     return rubric.reference(), deliveries
+
+
+def test_download_firmware(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from crat_contracts.moodle import CourseAccess
+    from crat_contracts.staff import Login
+    from crat_server import lms_keys, sessions, staff_access
+    from crat_server.attempts import record_firmware_access
+    from crat_server.main import app
+
+    monkeypatch.setattr(sessions, "staff_engine", lambda: engine)
+    monkeypatch.setattr(staff_access, "staff_engine", lambda: engine)
+    monkeypatch.setenv("CRAT_ARTIFACT_ROOT", str(tmp_path))
+    instance, foreign = uuid4(), uuid4()
+    lab = sessions.DEFAULT_LAB
+    _, deliveries = _deliveries(engine, instance, lab=lab)
+    _, old = _deliveries(engine, foreign)  # An old unscoped binding must stay closed.
+    original, image = deliveries[0]
+    service = Attempts(engine, LocalFiles(tmp_path))
+    attempt = service.submit(instance, original, image)
+    unscoped = service.submit(foreign, *old[0])
+    access = CourseAccess(
+        schema_version="1.0",
+        link_id=uuid4(),
+        teacher_id="42",
+        course_id=original.course_id,
+        assignment_id=original.assignment_id,
+    )
+    login = Login(schema_version="1.0", username="teacher", password="private-2")
+    with engine.begin() as db:
+        lms_keys.issue(db, instance)
+        lms_keys.issue(db, foreign)
+        teacher = sessions.create_user(db, login, "Teacher")
+        other = sessions.create_user(db, login.model_copy(update={"username": "other"}), "Other")
+        params = {"staff": teacher, "lab": lab}
+        db.execute(
+            text("""
+            INSERT INTO lab_members(lab_id,staff_id,roles)
+            VALUES (:lab,:staff,ARRAY['teacher'])
+        """),
+            params,
+        )
+        file = load_attempt(db, attempt.id).submission.firmware
+        record_firmware_access(db, foreign, teacher, access, allowed=True)
+        record_firmware_access(db, instance, other, access, allowed=True)
+        for field in ("course_id", "assignment_id"):
+            record_firmware_access(
+                db, instance, teacher, access.model_copy(update={field: "other"}), allowed=True
+            )
+
+    prefix = "/api/v1/staff"
+    path = prefix + f"/attempts/{attempt.id}/firmware"
+    with TestClient(app) as insecure:
+        assert insecure.get(path).status_code == 403
+    with TestClient(app, base_url="https://testserver") as client:
+        assert client.get(path).status_code == 401
+        csrf = client.get(prefix + "/session").json()["csrf_token"]
+        signed = client.post(
+            prefix + "/session",
+            json=login.model_dump(),
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": str(uuid4())},
+        )
+        assert signed.status_code == 200
+        assert client.get(path).status_code == 404
+        assert client.get(prefix + f"/attempts/{unscoped.id}/firmware").status_code == 404
+        with engine.begin() as db:
+            record_firmware_access(db, instance, teacher, access, allowed=True)
+        assert client.get(prefix + f"/attempts/{file.object_id}/firmware").status_code == 404
+        for _ in range(2):
+            response = client.get(path)
+            assert response.status_code == 200 and response.content == image
+            assert response.headers["Cache-Control"] == "no-store"
+            assert response.headers["Content-Type"] == "application/octet-stream"
+            assert int(response.headers["Content-Length"]) == len(image)
+            assert response.headers["X-Content-SHA256"] == hashlib.sha256(image).hexdigest()
+            assert response.headers["X-Request-ID"]
+
+        with engine.begin() as db:
+            rows = db.execute(
+                text("""
+                SELECT actor_id,lab_id,action,object_id,reason FROM staff_audit
+            """)
+            ).all()
+            assert rows == [(teacher, lab, "downloadFirmware", attempt.id, str(file.object_id))] * 2
+            db.execute(
+                text("UPDATE moodle_firmware_access SET checked_at=now()-interval '5 minutes'")
+            )
+        assert client.get(path).status_code == 404
+        with engine.begin() as db:
+            record_firmware_access(db, instance, teacher, access, allowed=True)
+            record_firmware_access(db, instance, teacher, access, allowed=False)
+        assert client.get(path).status_code == 404
+        with engine.begin() as db:
+            record_firmware_access(db, instance, teacher, access, allowed=True)
+        for roles, status in [(["engineer"], 403), (["admin"], 403), ([], 404)]:
+            with engine.begin() as db:
+                db.execute(
+                    text("UPDATE lab_members SET roles=CAST(:roles AS text[])"), {"roles": roles}
+                )
+            assert client.get(path).status_code == status
+        with engine.begin() as db:
+            db.execute(text("UPDATE lab_members SET roles=ARRAY['teacher']"))
+        blob = tmp_path / file.object_id.hex
+        blob.write_bytes(bytes(len(image)))
+        damaged = client.get(path)
+        assert damaged.status_code == 503 and damaged.headers["Cache-Control"] == "no-store"
+        blob.unlink()
+        assert client.get(path).status_code == 503
+        with engine.begin() as db:
+            lms_keys.revoke(db, instance)
+            assert db.scalar(text("SELECT count(*) FROM staff_audit")) == 2
+        assert client.get(path).status_code == 404
 
 
 def test_admission_snapshots_retry_conflicts_and_rejection(engine: Engine, tmp_path: Path) -> None:

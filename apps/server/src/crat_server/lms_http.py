@@ -1,8 +1,6 @@
 """K4 delivery and status. The authenticated integration owns the external identifiers."""
 
-import os
 from functools import partial
-from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
@@ -14,7 +12,7 @@ from crat_contracts.common import Text
 from crat_contracts.moodle import LmsAttempt
 from crat_contracts.rest import API_PREFIX, ErrorResponse
 
-from .artifacts import LocalFiles
+from .artifacts import configured_files
 from .attempts import Attempts
 from .authorization import authorize
 from .lms_keys import verify
@@ -38,11 +36,8 @@ def _access(request: Request, response: Response) -> tuple[UUID, Attempts]:
         if authorize(request, "lms", partial(verify, connection)).id != instance:
             raise ApiProblem(403, "forbidden")
 
-    directory = os.getenv("CRAT_ARTIFACT_ROOT")
-    if not directory or not Path(directory).is_absolute():
-        raise ApiProblem(503, "unavailable")
     response.headers["Cache-Control"] = "no-store"
-    return actor.id, Attempts(engine, LocalFiles(Path(directory)), guard=guard)
+    return actor.id, Attempts(engine, configured_files(), guard=guard)
 
 
 Access = Annotated[tuple[UUID, Attempts], Depends(_access)]

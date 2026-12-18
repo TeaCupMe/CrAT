@@ -11,7 +11,13 @@ from sqlalchemy import Connection, Engine, text
 
 from crat_contracts.attempts import Attempt, AttemptStatus, Submission
 from crat_contracts.hardware import HardwareRequirements
-from crat_contracts.moodle import AssignmentBinding, AttemptAddress, LmsAttempt, MoodleSubmission
+from crat_contracts.moodle import (
+    AssignmentBinding,
+    AttemptAddress,
+    CourseAccess,
+    LmsAttempt,
+    MoodleSubmission,
+)
 from crat_scenario.hardware import get_platform
 
 from .artifacts import BlobStore, artifact_transaction
@@ -36,7 +42,9 @@ def image_error(image: bytes) -> str | None:
     return None
 
 
-def record_binding(db: Connection, instance: UUID, binding: AssignmentBinding) -> None:
+def record_binding(
+    db: Connection, instance: UUID, binding: AssignmentBinding, *, lab_id: UUID | None = None
+) -> None:
     """Persist an authorized D2 decision. Previous bindings stay valid for delayed delivery."""
     content = Content(db)
     check = content.check_version(binding.check_version_id)
@@ -47,11 +55,38 @@ def record_binding(db: Connection, instance: UUID, binding: AssignmentBinding) -
     db.execute(
         text("""
             INSERT INTO assignment_bindings
-                (instance_id, binding_id, course_id, assignment_id, check_version_id)
-            VALUES (:instance, :id, :course_id, :assignment_id, :check_version_id)
+                (instance_id, binding_id, course_id, assignment_id, check_version_id, lab_id)
+            VALUES (:instance, :id, :course_id, :assignment_id, :check_version_id, :lab)
         """),
-        binding.model_dump() | {"instance": instance},
+        binding.model_dump() | {"instance": instance, "lab": lab_id},
     )
+
+
+def record_firmware_access(
+    db: Connection, instance: UUID, staff_id: UUID, access: CourseAccess, *, allowed: bool
+) -> None:
+    """Only D2 may record a fresh Moodle decision after resolving the teacher link to staff."""
+    params = access.model_dump() | {"instance": instance, "staff": staff_id}
+    if allowed:
+        db.execute(
+            text("""
+                INSERT INTO moodle_firmware_access
+                    (instance_id,staff_id,course_id,assignment_id,link_id)
+                VALUES (:instance,:staff,:course_id,:assignment_id,:link_id)
+                ON CONFLICT (instance_id,staff_id,course_id,assignment_id) DO UPDATE
+                SET link_id=EXCLUDED.link_id, checked_at=clock_timestamp()
+            """),
+            params,
+        )
+    else:
+        db.execute(
+            text("""
+                DELETE FROM moodle_firmware_access
+                WHERE instance_id=:instance AND staff_id=:staff
+                AND course_id=:course_id AND assignment_id=:assignment_id
+            """),
+            params,
+        )
 
 
 def load_attempt(db: Connection, attempt_id: UUID) -> Attempt:
