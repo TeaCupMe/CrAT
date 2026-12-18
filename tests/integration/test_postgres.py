@@ -9,7 +9,7 @@ from datetime import timedelta
 from io import BytesIO
 from pathlib import Path
 from threading import Barrier
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from alembic import command
@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError as ConstraintError
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from crat_contracts.api import Assignment, Operation, Reason, RunSnapshot
-from crat_contracts.attempts import Attempt, Submission
+from crat_contracts.attempts import Attempt, Submission, VersionRef
 from crat_contracts.hardware import HardwareProfile
 from crat_contracts.jobs import (
     GradeDelivery,
@@ -78,7 +78,13 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
     with engine.begin() as connection:
         upgrade(connection)
         context = MigrationContext.configure(connection)
-        assert context.get_current_heads() == ("0005_attempts",)
+        assert context.get_current_heads() == ("0006_lms_keys",)
+        command.downgrade(migration_config(connection), "0005_attempts")
+        assert context.get_current_revision() == "0005_attempts"
+        assert connection.scalar(text("SELECT to_regclass('lms_keys')")) is None
+        assert connection.scalar(text("SELECT count(*) FROM attempts")) == 0
+        upgrade(connection)
+        assert connection.scalar(text("SELECT count(*) FROM lms_keys")) == 0
         command.downgrade(migration_config(connection), "0004_access")
         assert context.get_current_revision() == "0004_access"
         assert connection.scalar(text("SELECT to_regclass('submission_inputs')")) is None
@@ -89,7 +95,7 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
         )
         lookup = text("SELECT name FROM laboratories WHERE id=:id")
         upgrade(connection)
-        assert context.get_current_heads() == ("0005_attempts",)
+        assert context.get_current_heads() == ("0006_lms_keys",)
         assert connection.scalar(text("SELECT count(*) FROM attempts")) == 0
         assert connection.scalar(lookup, {"id": lab}) == "Lab S1"
         command.downgrade(migration_config(connection), "0004_access")
@@ -757,11 +763,10 @@ def test_staff_http_access(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> N
         assert blocked.status_code == 429 and blocked.headers["Retry-After"] == "60"
 
 
-def test_admission_snapshots_retry_conflicts_and_rejection(engine: Engine, tmp_path: Path) -> None:
-    instance = uuid4()
+def _deliveries(
+    engine: Engine, instance: UUID
+) -> tuple[VersionRef, list[tuple[MoodleSubmission, bytes]]]:
     examples = json.loads((EXAMPLES / "contracts/moodle.json").read_bytes())
-    files = LocalFiles(tmp_path)
-    service = Attempts(engine, files)
     deliveries: list[tuple[MoodleSubmission, bytes]] = []
     with engine.begin() as db:
         content = Content(db)
@@ -805,6 +810,14 @@ def test_admission_snapshots_retry_conflicts_and_rejection(engine: Engine, tmp_p
             )
             deliveries.append((request, bytes.fromhex(wire["firmware_hex"])))
 
+    return rubric.reference(), deliveries
+
+
+def test_admission_snapshots_retry_conflicts_and_rejection(engine: Engine, tmp_path: Path) -> None:
+    instance = uuid4()
+    files = LocalFiles(tmp_path)
+    service = Attempts(engine, files)
+    initial_rubric, deliveries = _deliveries(engine, instance)
     # The first request arrives after the assignment has switched to a newer version.
     original, image = deliveries[0]
     with pytest.raises(ApiProblem) as error:
@@ -878,8 +891,126 @@ def test_admission_snapshots_retry_conflicts_and_rejection(engine: Engine, tmp_p
             assert saved.firmware.sha256 == request.firmware.sha256
             with files.verified(saved.firmware) as source:
                 assert source.read() == blob
-        assert Content(db).check_version(first.check_version_id).rubric == rubric.reference()
+        assert Content(db).check_version(first.check_version_id).rubric == initial_rubric
         db.execute(text("UPDATE attempts SET status='RUNNING' WHERE id=:id"), {"id": first.id})
     assert service.submit(instance, original, image).status == "RUNNING"
     with pytest.raises(ConstraintError, match="immutable"), engine.begin() as db:
         db.execute(text("UPDATE submission_inputs SET submitted_at=now()"))
+
+
+def test_moodle_attempt_routes(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastapi import Request
+    from fastapi.testclient import TestClient
+
+    from crat_server import lms_http, lms_keys
+    from crat_server.main import app
+
+    instance, other = uuid4(), uuid4()
+    _, deliveries = _deliveries(engine, instance)
+    monkeypatch.setattr(lms_http, "staff_engine", lambda: engine)
+    monkeypatch.setenv("CRAT_ARTIFACT_ROOT", str(tmp_path))
+    with engine.begin() as db:
+        token = lms_keys.issue(db, instance)
+        foreign = lms_keys.issue(db, other)
+        assert (
+            db.scalar(text("SELECT digest FROM lms_keys WHERE instance_id=:id"), {"id": instance})
+            == hashlib.sha256(token.encode()).digest()
+        )
+
+    path = "/api/v1/lms/attempts"
+    bearer = {"Authorization": "Bearer " + token}
+    wrong = {"Authorization": "Bearer " + foreign}
+    original, image = deliveries[0]
+    auth = {"Content-Type": "multipart/form-data; boundary=crat"} | bearer
+
+    def form(meta: MoodleSubmission, firmware: bytes) -> bytes:
+        return (
+            b'--crat\r\nContent-Disposition: form-data; name="metadata"\r\n'
+            b"Content-Type: application/json; charset=UTF-8\r\n\r\n"
+            + meta.model_dump_json().encode()
+            + b'\r\n--crat\r\nContent-Disposition: form-data; name="firmware"; '
+            b'filename="../../outside.bin"\r\nContent-Type: application/octet-stream\r\n\r\n'
+            + firmware
+            + b"\r\n--crat--\r\n"
+        )
+
+    body = form(original, image)
+    with TestClient(app) as insecure:
+        assert insecure.post(path, headers=auth, content=body).status_code == 403
+    with TestClient(app, base_url="https://testserver") as client:
+        assert client.post(path, content=body).status_code == 401
+        assert (
+            client.post(path, headers=auth | wrong, content=body).json()["code"]
+            == "binding_mismatch"
+        )
+        assert client.post(path, headers=bearer, content=b"{}").status_code == 415
+        assert (
+            client.post(path, headers=auth, content=form(original, b"x" * 65537)).status_code == 413
+        )
+        for invalid, status in (
+            (body[:-10], 400),
+            (body.replace(b"application/json", b"text/plain"), 415),
+            (body.replace(b'name="firmware"', b'name="metadata"'), 400),
+            (body.replace(b'name="metadata"', b'name="other"'), 400),
+            (body.replace(b'"course_id"', b'"secret-field"'), 422),
+            (form(original, bytes(len(image))), 422),
+            (b"0" * 100000, 413),
+        ):
+            failure = client.post(path, headers=auth, content=invalid)
+            assert failure.status_code == status
+            assert token not in failure.text and "secret-field" not in failure.text
+            assert failure.headers["cache-control"] == "no-store"
+        assert not list(tmp_path.iterdir())
+
+        reply = client.post(path, headers=auth, content=body)
+        assert reply.status_code == 200
+        assert reply.headers["cache-control"] == "no-store"
+        assert reply.headers["x-request-id"]
+        first = LmsAttempt.model_validate(reply.json())
+        assert first.status == "QUEUED" and first.check_version_id == original.check_version_id
+        assert client.post(path, headers=auth, content=body).json() == reply.json()
+        changed = original.model_copy(update={"scale": deliveries[1][0].scale})
+        conflict = client.post(path, headers=auth, content=form(changed, image))
+        assert conflict.status_code == 409 and conflict.json()["code"] == "submission_conflict"
+        second = client.post(path, headers=auth, content=form(*deliveries[1]))
+        assert second.status_code == 200 and second.json()["id"] != str(first.id)
+        assert len(list(tmp_path.iterdir())) == 2
+        query = {
+            "student_id": original.student_id,
+            "course_id": original.course_id,
+            "assignment_id": original.assignment_id,
+        }
+        target = path + "/" + str(first.id)
+        assert client.get(target, headers=bearer, params=query).json() == reply.json()
+        assert client.get(target, headers=wrong, params=query).status_code == 404
+        assert client.get(target, headers=bearer).status_code == 422
+        for key in query:
+            assert (
+                client.get(target, headers=bearer, params=query | {key: "other"}).status_code == 404
+            )
+
+        with engine.begin() as db:
+            rotated = lms_keys.issue(db, instance)
+            assert db.scalar(text("SELECT count(*) FROM submission_conflicts")) == 1
+            db.execute(text("UPDATE attempts SET status='RUNNING' WHERE id=:id"), {"id": first.id})
+        assert client.get(target, headers=bearer, params=query).status_code == 401
+        refreshed = {"Authorization": "Bearer " + rotated}
+        assert client.get(target, headers=refreshed, params=query).json()["status"] == "RUNNING"
+        assert (
+            client.post(path, headers=auth | refreshed, content=body).json()["status"] == "RUNNING"
+        )
+
+        parse = lms_http.read_submission
+
+        async def revoke_during_upload(request: Request) -> tuple[MoodleSubmission, bytes]:
+            fields = await parse(request)
+            with engine.begin() as db:
+                lms_keys.revoke(db, instance)
+            return fields
+
+        monkeypatch.setattr(lms_http, "read_submission", revoke_during_upload)
+        assert client.post(path, headers=auth | refreshed, content=body).status_code == 401
+        assert client.get(target, headers=refreshed, params=query).status_code == 401
+        assert client.get(target, headers=wrong, params=query).status_code == 404
