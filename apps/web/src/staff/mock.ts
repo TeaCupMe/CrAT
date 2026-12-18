@@ -1,3 +1,4 @@
+import { normalizeYaml } from "./draftCommands";
 import sample from "../../../../examples/contracts/staff.json";
 import type { Schema } from "./client";
 import { staffRoutes } from "../generated/staffRoutes";
@@ -77,6 +78,11 @@ function reportFor(item: Schema["AttemptRow"], base: Schema["StaffReport"]): Sch
   };
 }
 
+async function digest(source: string) {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
+  return Array.from(new Uint8Array(hash), (v) => v.toString(16).padStart(2, "0")).join("");
+}
+
 // Local UI fixture. No request is forwarded to a real server.
 export function createStaffMock() {
   const { session, labs, attempts, report, draft, assignment, bench, preview } =
@@ -85,6 +91,19 @@ export function createStaffMock() {
   if (!teacher || !engineer || !admin) throw new Error("Отсутствуют лаборатории");
   const actor = session.user;
   const versions: Schema["PublishedContent"][] = [];
+  const ready = digest(draft.source_yaml).then((sha256) => {
+    if (!draft.published) return;
+    draft.published.sha256 = sha256;
+    versions.push({
+      schema_version: schema,
+      item_id: draft.item_id,
+      kind: draft.kind,
+      reference: draft.published,
+      source_yaml: fixture.draft.source_yaml,
+      published_at: draft.updated_at,
+      comment: "Образец первой лабораторной",
+    });
+  });
   const reports = new Map(
     attempts.items.filter((a) => a.grade).map((a) => [a.id, reportFor(a, report)]),
   );
@@ -121,6 +140,7 @@ export function createStaffMock() {
     return ok(result, 202);
   }
   const send: typeof fetch = async (resource, init) => {
+    await ready;
     const url = new URL(String(resource), "https://mock.invalid");
     const method = init?.method ?? "GET";
     const entry = Object.entries(staffRoutes).find(
@@ -136,6 +156,8 @@ export function createStaffMock() {
     const lab = labs.find((l) => l.id === part("lab"));
     const headers = new Headers(init?.headers);
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+    // Complete asynchronous work before the atomic access, replay and revision checks.
+    const sha256 = action === "publishDraft" ? await digest(draft.source_yaml) : "";
     if (action === "getSession") return ok(session);
     if (!session.user && action !== "loginStaff")
       return failure(401, "unauthenticated", "Сеанс завершён");
@@ -146,6 +168,11 @@ export function createStaffMock() {
       if (headers.get("X-CSRF-Token") !== session.csrf_token)
         return failure(403, "csrf_failed", "Получите новый сеанс");
       if (!key) return failure(400, "invalid_idempotency_key", "Нет ключа команды");
+      if (
+        !draft.editable &&
+        ["saveDraft", "validateDraft", "publishDraft", "restoreDraft"].includes(action)
+      )
+        return denied();
       const replay = receipts.get(key);
       if (!transition && replay)
         return replay.fingerprint === fingerprint
@@ -161,7 +188,7 @@ export function createStaffMock() {
             return failure(401, "unauthenticated", "Неверный демонстрационный логин");
           session.user = action === "loginStaff" ? actor : null;
           session.csrf_token = crypto.randomUUID();
-          receipts.clear();
+          // This demo has one actor. Like the API, keep receipts across session renewal.
           return ok(session);
         case "listLaboratories":
           return ok(page(labs));
@@ -229,6 +256,24 @@ export function createStaffMock() {
           const { source_yaml: _, ...card } = draft;
           return ok(page(lab?.id === teacher!.id ? [card] : []));
         }
+        case "listVersions": {
+          if (id !== draft.item_id) return missing();
+          const start = Number(url.searchParams.get("cursor") ?? 0);
+          const end = start + Number(url.searchParams.get("limit") ?? 50);
+          return ok({
+            ...page(versions.slice(start, end).map((version) => version.reference)),
+            next_cursor: end < versions.length ? String(end) : null,
+          });
+        }
+        case "restoreDraft": {
+          const version = versions.find((v) => v.reference.id === id);
+          if (!version) return missing();
+          if (body.expected_revision !== draft.revision) return conflict();
+          draft.source_yaml = version.source_yaml;
+          draft.updated_at = new Date().toISOString();
+          draft.revision++;
+          return ok(draft);
+        }
         case "getVersion":
           return versions.some((v) => v.reference.id === id)
             ? ok(versions.find((v) => v.reference.id === id))
@@ -249,7 +294,7 @@ export function createStaffMock() {
           // Controlled U1 example, full DSL diagnostics are provided by C4 in D1.
           const lines = draft.source_yaml.split("\n");
           const bad = lines.findIndex((l) => l.includes("PA99"));
-          const valid = draft.source_yaml === fixture.draft.source_yaml;
+          const valid = normalizeYaml(draft.source_yaml).trimEnd() === normalizeYaml(fixture.draft.source_yaml).trimEnd();
           if (action === "validateDraft")
             return ok({
               schema_version: schema,
@@ -274,7 +319,7 @@ export function createStaffMock() {
           draft.published = {
             id: crypto.randomUUID(),
             version: (draft.published?.version ?? 0) + 1,
-            sha256: digest,
+            sha256,
           };
           const version = {
             schema_version: schema,
@@ -285,7 +330,7 @@ export function createStaffMock() {
             published_at: new Date().toISOString(),
             comment: body.comment,
           };
-          versions.push(version);
+          versions.unshift(version);
           return ok(version);
         }
         case "previewRecalculation": {
@@ -345,14 +390,6 @@ export function createStaffMock() {
           return missing();
       }
     }
-    let digest = "";
-    if (action === "publishDraft") {
-      const hash = await crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode(draft.source_yaml),
-      );
-      digest = Array.from(new Uint8Array(hash), (v) => v.toString(16).padStart(2, "0")).join("");
-    }
     const response = handle();
     if (response.ok && method !== "GET" && !transition)
       receipts.set(key, { fingerprint, response: response.clone() });
@@ -360,6 +397,10 @@ export function createStaffMock() {
   };
   return {
     send,
+    sample: fixture.draft.source_yaml,
+    setEditable: (editable: boolean) => {
+      draft.editable = editable;
+    },
     concurrentEdit: () => {
       draft.revision++;
       draft.source_yaml += "# Изменено в другой вкладке\n";

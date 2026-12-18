@@ -1,0 +1,55 @@
+.panel .visual-editor {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) minmax(310px, 2.3fr) minmax(200px, 1.1fr);
+  align-items: start;
+  gap: 16px;
+  padding-top: 14px;
+  & > section { min-width: 0; padding: 18px; }
+  h2 { font-size: 16px; margin: 0 0 12px; overflow-wrap: anywhere; }
+  small, code { display: block; color: var(--muted); font-size: 12px; }
+  button[aria-pressed] {
+    width: 100%; height: auto; padding: 10px 12px; text-align: left;
+    justify-content: space-between; white-space: normal; overflow-wrap: anywhere;
+    background: var(--paper); color: var(--fg);
+  }
+  button[aria-pressed=true] {
+    background: var(--pale); border-color: var(--accent); color: var(--accent);
+  }
+  .flow-sections button { margin-bottom: 6px; border-color: transparent; }
+  .flow-canvas {
+    background-image: radial-gradient(var(--line) 1px, transparent 1px);
+    background-size: 14px 14px; overflow: auto;
+    .between { margin-bottom: 16px; flex-wrap: wrap; gap: 10px; }
+    h2 { margin: 0; }
+  }
+  .flow-node {
+    margin-left: 14px; padding: 0 0 14px 16px; border-left: 2px solid var(--line);
+    position: relative;
+    &::before { content: ""; position: absolute; left: -2px; top: 28px; width: 18px; border-top: 2px solid var(--line); }
+    button { display: grid; grid-template-columns: auto 1fr minmax(0, 32%); gap: 12px; min-width: 216px; }
+    small { text-align: right; white-space: pre-wrap; }
+  }
+  .flow-number { color: var(--accent); font: bold 12px monospace; }
+  .flow-branch { padding: 12px 0 0; strong { font-size: 12px; color: var(--muted); } }
+  select { min-width: 155px; margin: 0; color: var(--accent); }
+  .flow-settings {
+    overflow-wrap: anywhere;
+    form { display: grid; gap: 12px; margin-top: 16px; }
+    input { width: 100%; min-width: 0; font-family: monospace; }
+    label { display: grid; gap: 4px; min-width: 0; }
+    p[role=status] { color: var(--green); }
+  }
+  @media (max-width: 1120px) {
+    grid-template-columns: minmax(290px, 2fr) minmax(200px, 1fr);
+    .flow-sections {
+      grid-column: 1 / -1; display: flex; overflow: auto; gap: 6px;
+      button { min-width: 170px; margin: 0; }
+      h2 { display: none; }
+    }
+  }
+  @media (max-width: 760px) {
+    grid-template-columns: minmax(0, 1fr);
+    & > section { padding: 12px; }
+    .flow-canvas { max-height: 50vh; }
+  }
+}

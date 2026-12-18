@@ -5,10 +5,21 @@ from fastapi import FastAPI
 from crat_contracts.health import HealthResponse
 from crat_contracts.rest import API_PREFIX, SUPPORTED, ApiVersions
 
+from .catalog import Json, describe
 from .rest import install_rest, public_responses
+from .staff_access import router
 
-app = FastAPI(title="CrAT API", version=version("crat-server"))
+
+class Server(FastAPI):
+    def openapi(self) -> Json:
+        if self.openapi_schema is None:
+            self.openapi_schema = describe(super().openapi(), planned=False)
+        return self.openapi_schema
+
+
+app = Server(title="CrAT API", version=version("crat-server"))
 install_rest(app)
+app.include_router(router)
 
 
 @app.get(API_PREFIX + "/system/health", tags=["system"], responses=public_responses())

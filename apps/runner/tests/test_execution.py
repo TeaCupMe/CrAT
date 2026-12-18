@@ -10,7 +10,7 @@ from crat_runner.cli import main
 from crat_runner.execution import execute
 from crat_runner.instruments import Level, Reception, Trace, Transmission
 from crat_runner.simulation import Failure, Firmware, Simulation
-from crat_scenario import ParsedScenario, load_scenario, parse_scenario
+from crat_scenario import ParsedScenario, ScenarioError, load_scenario, parse_scenario
 from crat_scenario.check_hardware import read_document
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples"
@@ -265,13 +265,25 @@ def test_changed_yaml_drives_execution(lab: ParsedScenario, profile: HardwarePro
 def test_unsupported_step_rejected_before_flash(
     lab: ParsedScenario, profile: HardwareProfile
 ) -> None:
+    # The unsupported operation must be caught even in a branch never taken.
     parsed = parse_scenario(
         lab.source.text.replace(
-            "tests:\n", "teardown: [{repeat: {count: 2, steps: [{reset: {}}]}}]\ntests:\n"
+            "tests:\n",
+            """
+teardown:
+  - repeat:
+      count: 2
+      steps:
+        - if:
+            condition: {left: 1, operator: eq, right: 2}
+            then:
+              - uart.send: {interface: USART1, data: "OFF", timeout: 10ms}
+tests:
+""",
         )
     )
     bench = VirtualBench(profile, parsed.requirements)
-    with pytest.raises(ValueError, match="repeat"):
+    with pytest.raises(ValueError, match="Тайм-аут отправки"):
         execute(parsed, bench, IMAGE, sha256=SHA)
     assert not bench.dut.programmed
 
@@ -325,3 +337,71 @@ def test_default_timeout_policy_continues_current_test(
     after = result.observation("switching", 1, "first_off.trace")
     assert isinstance(reply, Reception) and reply.status == "timeout"
     assert isinstance(after, Trace) and after.initial and after.start_ns == reply.end_ns
+
+
+LOOPS = EXAMPLES / "scenarios/loop_control.yaml"
+
+
+def test_repeat_measurements_and_conditions(profile: HardwareProfile) -> None:
+    parsed = load_scenario(LOOPS)
+    bench = VirtualBench(profile, parsed.requirements)
+    report = execute(parsed, bench, IMAGE, sha256=SHA)
+    assert report.status == "completed"
+    assert report.operations == parsed.operations == 20
+    assert report.transmissions == report.resets == 2
+    first = report.observation("startup", 1, "poll[1].status.reply")
+    second = report.observation("startup", 1, "poll[2].status.reply")
+    assert isinstance(first, Reception) and isinstance(second, Reception)
+    assert first.data == second.data == b"OFF\r\n"
+    assert first.end_ns + 100 * MS == second.start_ns
+    assert [s.detail for s in report.steps if s.operation == "if"] == ["then", "then", "else"]
+    assert [s.detail for s in report.steps if s.operation == "log"] == ["Сбор завершён", "LOW"]
+    assert bench.dut.in_reset
+
+
+@pytest.mark.parametrize("policy", ["skip_iteration", "skip_test", "abort_scenario"])
+def test_loop_exit_and_missing_dependency(profile: HardwareProfile, policy: str) -> None:
+    text = LOOPS.read_text(encoding="utf-8").replace(
+        "on_timeout: skip_test", "on_timeout: " + policy
+    )
+    text = text.replace("  - id: startup", "  - id: startup\n    iterations: 2")
+    text = text.replace("max_operations: 20", "max_operations: 37")
+    parsed = parse_scenario(text)
+    bench = VirtualBench(profile, parsed.requirements, Simulation(silent_commands=frozenset({1})))
+    report = execute(parsed, bench, IMAGE, sha256=SHA)
+    assert report.status == ("aborted" if policy == "abort_scenario" else "completed")
+    assert report.steps[0].status == "interrupted" and report.steps[0].detail == policy
+    retry = policy == "skip_iteration"
+    assert report.transmissions == (3 if retry else 1)
+    assert report.tests[0].iterations == (2 if retry else 1)
+    assert report.tests[1].status == ("completed" if retry else "skipped")
+    assert report.resets == (2 if retry else 1)
+    assert [s.detail for s in report.steps if s.phase == "after_each"] == ["Сбор завершён"] * (
+        2 if retry else 1
+    )
+    assert bench.dut.in_reset
+
+
+def test_skip_when_false_and_abort_inside_branch(profile: HardwareProfile) -> None:
+    source = LOOPS.read_text(encoding="utf-8")
+    parsed = parse_scenario(source.replace("right: false", "right: true"))
+    report = execute(parsed, VirtualBench(profile, parsed.requirements), IMAGE, sha256=SHA)
+    assert report.status == "completed" and report.resets == 1
+    assert report.tests[1].status == "skipped" and report.operations == 17
+    parsed = parse_scenario(source.replace("right: 0.1s", "right: 0.11s"))
+    report = execute(parsed, VirtualBench(profile, parsed.requirements), IMAGE, sha256=SHA)
+    assert report.status == "aborted" and report.transmissions == 1
+    assert report.tests[1].status == "skipped"
+    assert report.steps[-1].detail == "Сбор завершён"
+
+
+def test_loop_static_and_runtime_limits(profile: HardwareProfile) -> None:
+    text = LOOPS.read_text(encoding="utf-8")
+    with pytest.raises(ScenarioError, match="operation_limit"):
+        parse_scenario(text.replace("max_operations: 20", "max_operations: 19"))
+    parsed = parse_scenario(text.replace("timeout: 5s", "timeout: 1150ms"))
+    bench = VirtualBench(profile, parsed.requirements)
+    report = execute(parsed, bench, IMAGE, sha256=SHA)
+    assert report.status == "limit_exceeded" and report.end_ns == 1150 * MS
+    assert report.steps[0].status == "failed" and report.transmissions == 2
+    assert bench.dut.in_reset

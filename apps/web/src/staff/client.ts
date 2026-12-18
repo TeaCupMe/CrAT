@@ -61,6 +61,9 @@ export function createStaffClient(send: typeof fetch = fetch) {
       Accept: binary ? "application/octet-stream, application/json" : "application/json",
     });
     if (route.method !== "GET") {
+      // A refresh may itself have failed while offline. A new manual command
+      // can recover the session without retrying the previous write.
+      if (!csrf && epoch > 0 && input.key) await request("getSession", {});
       if (!csrf || !input.key) throw new Error("Сначала получите сеанс и ключ команды");
       headers.set("X-CSRF-Token", csrf);
       headers.set("Idempotency-Key", input.key);
@@ -92,8 +95,14 @@ export function createStaffClient(send: typeof fetch = fetch) {
       body: payload,
     });
     if (!response.ok) {
-      if (response.status === 401 && sent === epoch) csrf = undefined;
-      throw new StaffError(response.status, await response.json());
+      const problem: Schema["ErrorResponse"] = await response.json();
+      if (!sessionChange && sent === epoch && (response.status === 401 || problem.code === "csrf_failed")) {
+        // A failed read can also invalidate the previous CSRF token. Refresh
+        // the session only; the caller decides whether to retry the operation.
+        csrf = undefined;
+        await request("getSession", {});
+      }
+      throw new StaffError(response.status, problem);
     }
     if (binary) {
       const file = await response.blob();
