@@ -75,7 +75,11 @@ def engine() -> Iterator[Engine]:
 def test_migrate_twice_and_reverse(engine: Engine) -> None:
     with engine.begin() as connection:
         upgrade(connection)
-        assert MigrationContext.configure(connection).get_current_revision() == "0003_jobs"
+        assert MigrationContext.configure(connection).get_current_revision() == "0004_access"
+        command.downgrade(migration_config(connection), "0003_jobs")
+        assert connection.scalar(text("SELECT to_regclass('staff_users')")) is None
+        upgrade(connection)
+        assert connection.scalar(text("SELECT count(*) FROM laboratories")) == 1
         command.downgrade(migration_config(connection), "base")
         assert connection.scalar(text("SELECT to_regclass('background_jobs')")) is None
         assert connection.scalar(text("SELECT to_regclass('content_items')")) is None
@@ -598,3 +602,138 @@ def test_file_rollback_keeps_prior_objects(engine: Engine, tmp_path: Path) -> No
     with engine.begin() as conn:
         assert conn.scalar(text("SELECT count(*) FROM content_items")) == 0
         assert Artifacts(conn, files).find_by_sha256(kept.sha256) == [kept]
+
+
+def test_staff_http_access(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from crat_contracts.staff import Login, StaffSession
+    from crat_server import sessions, staff_access
+    from crat_server.main import app
+
+    monkeypatch.setattr(sessions, "staff_engine", lambda: engine)
+    monkeypatch.setattr(staff_access, "staff_engine", lambda: engine)
+    prefix = "/api/v1/staff"
+    admin = Login(schema_version="1.0", username="admin", password="private-1")
+    teacher = Login(schema_version="1.0", username="teacher", password="private-2")
+    with engine.begin() as db:
+        sessions.create_user(db, admin, "Admin", bootstrap=True)
+        uid = sessions.create_user(db, teacher, "Teacher")
+        assert db.scalar(text("SELECT bool_and(password_hash LIKE '$argon2id%') FROM staff_users"))
+
+    def headers(session: StaffSession) -> dict[str, str]:
+        return {"X-CSRF-Token": session.csrf_token, "Idempotency-Key": str(uuid4())}
+
+    def enter(client: TestClient, credentials: Login) -> StaffSession:
+        initial = client.get(prefix + "/session")
+        assert initial.headers["Cache-Control"] == "no-store"
+        cookie = initial.headers["set-cookie"].lower()
+        assert all(x in cookie for x in ("secure", "httponly", "samesite=lax", "path=/"))
+        anon = StaffSession.model_validate(initial.json())
+        assert anon.user is None
+        old = client.cookies["crat_session"]
+        data = credentials.model_dump()
+        assert client.post(prefix + "/session", json=data).status_code == 403
+        response = client.post(prefix + "/session", json=data, headers=headers(anon))
+        assert response.status_code == 200
+        signed = StaffSession.model_validate(response.json())
+        assert signed.user and signed.csrf_token != anon.csrf_token
+        assert client.cookies["crat_session"] != old
+        with TestClient(app, base_url="https://testserver") as other:
+            other.cookies.set("crat_session", old)
+            assert other.get(prefix + "/laboratories").status_code == 401
+        return signed
+
+    labs = prefix + "/laboratories"
+    with (
+        TestClient(app, base_url="https://testserver") as a,
+        TestClient(app, base_url="https://testserver") as t,
+    ):
+        root = enter(a, admin)
+        staff_session = enter(t, teacher)
+        assert t.get(labs).json()["items"] == []
+        template = {"schema_version": "1.0", "name": "B"}
+        assert t.post(labs, json=template, headers=headers(staff_session)).status_code == 403
+        created = a.post(labs, json=template, headers=headers(root)).json()
+        assert "grade" not in created["permissions"]
+        lab_b = labs + "/" + created["id"]
+        lab_a = labs + "/" + str(sessions.DEFAULT_LAB)
+        assert t.get(lab_b + "/members").status_code == 404
+        assert (
+            a.put(lab_b, json=template | {"expected_revision": 1}, headers=headers(root)).json()[
+                "revision"
+            ]
+            == 2
+        )
+        target = "/members/" + str(uid)
+        grant = {
+            "schema_version": "1.0",
+            "expected_revision": 0,
+            "roles": ["teacher"],
+            "reason": "test",
+        }
+        h = headers(root)
+        assert a.put(lab_a + target, json=grant, headers=h).status_code == 200
+        assert a.put(lab_a + target, json=grant, headers=h).json()["revision"] == 1
+        assert a.put(lab_b + target, json=grant, headers=h).json()["code"] == "idempotency_conflict"
+        assert (
+            a.put(lab_a + target, json=grant, headers=headers(root)).json()["code"]
+            == "revision_conflict"
+        )
+        assert (
+            a.put(
+                lab_b + target, json=grant | {"roles": ["engineer"]}, headers=headers(root)
+            ).status_code
+            == 200
+        )
+        listed = t.get(labs + "?limit=1").json()
+        cursor = listed["next_cursor"]
+        assert listed["items"][0]["roles"] == ["engineer"]
+        assert "grade" not in listed["items"][0]["permissions"]
+        assert "manage_benches" in listed["items"][0]["permissions"]
+        next_url = labs + "?cursor=" + cursor
+        assert a.get(next_url).status_code == 400
+        other_lab = t.get(next_url).json()["items"][0]
+        assert "grade" in other_lab["permissions"]
+        assert "manage_benches" not in other_lab["permissions"]
+        assert t.get(lab_a + "/members").status_code == 403
+        assert len(a.get(lab_a + "/members").json()["items"]) == 2
+        assert (
+            a.put(
+                lab_a + target,
+                json=grant | {"roles": [], "expected_revision": 1},
+                headers=headers(root),
+            ).status_code
+            == 200
+        )
+        assert len(t.get(labs).json()["items"]) == 1
+        assert t.get(lab_a + "/members").status_code == 404
+        with engine.begin() as db:
+            sessions.revoke_sessions(db, uid)
+            assert (
+                db.scalar(text("SELECT count(*) FROM staff_audit WHERE action='setMemberRoles'"))
+                == 3
+            )
+        assert t.get(labs).status_code == 401
+        signed_out = a.post(prefix + "/logout", headers=headers(root))
+        assert signed_out.json()["user"] is None
+        assert signed_out.json()["csrf_token"] != root.csrf_token
+        assert a.get(labs).status_code == 401
+        with engine.begin() as db:
+            db.execute(text("UPDATE staff_sessions SET expires_at=now()"))
+        assert (
+            a.post(
+                prefix + "/session",
+                json=admin.model_dump(),
+                headers=headers(StaffSession.model_validate(signed_out.json())),
+            ).status_code
+            == 401
+        )
+        new = StaffSession.model_validate(a.get(prefix + "/session").json())
+        with engine.begin() as db:
+            db.execute(text("UPDATE login_limits SET attempts=9"))
+        bad = admin.model_dump() | {"password": "wrong-secret"}
+        failed = a.post(prefix + "/session", json=bad, headers=headers(new))
+        assert failed.status_code == 401 and "wrong-secret" not in failed.text
+        blocked = a.post(prefix + "/session", json=bad, headers=headers(new))
+        assert blocked.status_code == 429 and blocked.headers["Retry-After"] == "60"

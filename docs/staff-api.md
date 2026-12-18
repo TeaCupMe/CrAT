@@ -1,6 +1,20 @@
 # API панели сотрудников · K5
 
-[OpenAPI 3.1](../packages/contracts/schemas/v1/openapi.json) описывает 38 операций с префиксом `/api/v1/staff`. Все имеют статус `planned`. Источники — [Pydantic](../packages/contracts/src/crat_contracts/staff.py) и [каталог](../tools/export_contracts.py). [Клиент](../apps/web/src/staff/client.ts) использует сгенерированные [пути](../apps/web/src/generated/staffRoutes.ts) и [типы](../apps/web/src/generated/api.ts). В [макетах U1](staff-ui.md#проверка-макетов-u1) ему передана локальная [заглушка](../apps/web/src/staff/mock.ts). Постоянные учётные записи, HTTP-обработчики и проверка полномочий через Moodle относятся к серверным задачам.
+[OpenAPI 3.1](../packages/contracts/schemas/v1/openapi.json) описывает 38 операций с префиксом `/api/v1/staff`. В S1 подключены первые восемь операций от `getSession` до `setMemberRoles`. Остальные имеют статус `planned`. Источники — [Pydantic](../packages/contracts/src/crat_contracts/staff.py) и [каталог](../apps/server/src/crat_server/catalog.py). [Клиент](../apps/web/src/staff/client.ts) использует сгенерированные [пути](../apps/web/src/generated/staffRoutes.ts) и [типы](../apps/web/src/generated/api.ts). В [макетах U1](staff-ui.md#проверка-макетов-u1) ему передана локальная [заглушка](../apps/web/src/staff/mock.ts). Подключение веб-клиента к серверу, права по заданиям Moodle и аудит скачивания прошивки остаются в работе.
+
+## Проверка доступа S1
+
+После [установки](development.md) укажите `CRAT_DATABASE_URL` для отдельной базы PostgreSQL. Запускайте команды с доверенной консоли. Секреты вводятся интерактивно. Первая команда создаёт основную лабораторию. Флаг `--bootstrap` даёт пользователю роль администратора этой лаборатории и право создавать другие лаборатории. Без флага сотрудник получает пустой список лабораторий до назначения роли. Сохраните UUID, которые печатает команда создания.
+
+```sh
+uv run --no-sync crat-db upgrade
+uv run --no-sync python -m crat_server.sessions create admin "Администратор" --bootstrap
+uv run --no-sync python -m crat_server.sessions create teacher "Преподаватель"
+```
+
+Для отзыва всех сеансов передайте UUID пользователя в `uv run --no-sync python -m crat_server.sessions revoke UUID`. Для HTTP-клиента нужен HTTPS. Локальный анонимный сеанс действует 15 минут, после входа срок составляет 8 часов. В БД сохраняются хеши Argon2id для пароля и SHA-256 для случайного идентификатора сеанса. Предел входа за минуту составляет 10 попыток на имя и 60 на IP. Изменения лабораторий и ролей попадают в `staff_audit`.
+
+[Интеграционный тест](../tests/integration/test_postgres.py) `test_staff_http_access` использует две лаборатории и две учётные записи. Он проверяет сеансы, запреты доступа, конфликт ревизий, повтор команды, отзыв роли и отзыв сеанса. [Запуск на временном PostgreSQL](storage.md#проверка-на-временном-postgresql) не требует постоянной БД и аппаратуры. Список разрешений лаборатории задаёт верхнюю границу доступа. Для студенческих работ требуется отдельная проверка задания и прав Moodle.
 
 ## Сеанс и границы доступа
 
