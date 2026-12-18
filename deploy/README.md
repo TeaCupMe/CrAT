@@ -102,7 +102,7 @@ curl -fsS https://crat.crtech.space/api/v1/staff/session -o /dev/null
 curl -fsSL https://moodle.crtech.space/login/index.php -o /dev/null
 ```
 
-Ожидаются миграция `0006_lms_keys` и ответ health с `status=ok`.
+Ожидаются миграция `0007_firmware_access` и ответ health с `status=ok`.
 Откройте оба домена. На странице `/#staff` войдите с созданной учётной записью,
 проверьте список лабораторий и выйдите. В деморежиме CrAT выберите «Сценарии» → «Блоки».
 В Moodle проверьте вход и журнал выполнения планировщика. Для диагностики
