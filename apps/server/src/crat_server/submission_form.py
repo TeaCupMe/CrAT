@@ -1,4 +1,4 @@
-"""Bounded multipart reader for a raw BluePill image and Moodle metadata."""
+"""Bounded multipart reader for a raw DUT image and Moodle metadata."""
 
 from fastapi import Request
 from pydantic import ValidationError
@@ -6,11 +6,11 @@ from python_multipart.exceptions import FormParserError
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from crat_contracts.moodle import MoodleSubmission
+from crat_scenario.image import MAX_FIRMWARE_BYTES
 
-from .attempts import BLUEPILL
 from .rest import ApiProblem
 
-LIMITS = {b"metadata": 16 * 1024, b"firmware": BLUEPILL.flash.size_bytes}
+LIMITS = {b"metadata": 16 * 1024, b"firmware": MAX_FIRMWARE_BYTES}
 MAX_BODY = sum(LIMITS.values()) + 16 * 1024
 
 

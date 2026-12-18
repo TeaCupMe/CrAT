@@ -4,13 +4,12 @@ import json
 from collections.abc import Callable
 from hashlib import sha256
 from io import BytesIO
-from struct import unpack_from
 from uuid import UUID, uuid4
 
 from sqlalchemy import Connection, Engine, text
 
 from crat_contracts.attempts import Attempt, AttemptStatus, Submission
-from crat_contracts.hardware import HardwareRequirements
+from crat_contracts.hardware import HardwareRequirements, Platform
 from crat_contracts.moodle import (
     AssignmentBinding,
     AttemptAddress,
@@ -19,39 +18,26 @@ from crat_contracts.moodle import (
     MoodleSubmission,
 )
 from crat_scenario.hardware import get_platform
+from crat_scenario.image import MAX_FIRMWARE_BYTES, image_error
 
 from .artifacts import BlobStore, artifact_transaction
 from .content import Content
 from .rest import ApiProblem
 
-BLUEPILL = get_platform("stm32f103c8t6")
 
-
-def image_error(image: bytes) -> str | None:
-    """Static checks for the raw, little-endian image used in lab 1."""
-    flash, ram = BLUEPILL.flash, BLUEPILL.sram
-    if not 8 <= len(image) <= flash.size_bytes:
-        return "Проверьте размер файла .bin и наличие таблицы векторов."
-    stack, reset = unpack_from("<II", image)
-    # Descending stack. An empty stack may point one past the last byte of SRAM.
-    if not ram.start < stack <= ram.start + ram.size_bytes or stack % 4:
-        return "Начальный указатель стека должен быть выровнен и указывать на ОЗУ."
-    offset = (reset & ~1) - flash.start
-    if reset % 2 == 0 or not 8 <= offset <= len(image) - 2:
-        return "Проверьте адрес обработчика сброса в образе и признак Thumb."
-    return None
+def _platform(db: Connection, check_version_id: UUID) -> Platform:
+    content = Content(db)
+    check = content.check_version(check_version_id)
+    version = content.version(check.hardware_requirements.id)
+    requirements = HardwareRequirements.model_validate(version.document_jsonb)
+    return get_platform(requirements.target.platform)
 
 
 def record_binding(
     db: Connection, instance: UUID, binding: AssignmentBinding, *, lab_id: UUID | None = None
 ) -> None:
     """Persist an authorized D2 decision. Previous bindings stay valid for delayed delivery."""
-    content = Content(db)
-    check = content.check_version(binding.check_version_id)
-    version = content.version(check.hardware_requirements.id)
-    requirements = HardwareRequirements.model_validate(version.document_jsonb)
-    if requirements.target.platform != BLUEPILL.id:
-        raise ValueError("Ожидается проверка для BluePill")
+    _platform(db, binding.check_version_id)
     db.execute(
         text("""
             INSERT INTO assignment_bindings
@@ -175,7 +161,7 @@ class Attempts:
 
     def submit(self, instance: UUID, request: MoodleSubmission, firmware: bytes) -> LmsAttempt:
         file = request.firmware
-        if max(len(firmware), file.size_bytes) > BLUEPILL.flash.size_bytes:
+        if max(len(firmware), file.size_bytes) > MAX_FIRMWARE_BYTES:
             raise ApiProblem(413, "payload_too_large")
         if (
             not firmware
@@ -212,9 +198,9 @@ class Attempts:
                 .one_or_none()
             )
             if existing is None:
-                if not db.scalar(
+                check_version_id = db.scalar(
                     text("""
-                        SELECT 1 FROM assignment_bindings
+                        SELECT check_version_id FROM assignment_bindings
                         WHERE instance_id=:instance AND binding_id=:binding
                         AND assignment_id=:assignment AND course_id=:course
                         AND check_version_id=:version
@@ -225,13 +211,14 @@ class Attempts:
                         "course": request.course_id,
                         "version": request.check_version_id,
                     },
-                ):
+                )
+                if check_version_id is None:
                     raise ApiProblem(409, "binding_mismatch")
 
-                reason = image_error(firmware)
+                reason = image_error(firmware, _platform(db, check_version_id))
                 saved = writer.put(
                     BytesIO(firmware),
-                    max_bytes=BLUEPILL.flash.size_bytes,
+                    max_bytes=MAX_FIRMWARE_BYTES,
                     expected_size=file.size_bytes,
                     expected_sha256=file.sha256,
                 )
