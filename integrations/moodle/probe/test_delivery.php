@@ -6,6 +6,8 @@ if (PHP_SAPI !== 'cli') {
 define('MOODLE_INTERNAL', true);
 require __DIR__ . '/local_cratprobe/classes/delivery.php';
 require __DIR__ . '/local_cratprobe/classes/outbox.php';
+require __DIR__ . '/local_cratprobe/classes/lms_client.php';
+use local_cratprobe\lms_client;
 use local_cratprobe\delivery;
 use local_cratprobe\outbox;
 
@@ -41,6 +43,56 @@ foreach ([['extra' => true], ['address' => ['extra' => '1'] + $first['address']]
         throw new RuntimeException('Accepted malformed receipt');
     }
 }
+function reject_response(callable $operation): void {
+    try {
+        $operation();
+    } catch (UnexpectedValueException | InvalidArgumentException | JsonException $e) {
+        return;
+    }
+    throw new RuntimeException('Accepted invalid CrAT transport data');
+}
+$headers = [
+    'x-request-id' => '07032dbb-3300-474f-8006-50bd62036245',
+    'content-type' => 'application/json; charset=utf-8',
+    'cache-control' => 'private, no-store',
+];
+$json = json_encode($first, JSON_THROW_ON_ERROR);
+foreach ([null, $first['id']] as $id) {
+    if (lms_client::receipt($meta, 200, $headers, $json, $id) !== $first) {
+        throw new RuntimeException('Registration result changed');
+    }
+}
+$conflict = json_encode(['request_id' => $headers['x-request-id'], 'code' => 'submission_conflict']);
+check_action('submission_conflict', lms_client::receipt($meta, 409, $headers, $conflict, null)['code']);
+foreach ([
+    [409, $headers, $conflict, $first['id']],
+    [409, ['x-request-id' => $first['id']] + $headers, $conflict, null],
+    [302, $headers, $json, null],
+    [200, $headers, $json, $f['attempts'][1]['id']],
+    [200, $headers, '{"incomplete"', null],
+    [200, ['cache-control' => 'public'] + $headers, $json, null],
+    [200, ['content-type' => 'text/html'] + $headers, $json, null],
+    [200, $headers, json_encode(['code' => 'binding_mismatch'] + $first), null],
+] as $args) {
+    reject_response(fn() => lms_client::receipt($meta, ...$args));
+}
+foreach ([503, 429] as $status) {
+    try {
+        lms_client::receipt($meta, $status, ['retry-after' => '60'] + $headers, $conflict, null);
+        throw new LogicException('Transient response accepted');
+    } catch (RuntimeException $error) {
+        if ($error->getCode() !== 60) {
+            throw $error;
+        }
+    }
+}
+foreach (['http://localhost', 'https://user@example.org', 'https://test/other', "https://host\n"] as $url) {
+    reject_response(fn() => new lms_client($url, 'test'));
+}
+reject_response(fn() => new lms_client('https://localhost', "token\r\nBad: value"));
+$client = new lms_client('https://localhost', 'test');
+reject_response(fn() => $client->submit(['firmware_hex' => '00'] + $f['submissions'][0]));
+reject_response(fn() => $client->get($meta, '../other'));
 $a = $first['address'];
 $new = $f['corrected'];
 $last = $first['grade'];
