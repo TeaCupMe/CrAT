@@ -1,0 +1,46 @@
+.panel .staff-session {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 24px 20px;
+  overflow-wrap: anywhere;
+  > header {
+    color: var(--muted);
+    margin-bottom: 40px;
+  }
+  .brand {
+    color: var(--accent);
+    padding: 0;
+  }
+  form {
+    max-width: 420px;
+    margin: 6vh auto 0;
+  }
+  label {
+    display: block;
+    text-align: left;
+    margin-top: 18px;
+  }
+  button[type="submit"] {
+    margin-top: 14px;
+    width: 100%;
+  }
+  .lab-members {
+    ul { margin: 0; padding: 0; list-style: none; }
+    li { border-top: 1px solid var(--line); padding: 10px 0; }
+    span { display: block; color: var(--muted); }
+  }
+  .healthLink {
+    margin: 20px auto;
+    display: flex;
+    width: fit-content;
+  }
+}
+
+.panel .staff-entry {
+  color: var(--accent);
+  font-weight: 600;
+  padding: 8px;
+  @media (max-width: 620px) {
+    span { display: none; }
+  }
+}
