@@ -1,0 +1,29 @@
+# Проектный профиль BlackPill для виртуального стенда. Ревизия PCB и допуск H1 ожидают проверки.
+schema_version: "1.0"
+kind: hardware_profile
+id: blackpill_basic
+version: 1
+target: {platform: stm32f411ceu6}
+power_control: false
+recovery: reset_and_reconnect
+instruments:
+  host_gpio:
+    driver: rpi_gpio
+    model: Raspberry Pi 3 Model B
+    capabilities: [digital_input, edge_detection]
+    idle: high_impedance
+  serial:
+    driver: usb_uart
+    model: CP2102
+    modes:
+      - {baudrate: 115200, data_bits: 8, parity: none, stop_bits: "1"}
+  probe: {driver: jlink, model: J-Link}
+connections:
+  SWD:
+    - {role: program, instrument: probe, swdio: PA13, swclk: PA14}
+  NRST:
+    - {role: reset, instrument: probe}
+  USART1:
+    - {role: uart, instrument: serial, dut_tx: PA9, dut_rx: PA10}
+  PA5:
+    - {role: observe, instrument: host_gpio, channel: BCM27}
