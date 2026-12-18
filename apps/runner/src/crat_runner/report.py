@@ -25,9 +25,15 @@ class StepResult:
     measurement: str | None = None
     endpoint: str | None = None
     reading: Reading | None = None
-    received: bool | None = None
     late: Reception | None = None
     detail: str | None = None
+
+    @property
+    def received(self) -> bool | None:
+        """The v1 journal already carries this observation in the wait status."""
+        if self.operation == "wait_event" and self.status in ("completed", "timeout"):
+            return self.status == "completed"
+        return None
 
 
 @dataclass

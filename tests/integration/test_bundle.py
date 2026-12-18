@@ -241,3 +241,17 @@ def test_consistently_rehashed_but_malformed_bundle(
     receipt = receipt.model_copy(update={"manifest_sha256": sha256(altered.manifest).hexdigest()})
     with pytest.raises(ValueError, match=reason):
         analyze_bundle(altered, JOB, receipt, LAB, PROFILE)
+
+
+def test_wait_event_round_trip_preserves_trace_and_timeout() -> None:
+    lab = load_scenario(ROOT / "scenarios/gpio_events.yaml")
+    bench = VirtualBench(parse_document(PROFILE.decode(), HardwareProfile), lab.requirements)
+    report = execute(lab, bench, bytes.fromhex(EXAMPLE["firmware_hex"]), sha256=JOB.firmware.sha256)
+    scenario = JOB.scenario.model_copy(update={"sha256": report.scenario_sha256})
+    assignment = JOB.model_copy(update={"scenario": scenario})
+    bundle, receipt = transfer(pack_report(report, assignment))
+    restored = restore_report(bundle, assignment, receipt, lab, PROFILE)
+    assert restored == json.loads(json.dumps(report.to_dict()))
+    assert [s["status"] for s in restored["steps"] if s["operation"] == "wait_event"] == [
+        "timeout"
+    ] * 3

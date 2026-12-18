@@ -256,7 +256,6 @@ class Operations:
             )
             if not received and deadline > self.deadline:
                 raise TimeoutError("Срок сценария истёк до конца наблюдения GPIO")
-            record.received = received
             scope.names["iteration." + event.save_as + ".received"] = received
             if not received:
                 record.status = "timeout"
