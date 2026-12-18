@@ -1,4 +1,4 @@
-import { isMap, isSeq, isScalar, parseDocument, LineCounter, visit } from "yaml";
+import { isMap, isSeq, isScalar, parseDocument, LineCounter, visit, type YAMLSeq } from "yaml";
 import Ajv2020 from "ajv/dist/2020";
 import scenarioSchema from "../../../../packages/contracts/schemas/v1/Scenario.schema.json";
 
@@ -19,7 +19,7 @@ const phases: Record<string, string> = {
 
 export function parseSource(source: string) {
   const lineCounter = new LineCounter();
-  const doc = parseDocument(source, { lineCounter, schema: "core" });
+  const doc = parseDocument(source, { lineCounter, schema: "core", keepSourceTokens: true });
   const issue = doc.errors[0] ?? doc.warnings[0];
   if (issue) throw Error(issue.message);
   visit(doc, {
@@ -126,5 +126,59 @@ export function appendBlock(source: string, group: Group, kind: keyof typeof cho
   const after = parseSource(next);
   seq.add(before.doc.createNode(choices[kind]));
   if (JSON.stringify(after.data) !== JSON.stringify(before.doc.toJS())) throw Error("Проверьте отступы в YAML.");
+  return next;
+}
+
+// Keep the exact YAML spelling. The line break between adjacent entries stays in
+// place, even when the last entry is at EOF without a terminating newline.
+function span(source: string, sequence: YAMLSeq.Parsed, index: number) {
+  const node = sequence.items[index];
+  if (!isMap(node) || !node.range) throw Error("Шаг не найден.");
+  if (sequence.flow) return { start: node.range[0], end: node.range[1] };
+  const dash = sequence.srcToken?.items[index]?.start.find(t => t.type === "seq-item-ind");
+  if (!dash) throw Error("Не удалось найти начало шага.");
+  let start = source.lastIndexOf("\n", dash.offset - 1) + 1;
+  const pad = source.slice(start, dash.offset);
+  if (pad.trim()) throw Error("Для перемещения используйте отдельную строку для каждого шага.");
+  // Include contiguous, equally indented comment lines just above the block.
+  while (start > 0) {
+    const line = source.lastIndexOf("\n", start - 2) + 1;
+    if (!source.slice(line, start).startsWith(pad + "#")) break;
+    start = line;
+  }
+  let end = node.range[2];
+  if (source[end - 1] === "\n") end -= source[end - 2] === "\r" ? 2 : 1;
+  return { start, end };
+}
+
+export function changeBlock(source: string, block: Block, action: -1 | 1 | keyof typeof choices) {
+  const before = parseSource(source);
+  const sequence = before.doc.getIn(block.path.slice(0,-1), true);
+  const index = block.path.at(-1);
+  if (!isSeq(sequence) || typeof index !== "number") throw Error("Выберите шаг.");
+  const seq = sequence as YAMLSeq.Parsed;
+  const {start, end} = span(source, seq, index);
+  let next: string;
+  if (typeof action === "number") {
+    const target = index + action;
+    if (target < 0 || target >= seq.items.length) throw Error("Достигнута граница списка.");
+    const sibling = span(source, seq, target);
+    const [first, last] = action === -1 ? [sibling, { start, end }] : [{ start, end }, sibling];
+    if (first.end > last.start) throw Error("Проверьте границы шагов в YAML.");
+    next = source.slice(0, first.start) + source.slice(last.start, last.end)
+      + source.slice(first.end, last.start) + source.slice(first.start, first.end)
+      + source.slice(last.end);
+    [seq.items[index], seq.items[target]] = [seq.items[target]!, seq.items[index]!];
+  } else {
+    const snippet = JSON.stringify(choices[action]);
+    const nl = source.includes("\r\n") ? "\r\n" : "\n";
+    const indent = source.slice(start).match(/^ */)![0];
+    const added = seq.flow ? snippet + ", " : indent + "- " + snippet + nl;
+    next = source.slice(0, start) + added + source.slice(start);
+    // Only the separate in-memory tree is mutated for the semantic cross-check.
+    sequence.items.splice(index, 0, before.doc.createNode(choices[action]));
+  }
+  if (JSON.stringify(parseSource(next).data) !== JSON.stringify(before.doc.toJS()))
+    throw Error("Изменение затрагивает другие данные. Проверьте YAML.");
   return next;
 }
