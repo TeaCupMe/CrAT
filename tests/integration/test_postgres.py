@@ -28,6 +28,7 @@ from crat_contracts.jobs import (
     PrimaryEvaluation,
     StaffOperation,
 )
+from crat_contracts.moodle import AssignmentBinding, LmsAttempt, MoodleSubmission
 from crat_runner.bench import VirtualBench
 from crat_runner.bundle import pack_report
 from crat_runner.execution import execute
@@ -37,6 +38,7 @@ from crat_scenario.check_hardware import read_document
 from crat_server.analysis import analyze
 from crat_server.analysis.bundle import analyze_bundle
 from crat_server.artifacts import Artifacts, IntegrityError, LocalFiles, artifact_transaction
+from crat_server.attempts import Attempts, load_attempt, record_binding
 from crat_server.authorization import Principal
 from crat_server.content import Content, RevisionConflict
 from crat_server.database import database, migration_config, upgrade
@@ -75,7 +77,7 @@ def engine() -> Iterator[Engine]:
 def test_migrate_twice_and_reverse(engine: Engine) -> None:
     with engine.begin() as connection:
         upgrade(connection)
-        assert MigrationContext.configure(connection).get_current_revision() == "0003_jobs"
+        assert MigrationContext.configure(connection).get_current_revision() == "0005_attempts"
         command.downgrade(migration_config(connection), "base")
         assert connection.scalar(text("SELECT to_regclass('background_jobs')")) is None
         assert connection.scalar(text("SELECT to_regclass('content_items')")) is None
@@ -173,7 +175,7 @@ def test_database_blocks_version_changes(engine: Engine) -> None:
     for statement in (
         "UPDATE published_versions SET comment='changed'",
         "DELETE FROM published_versions",
-        "TRUNCATE published_versions",
+        "TRUNCATE published_versions CASCADE",
     ):
         with pytest.raises(ConstraintError, match="immutable"), engine.begin() as conn:
             conn.execute(text(statement))
@@ -598,3 +600,131 @@ def test_file_rollback_keeps_prior_objects(engine: Engine, tmp_path: Path) -> No
     with engine.begin() as conn:
         assert conn.scalar(text("SELECT count(*) FROM content_items")) == 0
         assert Artifacts(conn, files).find_by_sha256(kept.sha256) == [kept]
+
+
+def test_admission_snapshots_retry_conflicts_and_rejection(engine: Engine, tmp_path: Path) -> None:
+    instance = uuid4()
+    examples = json.loads((EXAMPLES / "contracts/moodle.json").read_bytes())
+    files = LocalFiles(tmp_path)
+    service = Attempts(engine, files)
+    deliveries: list[tuple[MoodleSubmission, bytes]] = []
+    with engine.begin() as db:
+        content = Content(db)
+        drafts = (
+            content.create("scenario", LAB),
+            content.create(
+                "rubric", (EXAMPLES / "rubrics/uart_gpio_points.yaml").read_text("utf8")
+            ),
+            content.create(
+                "hardware_requirements", parse_scenario(LAB).requirements.model_dump_json()
+            ),
+        )
+        scenario, rubric, requirements = (
+            content.publish(d.item_id, expected_revision=1) for d in drafts
+        )
+        data = {
+            "schema_version": "1.0",
+            "kind": "check",
+            "scenario_version_id": str(scenario.id),
+            "rubric_version_id": str(rubric.id),
+            "requirements_version_id": str(requirements.id),
+            "analysis": [
+                {"function": name, "version": "1.0.0"} for name in ("gpio_window", "uart_line")
+            ],
+        }
+        check = content.create("check", json.dumps(data))
+        for n, wire in enumerate(examples["submissions"]):
+            if n:
+                content.save(rubric.item_id, rubric.source_yaml + "\n# v2", expected_revision=1)
+                newer = content.publish(rubric.item_id, expected_revision=2)
+                data["rubric_version_id"] = str(newer.id)
+                content.save(check.item_id, json.dumps(data), expected_revision=1)
+            version = content.publish(check.item_id, expected_revision=n + 1)
+            binding = AssignmentBinding.model_validate(
+                examples["bindings"][n] | {"check_version_id": version.id}
+            )
+            record_binding(db, instance, binding)
+            request = MoodleSubmission.model_validate(
+                wire["metadata"]
+                | {"check_version_id": version.id, "scale": {"maximum": "5" if n else "100"}}
+            )
+            deliveries.append((request, bytes.fromhex(wire["firmware_hex"])))
+
+    # The first request arrives after the assignment has switched to a newer version.
+    original, image = deliveries[0]
+    with pytest.raises(ApiProblem) as error:
+        service.submit(uuid4(), original, image)
+    assert error.value.code == "binding_mismatch"
+    with pytest.raises(ApiProblem) as error:
+        service.submit(instance, original, bytes(len(image)))
+    assert error.value.code == "checksum_mismatch"
+    with pytest.raises(ApiProblem) as error:
+        service.submit(instance, original, bytes(65537))
+    assert error.value.code == "payload_too_large"
+    assert not list(tmp_path.iterdir())
+
+    gate = Barrier(2, timeout=15)
+
+    def send() -> LmsAttempt:
+        gate.wait()
+        return service.submit(instance, original, image)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a, b = pool.submit(send), pool.submit(send)
+        first = a.result()
+        assert b.result() == first
+    second = service.submit(instance, *deliveries[1])
+    assert first.id != second.id and first.status == second.status == "QUEUED"
+    assert first.check_version_id != second.check_version_id
+    context = dict(course_id="7", assignment_id="42", student_id="19")
+    assert service.read(instance, first.id, **context) == first
+    for actor, query in (
+        (uuid4(), context),
+        (instance, context | {"student_id": "77"}),
+        (instance, context | {"course_id": "77"}),
+        (instance, context | {"assignment_id": "77"}),
+    ):
+        with pytest.raises(ApiProblem) as error:
+            service.read(actor, first.id, **query)
+        assert error.value.status_code == 404
+
+    other, other_image = deliveries[1]
+    for changed, blob in (
+        (original.model_copy(update={"scale": other.scale}), image),
+        (original.model_copy(update={"firmware": other.firmware}), other_image),
+    ):
+        with pytest.raises(ApiProblem) as error:
+            service.submit(instance, changed, blob)
+        assert error.value.code == "submission_conflict"
+    invalid = bytes(len(image))
+    bad = original.model_copy(
+        update={
+            "external_attempt_id": "107",
+            "attempt_number": 2,
+            "firmware": original.firmware.model_copy(
+                update={"object_id": uuid4(), "sha256": hashlib.sha256(invalid).hexdigest()}
+            ),
+        }
+    )
+    rejected = service.submit(instance, bad, invalid)
+    assert rejected.status == "REJECTED" and rejected.feedback and not rejected.grade
+    assert service.submit(instance, bad, invalid) == rejected
+    assert len(list(tmp_path.iterdir())) == 3
+    with engine.begin() as db:
+        assert db.scalar(text("SELECT count(*) FROM submission_conflicts")) == 2
+        assert db.scalar(text("SELECT count(*) FROM attempts WHERE status='QUEUED'")) == 2
+        for result, (request, blob) in zip((first, second), deliveries, strict=True):
+            attempt = load_attempt(db, result.id)
+            saved = attempt.submission
+            assert saved.scale == request.scale
+            assert saved.submitted_at == request.submitted_at
+            assert saved.check_version_id == request.check_version_id
+            assert saved.firmware.object_id != request.firmware.object_id
+            assert saved.firmware.sha256 == request.firmware.sha256
+            with files.verified(saved.firmware) as source:
+                assert source.read() == blob
+        assert Content(db).check_version(first.check_version_id).rubric == rubric.reference()
+        db.execute(text("UPDATE attempts SET status='RUNNING' WHERE id=:id"), {"id": first.id})
+    assert service.submit(instance, original, image).status == "RUNNING"
+    with pytest.raises(ConstraintError, match="immutable"), engine.begin() as db:
+        db.execute(text("UPDATE submission_inputs SET submitted_at=now()"))
