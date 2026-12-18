@@ -1,6 +1,7 @@
 """Run the first laboratory's validated DSL against pinned instrument interfaces."""
 
 import hashlib
+from dataclasses import replace
 from typing import Protocol
 
 from crat_contracts import scenario as dsl
@@ -10,7 +11,7 @@ from crat_scenario.hardware import get_platform
 from .bench import Bench
 from .instruments import DriverError, Transmission
 from .report import RunReport, StepResult, TestResult
-from .steps import Operations, Scope, ns, validate_subset
+from .steps import MissingObservation, Operations, Scope, ns, validate_subset
 
 _PRIORITY = {"continue": 0, "skip_iteration": 1, "skip_test": 2, "abort_scenario": 3}
 
@@ -52,12 +53,19 @@ class _Execution:
             for key, value in child.names.items():
                 if key.startswith("iteration."):
                     parent.names[f"iteration.{local}.{key.removeprefix('iteration.')}"] = value
-            if action != "continue":
-                record.status = "interrupted"
-                record.detail = action
             return action
         finally:
             child.cancel()
+
+    def repeat(self, args: dsl.RepeatArgs, parent: Scope, record: StepResult) -> dsl.Action:
+        # Reuse active handles, but never read a conditional observation from an earlier pass.
+        for number in range(1, args.count + 1):
+            local = replace(parent, names=parent.names.copy(), prefix=f"{record.path}[{number}].")
+            action = self.block(args.steps, local, record.phase)
+            if action != "continue" or number == args.count:
+                parent.names.update(local.names)
+                return action
+        raise ValueError("Число повторений должно быть положительным")
 
     def block(self, steps: tuple[dsl.Step, ...], scope: Scope, phase: str) -> dsl.Action:
         action: dsl.Action = "continue"
@@ -80,10 +88,22 @@ class _Execution:
                 self.report.operations += 1
                 if isinstance(step, dsl.CallStep):
                     action = self.call(step.args, scope, result)
+                elif isinstance(step, dsl.BranchStep):
+                    selected = scope.matches(step.args.condition)
+                    result.detail = "then" if selected else "else"
+                    branch = step.args.then if selected else step.args.otherwise
+                    action = self.block(branch, scope, phase)
+                elif isinstance(step, dsl.RepeatStep):
+                    action = self.repeat(step.args, scope, result)
                 elif isinstance(step, dsl.ResetStep):
                     self.reset()
                 else:
                     action = self.ops.perform(step, scope, result)
+                if action != "continue" and isinstance(
+                    step, (dsl.BranchStep, dsl.RepeatStep, dsl.CallStep)
+                ):
+                    result.status = "interrupted"
+                    result.detail = action
                 if isinstance(result.reading, Transmission):
                     self.report.transmissions += 1
                 if step.id:
@@ -138,13 +158,21 @@ class _Execution:
             local.cancel()
             self.test, self.iteration = None, 0
 
+    @staticmethod
+    def enabled(test: dsl.ScenarioTest, root: Scope) -> bool:
+        try:
+            return test.when is None or root.matches(test.when)
+        except MissingObservation:
+            # A skipped dependency cannot authorize a dependent test.
+            return False
+
     def run(self) -> None:
         root = Scope({f"scenario.{k}": v for k, v in self.doc.variables.items()})
         root.names["target.platform"] = self.doc.target.platform
         try:
             action = self.block(self.doc.setup, root, "scenario.setup")
             for test in self.doc.tests:
-                if action == "abort_scenario":
+                if action == "abort_scenario" or not self.enabled(test, root):
                     self.report.tests.append(TestResult(test.id, status="skipped"))
                 else:
                     action = self.run_test(test, root)

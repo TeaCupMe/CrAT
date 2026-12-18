@@ -1,8 +1,9 @@
 """Operations for the UART/GPIO subset of the scenario DSL."""
 
+import operator
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 from crat_contracts import scenario as dsl
 from crat_scenario.values import QUANTITY, REF, UNITS
@@ -14,13 +15,39 @@ from .report import StepResult
 # Bounded post-deadline drain before a timeout breaks a chain. Never extends the verdict.
 LATE_WINDOW_NS = 10_000_000
 
+_COMPARISONS = {
+    "eq": operator.eq,
+    "ne": operator.ne,
+    "lt": operator.lt,
+    "le": operator.le,
+    "gt": operator.gt,
+    "ge": operator.ge,
+}
+
+
+class MissingObservation(ValueError):
+    """A statically valid reference has no value on this execution path."""
+
+
+def _comparable(value: Any) -> Any:
+    # The C4 analyzer has already checked the dimensions and allowed operators.
+    if isinstance(value, str) and (match := QUANTITY.fullmatch(value)):
+        return Decimal(match[1]) * UNITS[match[2]]
+    if isinstance(value, dict):
+        mapping = cast(dict[str, Any], value)
+        if "hex" not in mapping:
+            return mapping
+        data = mapping["hex"]
+        if not isinstance(data, str):
+            raise ValueError("Некорректная запись байтов")
+        return bytes.fromhex(data)
+    return value
+
 
 def validate_subset(doc: dsl.Scenario) -> None:
     """Reject unsupported semantics before opening or flashing a device."""
     blocks = [doc.setup, doc.teardown]
     for test in doc.tests:
-        if test.when is not None:
-            raise ValueError("Условие when пока не поддерживается исполнителем")
         blocks.extend((test.setup, test.before_each, test.steps, test.after_each, test.teardown))
     seen: set[str] = set()
     while blocks:
@@ -30,6 +57,10 @@ def validate_subset(doc: dsl.Scenario) -> None:
                 if name not in seen:
                     seen.add(name)
                     blocks.append(doc.sequences[name].steps)
+            elif isinstance(step, dsl.BranchStep):
+                blocks.extend((step.args.then, step.args.otherwise))
+            elif isinstance(step, dsl.RepeatStep):
+                blocks.append(step.args.steps)
             elif isinstance(step, dsl.CaptureStartStep):
                 args = step.args
                 if len(args.pins) != 1 or args.sample_rate or args.max_channel_skew:
@@ -79,12 +110,26 @@ class Scope:
 
         def lookup(key: str) -> Any:
             if key not in self.names:
-                raise ValueError(f"Недоступно значение {key}")
+                raise MissingObservation(f"Недоступно значение {key}")
             return self.names[key]
 
         if ref := REF.fullmatch(raw):
             return lookup(ref[1])
         return REF.sub(lambda match: str(lookup(match[1])), raw)
+
+    def matches(self, condition: dsl.Condition) -> bool:
+        if isinstance(condition, str):
+            value = self.resolve(condition)
+            if not isinstance(value, bool):
+                raise ValueError("Ожидается логическое значение")
+            return value
+        if isinstance(condition, dsl.AllOf):
+            return all(self.matches(part) for part in condition.all)
+        if isinstance(condition, dsl.AnyOf):
+            return any(self.matches(part) for part in condition.any)
+        left = _comparable(self.resolve(condition.left))
+        right = _comparable(self.resolve(condition.right))
+        return bool(_COMPARISONS[condition.operator](left, right))
 
     def child(self, args: dsl.CallArgs, path: str) -> "Scope":
         names = {k: v for k, v in self.names.items() if not k.startswith(("iteration.", "params."))}
