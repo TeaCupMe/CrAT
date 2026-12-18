@@ -75,6 +75,36 @@ class HTTPSClaims:
         _verify_assignment(credentials, claim, job)
         return job
 
+    def heartbeat(
+        self, credentials: api.RunnerCredentials, health: api.Heartbeat
+    ) -> api.HeartbeatAck:
+        body = self._request(credentials, "/heartbeats", health.model_dump_json().encode())
+        if body is None:
+            raise ClaimError("Missing heartbeat acknowledgement")
+        try:
+            ack = api.HeartbeatAck.model_validate_json(body, strict=True)
+        except ValidationError:
+            raise ClaimError("Invalid heartbeat acknowledgement") from None
+        if ack.protocol_version != credentials.protocol_version:
+            raise ClaimError("Unexpected protocol version")
+        return ack
+
+    def renew(
+        self, credentials: api.RunnerCredentials, run_id: UUID, request: api.Renewal
+    ) -> api.Lease:
+        body = self._request(
+            credentials, f"/runs/{run_id}/renewals", request.model_dump_json().encode()
+        )
+        if body is None:
+            raise ClaimError("Missing renewal acknowledgement")
+        try:
+            lease = api.Lease.model_validate_json(body, strict=True)
+        except ValidationError:
+            raise ClaimError("Invalid renewal acknowledgement") from None
+        if lease.run_id != run_id or lease.lease_id != request.lease_id:
+            raise ClaimError("Unexpected renewal")
+        return lease
+
     def snapshot(self, credentials: api.RunnerCredentials, run_id: UUID) -> api.RunSnapshot:
         body = self._request(credentials, f"/runs/{run_id}")
         if body is None:
@@ -187,6 +217,10 @@ class ClaimClient:
                 runner TEXT PRIMARY KEY, request TEXT NOT NULL, run TEXT
             )""")
 
+            db.execute("""CREATE TABLE IF NOT EXISTS runner_renewals(
+                runner TEXT PRIMARY KEY, run TEXT NOT NULL, request_id TEXT NOT NULL
+            )""")
+
     def poll(self, health: api.Heartbeat, ack: api.HeartbeatAck) -> Reservation | None:
         auth = self.credentials
         if (
@@ -262,6 +296,61 @@ class ClaimClient:
             if result.rowcount != 1:
                 raise ClaimError("Claim already handled")
 
+    def renew(
+        self,
+        reservation: Reservation,
+        send: Callable[[api.RunnerCredentials, UUID, api.Renewal], api.Lease],
+    ) -> Reservation:
+        """Retry one pending renewal until acknowledged, never across a local expiry."""
+        job = reservation.assignment
+        run_id = job.run.id
+        if job.run.bench_id != self.credentials.bench_id:
+            raise ClaimError("Unexpected bench")
+        key = (self.runner, str(run_id))
+        with self.db:
+            self.db.execute(
+                """INSERT OR IGNORE INTO runner_renewals(runner,run,request_id)
+                SELECT runner,run,? FROM runner_claims WHERE runner=? AND run=?""",
+                (str(uuid4()), *key),
+            )
+            row = self.db.execute(
+                "SELECT request_id FROM runner_renewals WHERE runner=? AND run=?", key
+            ).fetchone()
+            if not row:
+                raise ClaimError("Unknown run")
+        request = api.Renewal(
+            schema_version="1.0", lease_id=job.lease.lease_id, request_id=UUID(row[0])
+        )
+        sent = self.clock()
+        reservation.require_active(sent)
+        try:
+            lease = send(self.credentials, run_id, request)
+        except Rejected as exc:
+            if exc.status == 409 and exc.code in ("lease_expired", "lease_mismatch"):
+                raise Expired("Server refused the lease") from None
+            raise
+        if (
+            lease.run_id != run_id
+            or lease.lease_id != request.lease_id
+            or lease.server_time < job.lease.server_time
+            or lease.expires_at < job.lease.expires_at
+        ):
+            raise ClaimError("Unexpected renewal")
+        updated = Reservation(
+            job.model_copy(update={"lease": lease}), lease.local_deadline_ns(sent)
+        )
+        with self.db:
+            result = self.db.execute(
+                "DELETE FROM runner_renewals WHERE runner=? AND run=? AND request_id=?",
+                (*key, row[0]),
+            )
+            if result.rowcount != 1:
+                raise ClaimError("Renewal already handled")
+        now = self.clock()
+        reservation.require_active(now)
+        updated.require_active(now)
+        return updated
+
     def active_run(self) -> UUID | None:
         row = self.db.execute(
             "SELECT run FROM runner_claims WHERE runner=?", (self.runner,)
@@ -294,3 +383,7 @@ class ClaimClient:
                 != 1
             ):
                 raise ClaimError("Unknown run")
+            self.db.execute(
+                "DELETE FROM runner_renewals WHERE runner=? AND run=?",
+                (self.runner, str(snapshot.run.id)),
+            )

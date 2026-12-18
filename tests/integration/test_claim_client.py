@@ -422,3 +422,136 @@ def test_lost_poll_with_disconnected_optional_instrument(outcome: str) -> None:
         assert calls[-1].request_id != calls[0].request_id
         assert "optional" not in calls[-1].available_instruments
     db.close()
+
+
+def test_heartbeat_controls_access_to_claims(peer: Peer) -> None:
+    with closing(sqlite3.connect(":memory:")) as db:
+        client = ClaimClient(db, CREDENTIALS, peer.transport)
+        for action in ("STOP", "RELOAD_PROFILE", "SELF_TEST", "MAINTENANCE", "CONTINUE"):
+            ack = ACK.model_copy(update={"action": action})
+            peer.handle = lambda _, a=ack: Reply(200, a.model_dump_json().encode())
+            reply = peer.transport.heartbeat(CREDENTIALS, READY)
+            assert reply == ack
+            assert peer.requests[-1] == (
+                "POST",
+                "/api/v1/runner/heartbeats",
+                READY.model_dump_json().encode(),
+            )
+            peer.handle = lambda _: Reply(204)
+            if action == "CONTINUE":
+                assert client.poll(READY, reply) is None
+            else:
+                with pytest.raises(ClaimError):
+                    client.poll(READY, reply)
+        assert len(peer.requests) == 6
+        for body in (
+            b"",
+            b"{}",
+            ACK.model_copy(update={"protocol_version": "2.0"}).model_dump_json().encode(),
+        ):
+            peer.handle = lambda _, data=body: Reply(200 if data else 204, data)
+            with pytest.raises(ClaimError):
+                peer.transport.heartbeat(CREDENTIALS, READY)
+
+
+def grant(credentials: api.RunnerCredentials, claim: api.Claim) -> api.Assignment:
+    return JOB.model_copy(update={"request_id": claim.request_id})
+
+
+def test_durable_https_renewal_replays_only_unconfirmed_request(peer: Peer, tmp_path: Path) -> None:
+    path = tmp_path / "renewals.sqlite"
+    clock = 0
+    with closing(sqlite3.connect(path)) as db:
+        client = ClaimClient(db, CREDENTIALS, grant, clock=lambda: clock * 1_000_000_000)
+        first = client.poll(READY, ACK)
+        assert first is not None
+        claim = api.Claim.model_validate(DATA["claim"]).model_copy(
+            update={"request_id": first.assignment.request_id}
+        )
+        server = RunProtocol(CREDENTIALS.runner_id, claim, first.assignment)
+
+        def renew(body: bytes) -> Reply | None:
+            request = api.Renewal.model_validate_json(body)
+            lease = server.renew(JOB.run.assigned_at + timedelta(seconds=clock), request)
+            if len(peer.requests) == 1:
+                return None
+            return Reply(200, lease.model_dump_json().encode())
+
+        peer.handle = renew
+        clock = 15
+        with pytest.raises(ClaimError):
+            client.renew(first, peer.transport.renew)
+        assert first.deadline_ns == 60_000_000_000
+    with closing(sqlite3.connect(path)) as reopened:
+        client = ClaimClient(reopened, CREDENTIALS, grant, clock=lambda: clock * 1_000_000_000)
+        clock = 17
+        second = client.renew(first, peer.transport.renew)
+        assert second.deadline_ns == 75_000_000_000
+        assert len(server.renewals) == 1
+        clock = 30
+        third = client.renew(second, peer.transport.renew)
+        assert third.deadline_ns == 90_000_000_000
+        assert len(server.renewals) == 2
+        assert peer.requests[0] == peer.requests[1] != peer.requests[2]
+        assert peer.requests[0][:2] == ("POST", f"/api/v1/runner/runs/{JOB.run.id}/renewals")
+        client.confirm_terminal(server.snapshot(server.expiry))
+        with pytest.raises(ClaimError, match="Unknown run"):
+            client.renew(third, peer.transport.renew)
+        assert len(peer.requests) == 3
+    for secret in (CREDENTIALS.token, str(JOB.lease.lease_id)):
+        assert secret.encode() not in path.read_bytes()
+
+
+def test_renewal_checks_identity_and_last_confirmed_deadline(peer: Peer) -> None:
+    now = 0
+    with closing(sqlite3.connect(":memory:")) as db:
+        client = ClaimClient(db, CREDENTIALS, grant, clock=lambda: now)
+        first = client.poll(READY, ACK)
+        assert first is not None
+        for response in [
+            Reply(204),
+            Reply(200, b"{}"),
+            Reply(200, JOB.lease.model_copy(update={"run_id": uuid4()}).model_dump_json().encode()),
+            Reply(
+                200, JOB.lease.model_copy(update={"lease_id": uuid4()}).model_dump_json().encode()
+            ),
+        ]:
+            peer.handle = lambda _, value=response: value
+            with pytest.raises(ClaimError):
+                client.renew(first, peer.transport.renew)
+        assert len(set(peer.requests)) == 1
+
+        def delayed(_: api.RunnerCredentials, run_id: UUID, request: api.Renewal) -> api.Lease:
+            nonlocal now
+            now = first.deadline_ns
+            return JOB.lease
+
+        now = first.deadline_ns - 1
+        with pytest.raises(Expired):
+            client.renew(first, delayed)
+        with pytest.raises(Expired):
+            client.renew(first, peer.transport.renew)
+        assert len(peer.requests) == 4
+        assert client.active_run() == JOB.run.id
+
+
+@pytest.mark.parametrize("reason", ["lease_expired", "lease_mismatch"])
+def test_refused_renewal_keeps_run_until_terminal_snapshot(reason: str) -> None:
+    def refuse(_: api.RunnerCredentials, run_id: UUID, request: api.Renewal) -> api.Lease:
+        raise Rejected(409, reason)
+
+    with closing(sqlite3.connect(":memory:")) as db:
+        client = ClaimClient(db, CREDENTIALS, grant)
+        first = client.poll(READY, ACK)
+        assert first is not None
+        with pytest.raises(Expired):
+            client.renew(first, refuse)
+        with pytest.raises(ClaimError, match="existing run"):
+            client.poll(READY, ACK)
+        claim = api.Claim.model_validate(DATA["claim"]).model_copy(
+            update={"request_id": first.assignment.request_id}
+        )
+        server = RunProtocol(CREDENTIALS.runner_id, claim, first.assignment)
+        client.confirm_terminal(server.snapshot(server.expiry))
+        assert db.execute("SELECT count(*) FROM runner_renewals").fetchone() == (0,)
+        assert client.poll(READY, ACK) is not None
