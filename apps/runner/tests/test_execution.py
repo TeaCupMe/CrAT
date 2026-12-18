@@ -405,3 +405,82 @@ def test_loop_static_and_runtime_limits(profile: HardwareProfile) -> None:
     assert report.status == "limit_exceeded" and report.end_ns == 1150 * MS
     assert report.steps[0].status == "failed" and report.transmissions == 2
     assert bench.dut.in_reset
+
+
+def test_gpio_write_mirror_and_cleanup(profile: HardwareProfile) -> None:
+    parsed = parse_scenario("""
+schema_version: "1.0"
+kind: scenario
+metadata: {id: mirror, name: Проверка входов}
+target: {platform: stm32f103c8t6}
+limits: {timeout: 5s, max_operations: 20}
+defaults: {reset: before_test, startup_delay: 1s}
+variables: {level: true}
+tests:
+  - id: mirror
+    name: Зеркало
+    steps:
+      - gpio.write: {pin: PA0, value: "${scenario.level}"}
+      - gpio.read: {pin: PA4, save_as: high}
+      - gpio.write: {pin: PA0, value: false}
+      - gpio.read: {pin: PA4, save_as: low}
+""")
+    bench = VirtualBench(profile, parsed.requirements, Simulation(firmware=Firmware.SELFTEST))
+    report = execute(parsed, bench, IMAGE, sha256=SHA)
+    assert report.status == "completed"
+    assert [s.detail for s in report.steps if s.operation == "gpio.write"] == ["HIGH", "LOW"]
+    high = report.observation("mirror", 1, "high")
+    low = report.observation("mirror", 1, "low")
+    assert isinstance(high, Level) and high.value and isinstance(low, Level) and not low.value
+    assert not bench.dut.inputs
+
+
+def test_gpio_event_absent_is_observed(profile: HardwareProfile) -> None:
+    parsed = load_scenario(EXAMPLES / "scenarios/gpio_events.yaml")
+    report = execute(parsed, VirtualBench(profile, parsed.requirements), IMAGE, sha256=SHA)
+    assert report.status == "completed"
+    waits = [s for s in report.steps if s.operation == "wait_event"]
+    assert len(waits) == 3
+    for step in waits:
+        assert step.status == "timeout" and step.received is False
+        assert step.end_ns - step.start_ns == 250 * MS
+    assert [s.detail for s in report.steps if s.operation == "if"] == ["else"] * 3
+
+
+@pytest.mark.parametrize("edge", ["both", "rising", "falling"])
+def test_gpio_deadline_direction_and_loss(profile: HardwareProfile, edge: str) -> None:
+    parsed = parse_scenario(f"""
+schema_version: "1.0"
+kind: scenario
+metadata: {{id: edge, name: Граница окна}}
+target: {{platform: stm32f103c8t6}}
+limits: {{timeout: 5s, max_operations: 20}}
+defaults: {{reset: before_test, startup_delay: 1s}}
+interfaces:
+  USART1: {{baudrate: 115200, data_bits: 8, parity: none, stop_bits: 1}}
+tests:
+  - id: edge
+    name: Граница
+    steps:
+      - uart.send: {{interface: USART1, data: "ON\\r\\n"}}
+      - wait_event: {{pin: PA5, edge: {edge}, timeout: 2ms, save_as: event}}
+        on_timeout: skip_test
+      - log: {{message: OK}}
+""")
+    bench = VirtualBench(profile, parsed.requirements)
+    report = execute(parsed, bench, IMAGE, sha256=SHA)
+    assert report.status == "completed"
+    step = report.steps[1]
+    assert isinstance(step.reading, Trace) and len(step.reading.edges) == 1
+    assert step.received is (edge != "falling")
+    assert report.tests[0].status == ("skip_test" if edge == "falling" else "completed")
+    lost = VirtualBench(profile, parsed.requirements, Simulation(lost_edges=frozenset({1})))
+    failure = execute(parsed, lost, IMAGE, sha256=SHA)
+    assert failure.status == "technical_error" and failure.steps[1].received is None
+
+
+def test_gpio_deadline_exhausted(profile: HardwareProfile) -> None:
+    source = (EXAMPLES / "scenarios/gpio_events.yaml").read_text(encoding="utf-8")
+    parsed = parse_scenario(source.replace("10s", "1100ms"))
+    report = execute(parsed, VirtualBench(profile, parsed.requirements), IMAGE, sha256=SHA)
+    assert report.status == "limit_exceeded" and report.steps[0].received is None
