@@ -782,19 +782,20 @@ def test_staff_http_access(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def _deliveries(
-    engine: Engine, instance: UUID, *, lab: UUID | None = None
+    engine: Engine, instance: UUID, *, lab: UUID | None = None, first_scenario: str = LAB
 ) -> tuple[VersionRef, list[tuple[MoodleSubmission, bytes]]]:
     examples = json.loads((EXAMPLES / "contracts/moodle.json").read_bytes())
     deliveries: list[tuple[MoodleSubmission, bytes]] = []
     with engine.begin() as db:
         content = Content(db)
         drafts = (
-            content.create("scenario", LAB),
+            content.create("scenario", first_scenario),
             content.create(
                 "rubric", (EXAMPLES / "rubrics/uart_gpio_points.yaml").read_text("utf8")
             ),
             content.create(
-                "hardware_requirements", parse_scenario(LAB).requirements.model_dump_json()
+                "hardware_requirements",
+                parse_scenario(first_scenario).requirements.model_dump_json(),
             ),
         )
         scenario, rubric, requirements = (
@@ -816,6 +817,17 @@ def _deliveries(
                 content.save(rubric.item_id, rubric.source_yaml + "\n# v2", expected_revision=1)
                 newer = content.publish(rubric.item_id, expected_revision=2)
                 data["rubric_version_id"] = str(newer.id)
+                if first_scenario != LAB:
+                    for field, original, source in (
+                        ("scenario_version_id", scenario, LAB),
+                        (
+                            "requirements_version_id",
+                            requirements,
+                            parse_scenario(LAB).requirements.model_dump_json(),
+                        ),
+                    ):
+                        content.save(original.item_id, source, expected_revision=1)
+                        data[field] = str(content.publish(original.item_id, expected_revision=2).id)
                 content.save(check.item_id, json.dumps(data), expected_revision=1)
             version = content.publish(check.item_id, expected_revision=n + 1)
             binding = AssignmentBinding.model_validate(
@@ -829,6 +841,99 @@ def _deliveries(
             deliveries.append((request, bytes.fromhex(wire["firmware_hex"])))
 
     return rubric.reference(), deliveries
+
+
+def test_dut_selection_after_rebinding(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from struct import pack
+
+    from fastapi.testclient import TestClient
+
+    from crat_contracts.api import Claim, Heartbeat
+    from crat_server import lms_http, lms_keys
+    from crat_server.assignment_queue import select_attempt
+    from crat_server.main import app
+    from crat_server.sessions import DEFAULT_LAB
+
+    instance = uuid4()
+    f411 = (EXAMPLES / "scenarios/uart_gpio_control_f411.yaml").read_text("utf8")
+    _, deliveries = _deliveries(engine, instance, lab=DEFAULT_LAB, first_scenario=f411)
+    (old, _), (new, blue_image) = deliveries
+    monkeypatch.setattr(lms_http, "staff_engine", lambda: engine)
+    monkeypatch.setenv("CRAT_ARTIFACT_ROOT", str(tmp_path))
+    with engine.begin() as db:
+        token = lms_keys.issue(db, instance)
+
+        def publish_profile(name: str) -> VersionRef:
+            source = (EXAMPLES / "profiles" / (name + ".yaml")).read_text("utf8")
+            content = Content(db)
+            draft = content.create("hardware_profile", source)
+            return content.publish(draft.item_id, expected_revision=1).reference()
+
+        black = publish_profile("blackpill_basic")
+        blue = publish_profile("bluepill_basic")
+
+    # The old binding points to F411, the new one to F103. Deliver the newer attempt first.
+    black_image = pack("<II", 0x20020000, 0x08000009) + bytes(65536 - 8)
+    with TestClient(app, base_url="https://testserver") as client:
+
+        def post(meta: MoodleSubmission, image: bytes, status: int = 200) -> LmsAttempt | None:
+            file = meta.firmware.model_copy(
+                update={"size_bytes": len(image), "sha256": hashlib.sha256(image).hexdigest()}
+            )
+            response = client.post(
+                "/api/v1/lms/attempts",
+                headers={"Authorization": "Bearer " + token},
+                files={
+                    "metadata": (
+                        None,
+                        meta.model_copy(update={"firmware": file}).model_dump_json(),
+                        "application/json",
+                    ),
+                    "firmware": ("student.bin", image, "application/octet-stream"),
+                },
+            )
+            assert response.status_code == status
+            return LmsAttempt.model_validate(response.json()) if status == 200 else None
+
+        rejected = post(new.model_copy(update={"external_attempt_id": "107"}), black_image)
+        assert rejected and rejected.status == "REJECTED"
+        blue_attempt = post(new, blue_image)
+        assert blue_attempt and blue_attempt.status == "QUEUED"
+        post(old, black_image + b"x", 413)
+        post(old, b"", 422)
+        post(old.model_copy(update={"check_version_id": new.check_version_id}), black_image, 409)
+        black_attempt = post(old, black_image)
+        assert black_attempt and black_attempt.status == "QUEUED"
+        assert black_attempt.check_version_id == old.check_version_id
+        assert post(old, black_image) == black_attempt
+
+    runner = json.loads((EXAMPLES / "contracts/runner.json").read_bytes())
+    claim = Claim.model_validate(runner["claim"])
+
+    def ready(profile: VersionRef) -> Heartbeat:
+        return Heartbeat.model_validate(runner["heartbeat"] | {"profile": profile})
+
+    with engine.begin() as first, engine.begin() as second:
+        assert select_attempt(first, uuid4(), black, ready(black), claim) is None
+        with pytest.raises(ApiProblem) as error:
+            select_attempt(first, DEFAULT_LAB, black, ready(blue), claim)
+        assert error.value.code == "profile_mismatch"
+        no_uart = claim.model_copy(update={"available_instruments": ("probe", "host_gpio")})
+        assert select_attempt(first, DEFAULT_LAB, black, ready(black), no_uart) is None
+        heartbeat = ready(black)
+        no_pin = heartbeat.instruments[0].model_copy(update={"channels": ("BCM17",)})
+        missing = heartbeat.model_copy(update={"instruments": (no_pin, *heartbeat.instruments[1:])})
+        assert select_attempt(first, DEFAULT_LAB, black, missing, claim) is None
+        # F103 skips the earlier F411 attempt. Another connection can select it concurrently.
+        selected = select_attempt(first, DEFAULT_LAB, blue, ready(blue), claim)
+        assert selected and selected.id == blue_attempt.id
+        assert select_attempt(second, DEFAULT_LAB, blue, ready(blue), claim) is None
+        delayed = select_attempt(second, DEFAULT_LAB, black, ready(black), claim)
+        assert delayed and delayed.id == black_attempt.id
+        assert delayed.submission.check_version_id == old.check_version_id
+        assert select_attempt(first, DEFAULT_LAB, black, ready(black), claim) is None
 
 
 def test_download_firmware(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
