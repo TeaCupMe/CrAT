@@ -1,6 +1,7 @@
 """S2 admission. Caller authenticates the LMS instance before entering this service."""
 
 import json
+from collections.abc import Callable
 from hashlib import sha256
 from io import BytesIO
 from struct import unpack_from
@@ -101,7 +102,14 @@ def _view(db: Connection, attempt_id: UUID, submission: MoodleSubmission) -> Lms
 
 
 class Attempts:
-    def __init__(self, engine: Engine, files: BlobStore):
+    def __init__(
+        self,
+        engine: Engine,
+        files: BlobStore,
+        *,
+        guard: Callable[[Connection, UUID], None] | None = None,
+    ):
+        self.guard = guard
         self.engine = engine
         self.files = files
 
@@ -109,6 +117,8 @@ class Attempts:
         self, instance: UUID, id: UUID, *, course_id: str, assignment_id: str, student_id: str
     ) -> LmsAttempt:
         with self.engine.begin() as db:
+            if self.guard:
+                self.guard(db, instance)
             metadata = db.scalar(
                 text("""
                     SELECT metadata FROM submission_inputs
@@ -147,6 +157,8 @@ class Attempts:
         }
         with artifact_transaction(self.engine, self.files) as writer:
             db = writer.db
+            if self.guard:
+                self.guard(db, instance)
             # Serialize even the first delivery, before the receipt exists.
             db.execute(
                 text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
