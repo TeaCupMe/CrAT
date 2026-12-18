@@ -1,4 +1,4 @@
-"""Passive BluePill Basic inventory. Never requests or drives GPIO lines."""
+"""Passive CrAT host inventory. Never requests or drives GPIO lines."""
 
 import argparse
 import errno
@@ -240,7 +240,7 @@ def main() -> int:
         "--expect-usb",
         nargs=2,
         metavar=("JLINK_PORT", "CP2102_PORT"),
-        help="Require the BluePill Basic USB IDs at these physical ports",
+        help="Require the expected SEGGER and CP2102 USB IDs at these physical ports",
     )
     args = parser.parse_args()
     if args.host_only and args.expect_usb:
