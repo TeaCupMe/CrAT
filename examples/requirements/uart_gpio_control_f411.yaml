@@ -1,0 +1,10 @@
+# Статические требования первой лабораторной. SWD и NRST обязательны для всех запусков.
+schema_version: "1.0"
+kind: hardware_requirements
+target: {platform: stm32f411ceu6}
+requirements:
+  - capability: uart
+    interface: USART1
+    mode: {baudrate: 115200, data_bits: 8, parity: none, stop_bits: "1"}
+  - {capability: edge_detection, pins: [PA5]}
+  - {capability: digital_input, pins: [PA5]}

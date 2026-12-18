@@ -1,0 +1,196 @@
+# Проект DSL 1.0. Параметры окна и команды описаны в docs/dsl.md.
+schema_version: "1.0"
+kind: scenario
+metadata:
+  id: uart_gpio_control_f411
+  name: Управление PA5 через USART1 — BlackPill STM32F411CEU6
+target:
+  platform: stm32f411ceu6
+limits:
+  timeout: 30s
+  max_operations: 1000
+defaults:
+  reset: before_test
+  startup_delay: 1s
+  iterations: 1
+interfaces:
+  USART1: {baudrate: 115200, data_bits: 8, parity: none, stop_bits: 1}
+
+sequences:
+  exchange:
+    parameters: {command: string}
+    steps:
+      - uart.flush: {interface: USART1}
+      - uart.receive.start:
+          interface: USART1
+          until: "\r\n"
+          handle: rx
+      - gpio.capture.start: {pins: [PA5], handle: capture}
+      - uart.send:
+          interface: USART1
+          data: "${params.command}\r\n"
+        id: tx
+      - wait_until: {after: tx.end, offset: 100ms}
+      - gpio.read: {pin: PA5, save_as: sample}
+      - wait_until: {after: tx.end, offset: 200ms}
+      - gpio.capture.stop: {handle: capture, save_as: trace}
+      - uart.receive.wait:
+          handle: rx
+          deadline: {after: tx.end, offset: 500ms}
+          save_as: reply
+        on_timeout: skip_test
+
+tests:
+  - id: initialization
+    name: Начальное состояние и готовность UART
+    steps:
+      - call: {sequence: exchange, args: {command: "STATUS"}}
+        id: boot
+
+  - id: switching
+    name: Переключение выхода
+    steps:
+      - call: {sequence: exchange, args: {command: "ON"}}
+        id: first_on
+      - call: {sequence: exchange, args: {command: "OFF"}}
+        id: first_off
+      - call: {sequence: exchange, args: {command: "ON"}}
+        id: second_on
+
+  - id: idempotency
+    name: Повторные команды
+    steps:
+      - call: {sequence: exchange, args: {command: "ON"}}
+        id: set_high
+      - call: {sequence: exchange, args: {command: "ON"}}
+        id: again_high
+      - call: {sequence: exchange, args: {command: "OFF"}}
+        id: set_low
+      - call: {sequence: exchange, args: {command: "OFF"}}
+        id: again_low
+
+  - id: status
+    name: Состояние выхода по запросу
+    steps:
+      - call: {sequence: exchange, args: {command: "STATUS"}}
+        id: status_low
+      - call: {sequence: exchange, args: {command: "ON"}}
+        id: raise_pin
+      - call: {sequence: exchange, args: {command: "STATUS"}}
+        id: status_high
+
+  - id: invalid_input
+    name: Неизвестная команда при LOW и HIGH
+    steps:
+      - call: {sequence: exchange, args: {command: "INVALID"}}
+        id: bad_low
+      - call: {sequence: exchange, args: {command: "ON"}}
+        id: raise_again
+      - call: {sequence: exchange, args: {command: "INVALID"}}
+        id: bad_high
+
+# Каждая пара метрик содержит наблюдения для одного вызова.
+metrics:
+  # Начальное состояние и готовность UART
+  - id: boot_gpio
+    source: {test: initialization, measurement: boot.trace}
+    function: gpio_window
+    args: {pin: PA5, sample: boot.sample, anchor: boot.tx.end, at: 100ms, stable_for: 100ms}
+  - id: boot_reply
+    source: {test: initialization, measurement: boot.reply}
+    function: uart_line
+  # Переключение выхода
+  - id: first_on_gpio
+    source: {test: switching, measurement: first_on.trace}
+    function: gpio_window
+    args: {pin: PA5, sample: first_on.sample, anchor: first_on.tx.end, at: 100ms, stable_for: 100ms}
+  - id: first_on_reply
+    source: {test: switching, measurement: first_on.reply}
+    function: uart_line
+  - id: first_off_gpio
+    source: {test: switching, measurement: first_off.trace}
+    function: gpio_window
+    args: {pin: PA5, sample: first_off.sample, anchor: first_off.tx.end, at: 100ms, stable_for: 100ms}
+  - id: first_off_reply
+    source: {test: switching, measurement: first_off.reply}
+    function: uart_line
+  - id: second_on_gpio
+    source: {test: switching, measurement: second_on.trace}
+    function: gpio_window
+    args: {pin: PA5, sample: second_on.sample, anchor: second_on.tx.end, at: 100ms, stable_for: 100ms}
+  - id: second_on_reply
+    source: {test: switching, measurement: second_on.reply}
+    function: uart_line
+  # Повторные команды
+  - id: set_high_gpio
+    source: {test: idempotency, measurement: set_high.trace}
+    function: gpio_window
+    args: {pin: PA5, sample: set_high.sample, anchor: set_high.tx.end, at: 100ms, stable_for: 100ms}
+  - id: set_high_reply
+    source: {test: idempotency, measurement: set_high.reply}
+    function: uart_line
+  - id: again_high_gpio
+    source: {test: idempotency, measurement: again_high.trace}
+    function: gpio_window
+    args: {pin: PA5, sample: again_high.sample, anchor: again_high.tx.end, at: 100ms, stable_for: 100ms}
+  - id: again_high_reply
+    source: {test: idempotency, measurement: again_high.reply}
+    function: uart_line
+  - id: set_low_gpio
+    source: {test: idempotency, measurement: set_low.trace}
+    function: gpio_window
+    args: {pin: PA5, sample: set_low.sample, anchor: set_low.tx.end, at: 100ms, stable_for: 100ms}
+  - id: set_low_reply
+    source: {test: idempotency, measurement: set_low.reply}
+    function: uart_line
+  - id: again_low_gpio
+    source: {test: idempotency, measurement: again_low.trace}
+    function: gpio_window
+    args: {pin: PA5, sample: again_low.sample, anchor: again_low.tx.end, at: 100ms, stable_for: 100ms}
+  - id: again_low_reply
+    source: {test: idempotency, measurement: again_low.reply}
+    function: uart_line
+  # Состояние выхода по запросу
+  - id: status_low_gpio
+    source: {test: status, measurement: status_low.trace}
+    function: gpio_window
+    args: {pin: PA5, sample: status_low.sample, anchor: status_low.tx.end, at: 100ms, stable_for: 100ms}
+  - id: status_low_reply
+    source: {test: status, measurement: status_low.reply}
+    function: uart_line
+  - id: raise_pin_gpio
+    source: {test: status, measurement: raise_pin.trace}
+    function: gpio_window
+    args: {pin: PA5, sample: raise_pin.sample, anchor: raise_pin.tx.end, at: 100ms, stable_for: 100ms}
+  - id: raise_pin_reply
+    source: {test: status, measurement: raise_pin.reply}
+    function: uart_line
+  - id: status_high_gpio
+    source: {test: status, measurement: status_high.trace}
+    function: gpio_window
+    args: {pin: PA5, sample: status_high.sample, anchor: status_high.tx.end, at: 100ms, stable_for: 100ms}
+  - id: status_high_reply
+    source: {test: status, measurement: status_high.reply}
+    function: uart_line
+  # Неизвестная команда при LOW и HIGH
+  - id: bad_low_gpio
+    source: {test: invalid_input, measurement: bad_low.trace}
+    function: gpio_window
+    args: {pin: PA5, sample: bad_low.sample, anchor: bad_low.tx.end, at: 100ms, stable_for: 100ms}
+  - id: bad_low_reply
+    source: {test: invalid_input, measurement: bad_low.reply}
+    function: uart_line
+  - id: raise_again_gpio
+    source: {test: invalid_input, measurement: raise_again.trace}
+    function: gpio_window
+    args: {pin: PA5, sample: raise_again.sample, anchor: raise_again.tx.end, at: 100ms, stable_for: 100ms}
+  - id: raise_again_reply
+    source: {test: invalid_input, measurement: raise_again.reply}
+    function: uart_line
+  - id: bad_high_gpio
+    source: {test: invalid_input, measurement: bad_high.trace}
+    function: gpio_window
+    args: {pin: PA5, sample: bad_high.sample, anchor: bad_high.tx.end, at: 100ms, stable_for: 100ms}
+  - id: bad_high_reply
+    source: {test: invalid_input, measurement: bad_high.reply}
+    function: uart_line

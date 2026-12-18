@@ -20,7 +20,7 @@ from crat_contracts.hardware import (
     UsbUart,
 )
 
-PLATFORMS = ("stm32f103c8t6",)
+PLATFORMS = ("stm32f103c8t6", "stm32f411ceu6")
 BCM_CHANNELS = frozenset(f"BCM{i}" for i in range(2, 28))
 
 
