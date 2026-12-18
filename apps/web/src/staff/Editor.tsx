@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { useRef, useState } from "react";
 import { StaffError, type Schema } from "./client";
 import type { createStaffMock } from "./mock";
@@ -7,6 +8,8 @@ type Props = ScreenProps & {
   demo: Pick<ReturnType<typeof createStaffMock>, "sample" | "concurrentEdit" | "setEditable">;
 };
 type Draft = Schema["ContentDraft"];
+
+const VisualEditor = lazy(() => import("./VisualEditor"));
 
 export function Editor({ api, lab, demo }: Props) {
   const { value, error } = useData(async () => {
@@ -46,6 +49,7 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
   const [diagnostics, show] = useState<Schema["Diagnostic"][]>([]);
   const [busy, lock] = useState(false);
   const [version, preview] = useState<Schema["PublishedContent"]>();
+  const [visual, mode] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const path = { id: draft.item_id };
@@ -171,7 +175,27 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
           Опубликовать версию
         </button>
       </div>
-      <div className="split">
+      <div className="actions">
+        <button aria-pressed={!visual} onClick={() => mode(false)}>YAML</button>
+        <button aria-pressed={visual} disabled={blocked} onClick={() => mode(true)}>Блоки</button>
+        {visual && <button onClick={() => download(text)}>Экспорт YAML</button>}
+      </div>
+      {visual && !blocked ? (
+        <Suspense fallback={<p>Загружаем редактор…</p>}>
+          <VisualEditor source={text} edit={edit} jump={line => {
+            mode(false);
+            requestAnimationFrame(() => {
+              const area = editor.current;
+              if (!area) return;
+              const lines = area.value.split("\n");
+              const start = lines.slice(0, line - 1).reduce((n, s) => n + s.length + 1, 0);
+              area.focus();
+              area.setSelectionRange(start, start + (lines[line - 1]?.length ?? 0));
+              area.scrollTop = Math.max(0, line - 4) * 22;
+            });
+          }} />
+        </Suspense>
+      ) : <div className="split">
         <section className="card code">
           <div className="between">
             <b>{filename}</b>
@@ -183,7 +207,7 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
             spellCheck={false}
             value={text}
             readOnly={busy}
-            onChange={(e) => edit(e.target.value)}
+            onChange={(e) => edit(text.includes("\r\n") ? e.target.value.replace(/\n/g, "\r\n") : e.target.value)}
           />
           <div className="actions">
             <button className="primary" disabled={blocked} onClick={() => run(check)}>
@@ -202,7 +226,7 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
                 void run(async () => {
                   const bytes = await source.arrayBuffer();
                   const yaml = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-                  edit(yaml.replace(/\r\n?/g, "\n"));
+                  edit(yaml);
                   set("Файл загружен в редактор. Сохраните его для проверки.");
                 });
               }}
@@ -342,7 +366,7 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
             </button>
           </div>
         </aside>
-      </div>
+      </div>}
     </>
   );
 }
