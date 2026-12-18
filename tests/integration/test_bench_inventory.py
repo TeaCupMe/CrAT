@@ -1,0 +1,86 @@
+from pathlib import Path
+
+from tools.bench_inventory import inventory
+
+
+def put(root: Path, path: str, text: str = "") -> None:
+    file = root / path
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(text, encoding="utf-8")
+
+
+def test_missing(tmp_path: Path):
+    assert inventory(tmp_path)["problems"] == [
+        "host_model",
+        "host_os",
+        "gpio_missing",
+        "probe_missing",
+        "serial_missing",
+    ]
+
+
+def test_candidates(tmp_path: Path):
+    put(tmp_path, "proc/device-tree/model", "Raspberry Pi 3 Model B Rev 1.2\0")
+    put(tmp_path, "etc/os-release", 'ID=ubuntu\nVERSION_ID="24.04"\n')
+    put(tmp_path, "dev/gpiochip0")
+    put(tmp_path, "sys/bus/usb/devices/1-1/product", "J-Link")
+    put(tmp_path, "sys/bus/usb/devices/1-2/product", "CP2102 USB to UART Bridge Controller")
+    put(tmp_path, "dev/ttyUSB0")
+    assert inventory(tmp_path)["problems"] == ["tty_unresolved"]
+    put(tmp_path, "sys/bus/usb/devices/1-3/product", "CP210x USB UART")
+    assert inventory(tmp_path)["problems"] == ["serial_ambiguous"]
+
+
+def test_detects_port_without_opening_it(tmp_path: Path):
+    import pytest
+
+    put(tmp_path, "proc/device-tree/model", "Raspberry Pi 3 Model B")
+    put(tmp_path, "etc/os-release", 'ID=ubuntu\nVERSION_ID="24.04"\n')
+    put(tmp_path, "dev/gpiochip0")
+    put(tmp_path, "sys/bus/usb/devices/1-1/product", "J-Link")
+    put(tmp_path, "sys/bus/usb/devices/1-2/product", "CP2102")
+    put(tmp_path, "dev/ttyUSB1")
+    tty = tmp_path / "sys/class/tty/ttyUSB1"
+    tty.parent.mkdir(parents=True)
+    try:
+        tty.symlink_to(tmp_path / "sys/bus/usb/devices/1-2/ttyUSB1", target_is_directory=True)
+    except OSError:
+        pytest.skip("Cannot create symlinks")
+    result = inventory(tmp_path)
+    assert result["problems"] == []
+    assert result["admission"] == "requires_engineer"
+    put(tmp_path, "sys/bus/usb/devices/1-4/product", "J-Link")
+    assert inventory(tmp_path)["problems"] == ["probe_ambiguous"]
+
+
+def test_reported_pi_disconnected(tmp_path: Path):
+    put(tmp_path, "proc/device-tree/model", "Raspberry Pi 3 Model B Rev 1.2\0")
+    put(tmp_path, "etc/os-release", 'ID=ubuntu\nVERSION_ID="24.04"\n')
+    for chip in range(3):
+        put(tmp_path, f"dev/gpiochip{chip}")
+    put(tmp_path, "sys/bus/gpio/devices/gpiochip0/label", "test")
+    assert inventory(tmp_path)["problems"] == ["probe_missing", "serial_missing"]
+    report = inventory(tmp_path, host_only=True)
+    assert report["scope"] == "host"
+    assert report["problems"] == []
+    assert report["gpio_labels"] == {"gpiochip0": "test", "gpiochip1": "", "gpiochip2": ""}
+    assert report["admission"] == "requires_engineer"
+    put(tmp_path, "etc/os-release", "ID=other")
+    assert inventory(tmp_path, host_only=True)["problems"] == ["host_os"]
+
+
+def test_other_usb_does_not_supply_admission_or_expose_serial(tmp_path: Path):
+    usb = "sys/bus/usb/devices/1-1.2/"
+    for key, value in {
+        "idVendor": "abcd",
+        "idProduct": "1234",
+        "serial": "private",
+        "product": "Unknown private device",
+    }.items():
+        put(tmp_path, usb + key, value)
+    report = inventory(tmp_path)
+    assert report["other_usb"] == [
+        {"port": "1-1.2", "vid": "abcd", "pid": "1234", "product": "", "drivers": [], "tty": []}
+    ]
+    assert "private" not in str(report)
+    assert report["usb_candidates"] == {"probe": [], "serial": []}

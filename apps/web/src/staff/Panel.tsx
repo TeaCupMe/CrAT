@@ -236,7 +236,7 @@ export function Panel() {
               ) : active === "Задания" ? (
                 <Assignment api={api} lab={lab} open={() => open("Попытки")} />
               ) : active === "Сценарии" ? (
-                <Editor api={api} lab={lab} change={mock.concurrentEdit} />
+                <Editor api={api} lab={lab} demo={mock} />
               ) : active === "Стенды" ? (
                 <Benches api={api} lab={lab} />
               ) : (
