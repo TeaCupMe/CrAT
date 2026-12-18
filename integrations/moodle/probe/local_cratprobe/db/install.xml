@@ -8,6 +8,7 @@
         <FIELD NAME="userid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="submissionid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="attemptnumber" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="submittedat" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="payload" TYPE="text" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="attemptuuid" TYPE="char" LENGTH="36" NOTNULL="false" SEQUENCE="false"/>
         <FIELD NAME="blocked" TYPE="char" LENGTH="32" NOTNULL="false" SEQUENCE="false"/>
@@ -17,7 +18,7 @@
         <KEY NAME="submission" TYPE="unique" FIELDS="submissionid"/>
       </KEYS>
       <INDEXES>
-        <INDEX NAME="studentattempts" UNIQUE="false" FIELDS="assignmentid, userid, attemptnumber"/>
+        <INDEX NAME="studentattempts" UNIQUE="false" FIELDS="assignmentid, userid, submittedat, id"/>
       </INDEXES>
     </TABLE>
   </TABLES>

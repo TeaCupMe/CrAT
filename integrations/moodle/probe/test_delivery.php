@@ -28,6 +28,19 @@ foreach (['address' => $f['attempts'][1]['address'], 'id' => 'invalid',
         throw new RuntimeException("Accepted invalid registration field $key");
     }
 }
+$grade = $first['grade'];
+foreach ([false, [], ['value' => 10] + $grade, ['value' => '100.000000000000000001'] + $grade,
+        ['scale' => ['maximum' => '0']] + $grade, ['revision' => 0] + $grade, ['extra' => 1] + $grade] as $bad) {
+    if (outbox::matches($meta, ['grade' => $bad] + $first)) {
+        throw new RuntimeException('Accepted malformed grade');
+    }
+}
+foreach ([['extra' => true], ['address' => ['extra' => '1'] + $first['address']],
+        ['iteration' => 1], ['current_test' => 'unknown'], ['resolution_id' => 'invalid']] as $bad) {
+    if (outbox::matches($meta, $bad + $first)) {
+        throw new RuntimeException('Accepted malformed receipt');
+    }
+}
 $a = $first['address'];
 $new = $f['corrected'];
 $last = $first['grade'];
