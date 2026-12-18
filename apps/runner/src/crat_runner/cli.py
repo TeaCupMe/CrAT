@@ -53,6 +53,7 @@ def main(argv: list[str] | None = None) -> int:
             report = execution.to_dict()
             report.update(
                 virtual=True,
+                platform=profile.target.platform,
                 profile=profile.id,
                 profile_version=profile.version,
                 firmware=model.firmware,

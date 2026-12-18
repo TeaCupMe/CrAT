@@ -1,4 +1,4 @@
-"""Deterministic time and the BluePill lab model. No firmware is executed."""
+"""Deterministic time and the UART/GPIO lab model. No firmware is executed."""
 
 from collections.abc import Callable
 from dataclasses import dataclass

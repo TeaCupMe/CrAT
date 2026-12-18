@@ -531,3 +531,32 @@ def test_uart_configure_rejects_active_reader_and_conflicting_mode(
     )
     with pytest.raises(HardwareError, match="resource_conflict"):
         VirtualBench(profile, parsed.requirements)
+
+
+@pytest.mark.parametrize("detected", ["stm32f103c8t6", "unknown"])
+def test_f411_unexpected_target_prevents_flash(
+    detected: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = load_scenario(EXAMPLES / "scenarios/uart_gpio_control_f411.yaml")
+    profile = read_document(EXAMPLES / "profiles/blackpill_basic.yaml", HardwareProfile)
+    bench = VirtualBench(profile, lab.requirements)
+    monkeypatch.setattr(bench.programmer, "identify_target", lambda: detected)
+    report = execute(lab, bench, IMAGE, sha256=SHA)
+    assert report.status == "technical_error" and "platform_mismatch" in str(report.error)
+    assert not bench.dut.programmed and not report.steps
+
+
+def test_f411_cli_identifies_target_and_rejects_f103_profile(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    scenario = str(EXAMPLES / "scenarios/uart_gpio_control_f411.yaml")
+    profile = str(EXAMPLES / "profiles/blackpill_basic.yaml")
+    assert main(["run-virtual", scenario, "--profile", profile]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["platform"] == "stm32f411ceu6"
+    assert report["profile"] == "blackpill_basic" and report["profile_version"] == 1
+    assert report["operations"] == 140 and report["transmissions"] == 14
+    for path, incompatible in [(scenario, str(PROFILE)), (str(LAB), profile)]:
+        assert main(["run-virtual", path, "--profile", incompatible]) == 2
+        captured = capsys.readouterr()
+        assert not captured.out and "platform_mismatch" in captured.err

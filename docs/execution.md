@@ -22,6 +22,38 @@ uv run --locked crat-runner run-virtual examples/scenarios/uart_gpio_control.yam
 
 Для эталонной модели ожидаются `resets=5`, `transmissions=14` и `operations=140`. Каждый вызов последовательности занимает 10 операций с учётом самого `call`. Автоматические сбросы в этот счётчик не входят. После каждого сброса выдерживается секунда виртуального времени. Внутри теста уровень PA5 сохраняется между командами.
 
+## Виртуальный BlackPill со STM32F411CEU6
+
+Для [варианта BlackPill](blackpill-f411.md) подтверждена маркировка МК.
+Ревизия PCB и фактическая разводка пока неизвестны. [Профиль](../examples/profiles/blackpill_basic.yaml)
+проектный, он описывает только необходимые для лабораторной линии SWD, NRST,
+USART1 и PA5. Выводы корпуса UFQFPN48, альтернативные функции и карта памяти
+в [каталоге](../packages/scenario/src/crat_scenario/platforms/stm32f411ceu6.json)
+сверены с [DS10314 Rev 8, рис. 10 и 14, табл. 8](https://www.st.com/resource/en/datasheet/stm32f411ce.pdf).
+Принадлежность вывода к корпусу не гарантирует его доступность на плате.
+
+После `uv sync --locked --all-packages` выполните из корня проекта. Плата и
+физические приборы для этих команд не требуются.
+
+```sh
+uv run --locked crat-check-hardware examples/profiles/blackpill_basic.yaml examples/requirements/uart_gpio_control_f411.yaml
+uv run --locked crat-check-scenario examples/scenarios/uart_gpio_control_f411.yaml --profile examples/profiles/blackpill_basic.yaml
+uv run --locked crat-runner run-virtual examples/scenarios/uart_gpio_control_f411.yaml --profile examples/profiles/blackpill_basic.yaml --firmware reference > f411-run.json
+uv run --locked crat-analyze examples/scenarios/uart_gpio_control_f411.yaml f411-run.json > f411-analysis.json
+uv run --locked crat-grade examples/rubrics/uart_gpio_points.yaml f411-analysis.json --maximum 100
+```
+
+В `f411-run.json` ожидаются `platform=stm32f411ceu6`, `profile=blackpill_basic`,
+`profile_version=1` и пять тестов. В `f411-analysis.json` должно быть 28 метрик.
+[Общая рубрика](evaluation.md) даёт 100 баллов для `reference` и 85 для
+`partial`. Для второй проверки замените значение `--firmware` и повторите
+последние три команды. Оба файла JSON при этом будут перезаписаны.
+
+При подстановке BluePill в сценарий BlackPill или наоборот статическая проверка
+сообщает `platform_mismatch`. Раннер также сверяет идентификатор, возвращённый
+программатором, до подготовки к прошивке. В виртуальной модели он имитируется.
+Проверка физического МК и допуск конкретной платы остаются за инженером.
+
 ## Проверка тайм-аута
 
 ```sh
