@@ -1,6 +1,6 @@
 name: crat-home
 x-db: &db
-  image: postgres:17-bookworm@sha256:d37cf83f425854e3332fe14def56d7f1562ee512fe7b7888b9754e3b62d32a85
+  image: &db-image postgres:17-bookworm@sha256:d37cf83f425854e3332fe14def56d7f1562ee512fe7b7888b9754e3b62d32a85
   restart: unless-stopped
   healthcheck:
     test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
@@ -24,6 +24,15 @@ x-moodle: &moodle
     - moodle-data:/var/moodledata
 
 services:
+  vpn-check:
+    image: *db-image
+    network_mode: none
+    entrypoint: ["sh", "/opt/crat-vpn-ip.sh"]
+    environment:
+      HOME_VPN_IP: ${HOME_VPN_IP:?missing}
+    volumes:
+      - ./vpn-ip.sh:/opt/crat-vpn-ip.sh:ro
+
   crat-db:
     <<: *db
     networks: [crat]
@@ -74,6 +83,7 @@ services:
     networks: [crat]
     ports: ["${HOME_VPN_IP:?missing}:9898:80"]
     depends_on:
+      vpn-check: { condition: service_completed_successfully }
       api: { condition: service_healthy }
 
   moodle-init:
@@ -95,6 +105,7 @@ services:
     build: ./moodle
     restart: unless-stopped
     depends_on:
+      vpn-check: { condition: service_completed_successfully }
       moodle-init: { condition: service_completed_successfully }
     ports: ["${HOME_VPN_IP:?missing}:9899:80"]
 
