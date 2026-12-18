@@ -158,3 +158,49 @@ def test_https_poll_contract_and_retry() -> None:
         assert client.poll(READY, ACK)
         assert body == conn.request.call_args.args[2]
         assert conn.close.call_count == 2
+
+
+@pytest.mark.parametrize("outcome", ["empty", "lease_expired", "bench_not_ready", "assigned"])
+def test_lost_poll_with_disconnected_optional_instrument(outcome: str) -> None:
+    extra = api.InstrumentHealth(
+        instrument="optional",
+        driver="rdc2",
+        driver_version="1",
+        channels=("A",),
+        status="AVAILABLE",
+    )
+    full = READY.model_copy(update={"instruments": (*READY.instruments, extra)})
+    calls: list[api.Claim] = []
+
+    def send(creds: api.RunnerCredentials, claim: api.Claim) -> api.Assignment | None:
+        calls.append(claim)
+        if len(calls) == 1:
+            raise TimeoutError
+        if len(calls) == 2:
+            if outcome == "assigned":
+                return JOB.model_copy(update={"request_id": claim.request_id})
+            if outcome != "empty":
+                raise Rejected(409, outcome)
+        if len(calls) == 3 and outcome == "assigned":
+            raise Rejected(409, "lease_expired")
+        return None
+
+    with sqlite3.connect(":memory:") as db:
+        with pytest.raises(TimeoutError):
+            ClaimClient(db, CREDENTIALS, send).poll(full, ACK)
+        client = ClaimClient(db, CREDENTIALS, send)
+        if outcome == "empty":
+            assert client.poll(READY, ACK) is None
+        else:
+            with pytest.raises(ClaimError):
+                client.poll(READY, ACK)
+        assert len(calls) == 2 and calls[0] == calls[1]
+        assert client.active_run() is None
+        if outcome == "assigned":
+            with pytest.raises(Expired):
+                client.poll(READY, ACK)
+            assert calls[2] == calls[0]
+        assert client.poll(READY, ACK) is None
+        assert calls[-1].request_id != calls[0].request_id
+        assert "optional" not in calls[-1].available_instruments
+    db.close()
