@@ -1,0 +1,241 @@
+{
+  "check_version": {
+    "schema_version": "1.0",
+    "id": "815cfe2e-0031-4036-ba2a-000000000001",
+    "version": 1,
+    "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "published_at": "2026-12-01T10:00:00Z",
+    "scenario": {
+      "id": "815cfe2e-0031-4036-ba2a-000000000002",
+      "version": 1,
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    "rubric": {
+      "id": "815cfe2e-0031-4036-ba2a-000000000003",
+      "version": 1,
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+    },
+    "hardware_requirements": {
+      "id": "815cfe2e-0031-4036-ba2a-000000000004",
+      "version": 1,
+      "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+    },
+    "analysis": [
+      {
+        "function": "gpio_window",
+        "version": "1.0.0"
+      },
+      {
+        "function": "uart_line",
+        "version": "1.0.0"
+      }
+    ]
+  },
+  "attempt": {
+    "schema_version": "1.0",
+    "id": "815cfe2e-0031-4036-ba2a-000000000010",
+    "lms_instance_id": "815cfe2e-0031-4036-ba2a-000000000021",
+    "submission": {
+      "schema_version": "1.0",
+      "course_id": "007",
+      "assignment_id": "0042",
+      "student_id": "0019",
+      "external_attempt_id": "105",
+      "attempt_number": 1,
+      "submitted_at": "2026-12-02T10:00:00Z",
+      "check_version_id": "815cfe2e-0031-4036-ba2a-000000000001",
+      "scale": {
+        "maximum": "5.00"
+      },
+      "firmware": {
+        "object_id": "815cfe2e-0031-4036-ba2a-000000000005",
+        "size_bytes": 16384,
+        "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+      }
+    },
+    "status": "EVALUATING",
+    "grade": null
+  },
+  "run": {
+    "schema_version": "1.0",
+    "id": "815cfe2e-0031-4036-ba2a-000000000011",
+    "number": 1,
+    "origin": {
+      "type": "STUDENT",
+      "attempt_id": "815cfe2e-0031-4036-ba2a-000000000010"
+    },
+    "bench_id": "815cfe2e-0031-4036-ba2a-000000000012",
+    "status": "COMPLETED",
+    "assigned_at": "2026-12-02T10:00:02Z"
+  },
+  "manifest": {
+    "schema_version": "1.0",
+    "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+    "hardware": {
+      "profile": {
+        "id": "815cfe2e-0031-4036-ba2a-000000000006",
+        "version": 1,
+        "sha256": "6666666666666666666666666666666666666666666666666666666666666666"
+      },
+      "runner_version": "0.1.0",
+      "instruments": [
+        {
+          "instrument": "host_gpio",
+          "driver": "rpi_gpio",
+          "driver_version": "0.1.0",
+          "channels": [
+            "BCM27"
+          ]
+        },
+        {
+          "instrument": "serial",
+          "driver": "usb_uart",
+          "driver_version": "0.1.0",
+          "channels": [
+            "USART1"
+          ]
+        },
+        {
+          "instrument": "probe",
+          "driver": "jlink",
+          "driver_version": "0.1.0",
+          "channels": [
+            "SWD",
+            "NRST"
+          ]
+        }
+      ]
+    },
+    "objects": [
+      {
+        "object_id": "815cfe2e-0031-4036-ba2a-000000000007",
+        "size_bytes": 16,
+        "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+      },
+      {
+        "object_id": "815cfe2e-0031-4036-ba2a-000000000008",
+        "size_bytes": 4,
+        "sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+      },
+      {
+        "object_id": "815cfe2e-0031-4036-ba2a-000000000009",
+        "size_bytes": 4,
+        "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+      }
+    ],
+    "measurements": [
+      {
+        "schema_version": "1.0",
+        "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+        "test": "switching",
+        "iteration": 1,
+        "clock_id": "runner_monotonic",
+        "quality": {
+          "complete": true,
+          "lost_events": 0,
+          "buffer_overflow": false,
+          "timing_uncertainty_ns": 3000,
+          "warnings": []
+        },
+        "source": {
+          "instrument": "host_gpio",
+          "channel": "BCM27"
+        },
+        "measurement": "first_on.trace",
+        "kind": "digital_edges",
+        "object_id": "815cfe2e-0031-4036-ba2a-000000000007",
+        "channels": [
+          "PA5"
+        ],
+        "initial_levels": [
+          false
+        ],
+        "start_ns": 1240000000,
+        "end_ns": 1450000000
+      },
+      {
+        "schema_version": "1.0",
+        "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+        "test": "switching",
+        "iteration": 1,
+        "clock_id": "runner_monotonic",
+        "quality": {
+          "complete": true,
+          "lost_events": 0,
+          "buffer_overflow": false,
+          "timing_uncertainty_ns": 3000,
+          "warnings": []
+        },
+        "source": {
+          "instrument": "serial"
+        },
+        "interface": "USART1",
+        "baudrate": 115200,
+        "data_bits": 8,
+        "parity": "none",
+        "stop_bits": "1",
+        "timestamp_granularity": "block",
+        "errors": [],
+        "measurement": "first_on.tx",
+        "kind": "uart_stream",
+        "direction": "to_dut",
+        "object_id": "815cfe2e-0031-4036-ba2a-000000000008",
+        "start_ns": 1249650000,
+        "end_ns": 1250000000
+      },
+      {
+        "schema_version": "1.0",
+        "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+        "test": "switching",
+        "iteration": 1,
+        "clock_id": "runner_monotonic",
+        "quality": {
+          "complete": true,
+          "lost_events": 0,
+          "buffer_overflow": false,
+          "timing_uncertainty_ns": 3000,
+          "warnings": []
+        },
+        "source": {
+          "instrument": "serial"
+        },
+        "interface": "USART1",
+        "baudrate": 115200,
+        "data_bits": 8,
+        "parity": "none",
+        "stop_bits": "1",
+        "timestamp_granularity": "block",
+        "errors": [],
+        "measurement": "first_on.reply",
+        "kind": "uart_stream",
+        "direction": "from_dut",
+        "object_id": "815cfe2e-0031-4036-ba2a-000000000009",
+        "start_ns": 1260000000,
+        "end_ns": 1260350000
+      },
+      {
+        "schema_version": "1.0",
+        "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+        "test": "switching",
+        "iteration": 1,
+        "clock_id": "runner_monotonic",
+        "quality": {
+          "complete": true,
+          "lost_events": 0,
+          "buffer_overflow": false,
+          "timing_uncertainty_ns": 3000,
+          "warnings": []
+        },
+        "source": {
+          "instrument": "host_gpio",
+          "channel": "BCM27"
+        },
+        "measurement": "first_on.sample",
+        "kind": "scalar",
+        "value": true,
+        "start_ns": 1350000000,
+        "end_ns": 1350000000
+      }
+    ]
+  }
+}

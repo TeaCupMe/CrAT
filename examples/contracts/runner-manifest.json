@@ -1,0 +1,77 @@
+{
+  "schema_version": "1.0",
+  "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+  "hardware": {
+    "profile": {
+      "id": "815cfe2e-0031-4036-ba2a-000000000006",
+      "version": 1,
+      "sha256": "2ea8c2aa84c71b24326c830c808212891b5c27578c4d587e932a6ab290509b38"
+    },
+    "runner_version": "0.1.0",
+    "instruments": [
+      {
+        "instrument": "host_gpio",
+        "driver": "rpi_gpio",
+        "driver_version": "0.1.0",
+        "channels": [
+          "BCM27"
+        ]
+      },
+      {
+        "instrument": "serial",
+        "driver": "usb_uart",
+        "driver_version": "0.1.0",
+        "channels": [
+          "USART1"
+        ]
+      },
+      {
+        "instrument": "probe",
+        "driver": "jlink",
+        "driver_version": "0.1.0",
+        "channels": [
+          "SWD",
+          "NRST"
+        ]
+      }
+    ]
+  },
+  "objects": [
+    {
+      "object_id": "815cfe2e-0031-4036-ba2a-000000000007",
+      "size_bytes": 16,
+      "sha256": "be45cb2605bf36bebde684841a28f0fd43c69850a3dce5fedba69928ee3a8991"
+    }
+  ],
+  "measurements": [
+    {
+      "schema_version": "1.0",
+      "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+      "test": "switching",
+      "iteration": 1,
+      "clock_id": "runner_monotonic",
+      "quality": {
+        "complete": true,
+        "lost_events": 0,
+        "buffer_overflow": false,
+        "timing_uncertainty_ns": 3000,
+        "warnings": []
+      },
+      "source": {
+        "instrument": "host_gpio",
+        "channel": "BCM27"
+      },
+      "measurement": "first_on.trace",
+      "kind": "digital_edges",
+      "object_id": "815cfe2e-0031-4036-ba2a-000000000007",
+      "channels": [
+        "PA5"
+      ],
+      "initial_levels": [
+        false
+      ],
+      "start_ns": 1240000000,
+      "end_ns": 1450000000
+    }
+  ]
+}

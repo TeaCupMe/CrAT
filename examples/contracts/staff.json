@@ -1,0 +1,431 @@
+{
+  "session": {
+    "schema_version": "1.0",
+    "user": {
+      "id": "b0000000-0000-4000-8000-000000000005",
+      "name": "Алексей Волков",
+      "can_create_laboratory": true
+    },
+    "csrf_token": "demo-only",
+    "expires_at": "2099-01-01T12:00:00Z"
+  },
+  "labs": [
+    {
+      "schema_version": "1.0",
+      "id": "b0000000-0000-4000-8000-000000000001",
+      "name": "Встраиваемые системы",
+      "revision": 1,
+      "roles": [
+        "teacher"
+      ],
+      "permissions": [
+        "read_attempts",
+        "grade",
+        "download_firmware",
+        "edit_scenarios",
+        "edit_rubrics",
+        "publish_checks",
+        "test_run"
+      ]
+    },
+    {
+      "schema_version": "1.0",
+      "id": "b0000000-0000-4000-8000-000000000002",
+      "name": "Электроника",
+      "revision": 1,
+      "roles": [
+        "engineer"
+      ],
+      "permissions": [
+        "manage_benches",
+        "edit_scenarios",
+        "test_run",
+        "read_logs"
+      ]
+    },
+    {
+      "schema_version": "1.0",
+      "id": "b0000000-0000-4000-8000-000000000003",
+      "name": "Робототехника",
+      "revision": 1,
+      "roles": [
+        "admin"
+      ],
+      "permissions": [
+        "manage_benches",
+        "edit_scenarios",
+        "edit_rubrics",
+        "test_run",
+        "read_logs",
+        "publish_checks",
+        "manage_members"
+      ]
+    }
+  ],
+  "assignment": {
+    "schema_version": "1.0",
+    "id": "b0000000-0000-4000-8000-000000000010",
+    "name": "Управление GPIO через UART",
+    "course": "Микроконтроллеры",
+    "check": {
+      "id": "b0000000-0000-4000-8000-000000000012",
+      "version": 3,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "report_mode": "educational",
+    "revision": 1
+  },
+  "attempts": {
+    "schema_version": "1.0",
+    "items": [
+      {
+        "schema_version": "1.0",
+        "id": "b0000000-0000-4000-8000-000000000020",
+        "assignment_id": "b0000000-0000-4000-8000-000000000010",
+        "student": "Анна Лебедева",
+        "group": "ИВТ-22",
+        "attempt_number": 1,
+        "submitted_at": "2026-12-18T11:48:00+03:00",
+        "check_version_id": "b0000000-0000-4000-8000-000000000012",
+        "bench_name": "BluePill 01",
+        "current_test": null,
+        "problem": null,
+        "status": "COMPLETED",
+        "grade": {
+          "revision": 1,
+          "value": "85.00",
+          "scale": {
+            "maximum": "100"
+          }
+        }
+      },
+      {
+        "schema_version": "1.0",
+        "id": "b0000000-0000-4000-8000-000000000021",
+        "assignment_id": "b0000000-0000-4000-8000-000000000010",
+        "student": "Максим Орлов",
+        "group": "ИВТ-22",
+        "attempt_number": 0,
+        "submitted_at": "2026-12-18T11:45:00+03:00",
+        "check_version_id": "b0000000-0000-4000-8000-000000000012",
+        "bench_name": "BluePill 01",
+        "current_test": "Переключение PA5",
+        "problem": null,
+        "status": "RUNNING",
+        "grade": null
+      },
+      {
+        "schema_version": "1.0",
+        "id": "b0000000-0000-4000-8000-000000000022",
+        "assignment_id": "b0000000-0000-4000-8000-000000000010",
+        "student": "Даниил Ким",
+        "group": "ИВТ-22",
+        "attempt_number": 2,
+        "submitted_at": "2026-12-18T11:42:00+03:00",
+        "check_version_id": "b0000000-0000-4000-8000-000000000012",
+        "bench_name": null,
+        "current_test": null,
+        "problem": null,
+        "status": "QUEUED",
+        "grade": null
+      },
+      {
+        "schema_version": "1.0",
+        "id": "b0000000-0000-4000-8000-000000000023",
+        "assignment_id": "b0000000-0000-4000-8000-000000000010",
+        "student": "София Смирнова",
+        "group": "ИВТ-22",
+        "attempt_number": 0,
+        "submitted_at": "2026-12-18T11:39:00+03:00",
+        "check_version_id": "b0000000-0000-4000-8000-000000000012",
+        "bench_name": "BluePill 02",
+        "current_test": null,
+        "problem": "Нет связи с программатором J-Link. Оценка не выставлена.",
+        "status": "TECHNICAL_ERROR",
+        "grade": null
+      },
+      {
+        "schema_version": "1.0",
+        "id": "b0000000-0000-4000-8000-000000000024",
+        "assignment_id": "b0000000-0000-4000-8000-000000000010",
+        "student": "Илья Волков",
+        "group": "ИВТ-22",
+        "attempt_number": 0,
+        "submitted_at": "2026-12-18T11:36:00+03:00",
+        "check_version_id": "b0000000-0000-4000-8000-000000000012",
+        "bench_name": "BluePill 01",
+        "current_test": null,
+        "problem": null,
+        "status": "COMPLETED",
+        "grade": {
+          "revision": 1,
+          "value": "100.00",
+          "scale": {
+            "maximum": "100"
+          }
+        }
+      },
+      {
+        "schema_version": "1.0",
+        "id": "b0000000-0000-4000-8000-000000000025",
+        "assignment_id": "b0000000-0000-4000-8000-000000000010",
+        "student": "Мария Соколова",
+        "group": "ИВТ-22",
+        "attempt_number": 1,
+        "submitted_at": "2026-12-18T11:33:00+03:00",
+        "check_version_id": "b0000000-0000-4000-8000-000000000012",
+        "bench_name": null,
+        "current_test": null,
+        "problem": null,
+        "status": "QUEUED",
+        "grade": null
+      },
+      {
+        "schema_version": "1.0",
+        "id": "b0000000-0000-4000-8000-000000000026",
+        "assignment_id": "b0000000-0000-4000-8000-000000000010",
+        "student": "Никита Кузнецов",
+        "group": "ИВТ-22",
+        "attempt_number": 1,
+        "submitted_at": "2026-12-18T11:30:00+03:00",
+        "check_version_id": "b0000000-0000-4000-8000-000000000012",
+        "bench_name": "BluePill 01",
+        "current_test": null,
+        "problem": null,
+        "status": "COMPLETED",
+        "grade": {
+          "revision": 1,
+          "value": "65.00",
+          "scale": {
+            "maximum": "100"
+          }
+        }
+      },
+      {
+        "schema_version": "1.0",
+        "id": "b0000000-0000-4000-8000-000000000027",
+        "assignment_id": "b0000000-0000-4000-8000-000000000010",
+        "student": "Елена Морозова",
+        "group": "ИВТ-22",
+        "attempt_number": 0,
+        "submitted_at": "2026-12-18T11:27:00+03:00",
+        "check_version_id": "b0000000-0000-4000-8000-000000000012",
+        "bench_name": "BluePill 01",
+        "current_test": null,
+        "problem": null,
+        "status": "COMPLETED",
+        "grade": {
+          "revision": 1,
+          "value": "80.00",
+          "scale": {
+            "maximum": "100"
+          }
+        }
+      }
+    ],
+    "next_cursor": null
+  },
+  "report": {
+    "schema_version": "1.0",
+    "attempt_id": "b0000000-0000-4000-8000-000000000020",
+    "evaluation_id": "b0000000-0000-4000-8000-000000000120",
+    "run_id": "b0000000-0000-4000-8000-000000000130",
+    "grade": {
+      "revision": 1,
+      "value": "85.00",
+      "scale": {
+        "maximum": "100"
+      }
+    },
+    "criteria": [
+      {
+        "id": "0",
+        "name": "Инициализация",
+        "earned": "10",
+        "maximum": "10",
+        "explanation": "После сброса выход PA5 находится в низком уровне.",
+        "visible": true
+      },
+      {
+        "id": "1",
+        "name": "Переключение PA5",
+        "earned": "30",
+        "maximum": "30",
+        "explanation": "Команды ON и OFF изменяют уровень в пределах допуска.",
+        "visible": true
+      },
+      {
+        "id": "2",
+        "name": "Подтверждение команд",
+        "earned": "15",
+        "maximum": "15",
+        "explanation": "Приняты все ожидаемые ответы OK.",
+        "visible": true
+      },
+      {
+        "id": "3",
+        "name": "Повторные команды",
+        "earned": "15",
+        "maximum": "15",
+        "explanation": "Повторная команда не создаёт лишних фронтов.",
+        "visible": true
+      },
+      {
+        "id": "4",
+        "name": "Состояние выхода",
+        "earned": "15",
+        "maximum": "15",
+        "explanation": "Ответ STATUS согласован с уровнем PA5.",
+        "visible": true
+      },
+      {
+        "id": "5",
+        "name": "Неизвестные команды",
+        "earned": "0",
+        "maximum": "15",
+        "explanation": "Нет ответа ERROR на неподдерживаемую команду за 500 мс.",
+        "visible": false
+      }
+    ],
+    "feedback": "Проверьте обработку неизвестных команд UART.",
+    "delivery": "confirmed"
+  },
+  "draft": {
+    "schema_version": "1.0",
+    "item_id": "b0000000-0000-4000-8000-000000000040",
+    "kind": "scenario",
+    "name": "Управление GPIO через UART",
+    "visibility": "LABORATORY",
+    "revision": 4,
+    "updated_at": "2026-12-18T11:15:00+03:00",
+    "published": {
+      "id": "b0000000-0000-4000-8000-000000000041",
+      "version": 3,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "editable": true,
+    "source_yaml": "# Проект DSL 1.0. Параметры окна и команды описаны в docs/dsl.md.\nschema_version: \"1.0\"\nkind: scenario\nmetadata:\n  id: uart_gpio_control\n  name: Управление PA5 через USART1\ntarget:\n  platform: stm32f103c8t6\nlimits:\n  timeout: 30s\n  max_operations: 1000\ndefaults:\n  reset: before_test\n  startup_delay: 1s\n  iterations: 1\ninterfaces:\n  USART1: {baudrate: 115200, data_bits: 8, parity: none, stop_bits: 1}\n\nsequences:\n  exchange:\n    parameters: {command: string}\n    steps:\n      - uart.flush: {interface: USART1}\n      - uart.receive.start:\n          interface: USART1\n          until: \"\\r\\n\"\n          handle: rx\n      - gpio.capture.start: {pins: [PA5], handle: capture}\n      - uart.send:\n          interface: USART1\n          data: \"${params.command}\\r\\n\"\n        id: tx\n      - wait_until: {after: tx.end, offset: 100ms}\n      - gpio.read: {pin: PA5, save_as: sample}\n      - wait_until: {after: tx.end, offset: 200ms}\n      - gpio.capture.stop: {handle: capture, save_as: trace}\n      - uart.receive.wait:\n          handle: rx\n          deadline: {after: tx.end, offset: 500ms}\n          save_as: reply\n        on_timeout: skip_test\n\ntests:\n  - id: initialization\n    name: Начальное состояние и готовность UART\n    steps:\n      - call: {sequence: exchange, args: {command: \"STATUS\"}}\n        id: boot\n\n  - id: switching\n    name: Переключение выхода\n    steps:\n      - call: {sequence: exchange, args: {command: \"ON\"}}\n        id: first_on\n      - call: {sequence: exchange, args: {command: \"OFF\"}}\n        id: first_off\n      - call: {sequence: exchange, args: {command: \"ON\"}}\n        id: second_on\n\n  - id: idempotency\n    name: Повторные команды\n    steps:\n      - call: {sequence: exchange, args: {command: \"ON\"}}\n        id: set_high\n      - call: {sequence: exchange, args: {command: \"ON\"}}\n        id: again_high\n      - call: {sequence: exchange, args: {command: \"OFF\"}}\n        id: set_low\n      - call: {sequence: exchange, args: {command: \"OFF\"}}\n        id: again_low\n\n  - id: status\n    name: Состояние выхода по запросу\n    steps:\n      - call: {sequence: exchange, args: {command: \"STATUS\"}}\n        id: status_low\n      - call: {sequence: exchange, args: {command: \"ON\"}}\n        id: raise_pin\n      - call: {sequence: exchange, args: {command: \"STATUS\"}}\n        id: status_high\n\n  - id: invalid_input\n    name: Неизвестная команда при LOW и HIGH\n    steps:\n      - call: {sequence: exchange, args: {command: \"INVALID\"}}\n        id: bad_low\n      - call: {sequence: exchange, args: {command: \"ON\"}}\n        id: raise_again\n      - call: {sequence: exchange, args: {command: \"INVALID\"}}\n        id: bad_high\n\n# Каждая пара метрик содержит наблюдения для одного вызова.\nmetrics:\n  # Начальное состояние и готовность UART\n  - id: boot_gpio\n    source: {test: initialization, measurement: boot.trace}\n    function: gpio_window\n    args: {pin: PA5, sample: boot.sample, anchor: boot.tx.end, at: 100ms, stable_for: 100ms}\n  - id: boot_reply\n    source: {test: initialization, measurement: boot.reply}\n    function: uart_line\n  # Переключение выхода\n  - id: first_on_gpio\n    source: {test: switching, measurement: first_on.trace}\n    function: gpio_window\n    args: {pin: PA5, sample: first_on.sample, anchor: first_on.tx.end, at: 100ms, stable_for: 100ms}\n  - id: first_on_reply\n    source: {test: switching, measurement: first_on.reply}\n    function: uart_line\n  - id: first_off_gpio\n    source: {test: switching, measurement: first_off.trace}\n    function: gpio_window\n    args: {pin: PA5, sample: first_off.sample, anchor: first_off.tx.end, at: 100ms, stable_for: 100ms}\n  - id: first_off_reply\n    source: {test: switching, measurement: first_off.reply}\n    function: uart_line\n  - id: second_on_gpio\n    source: {test: switching, measurement: second_on.trace}\n    function: gpio_window\n    args: {pin: PA5, sample: second_on.sample, anchor: second_on.tx.end, at: 100ms, stable_for: 100ms}\n  - id: second_on_reply\n    source: {test: switching, measurement: second_on.reply}\n    function: uart_line\n  # Повторные команды\n  - id: set_high_gpio\n    source: {test: idempotency, measurement: set_high.trace}\n    function: gpio_window\n    args: {pin: PA5, sample: set_high.sample, anchor: set_high.tx.end, at: 100ms, stable_for: 100ms}\n  - id: set_high_reply\n    source: {test: idempotency, measurement: set_high.reply}\n    function: uart_line\n  - id: again_high_gpio\n    source: {test: idempotency, measurement: again_high.trace}\n    function: gpio_window\n    args: {pin: PA5, sample: again_high.sample, anchor: again_high.tx.end, at: 100ms, stable_for: 100ms}\n  - id: again_high_reply\n    source: {test: idempotency, measurement: again_high.reply}\n    function: uart_line\n  - id: set_low_gpio\n    source: {test: idempotency, measurement: set_low.trace}\n    function: gpio_window\n    args: {pin: PA5, sample: set_low.sample, anchor: set_low.tx.end, at: 100ms, stable_for: 100ms}\n  - id: set_low_reply\n    source: {test: idempotency, measurement: set_low.reply}\n    function: uart_line\n  - id: again_low_gpio\n    source: {test: idempotency, measurement: again_low.trace}\n    function: gpio_window\n    args: {pin: PA5, sample: again_low.sample, anchor: again_low.tx.end, at: 100ms, stable_for: 100ms}\n  - id: again_low_reply\n    source: {test: idempotency, measurement: again_low.reply}\n    function: uart_line\n  # Состояние выхода по запросу\n  - id: status_low_gpio\n    source: {test: status, measurement: status_low.trace}\n    function: gpio_window\n    args: {pin: PA5, sample: status_low.sample, anchor: status_low.tx.end, at: 100ms, stable_for: 100ms}\n  - id: status_low_reply\n    source: {test: status, measurement: status_low.reply}\n    function: uart_line\n  - id: raise_pin_gpio\n    source: {test: status, measurement: raise_pin.trace}\n    function: gpio_window\n    args: {pin: PA5, sample: raise_pin.sample, anchor: raise_pin.tx.end, at: 100ms, stable_for: 100ms}\n  - id: raise_pin_reply\n    source: {test: status, measurement: raise_pin.reply}\n    function: uart_line\n  - id: status_high_gpio\n    source: {test: status, measurement: status_high.trace}\n    function: gpio_window\n    args: {pin: PA5, sample: status_high.sample, anchor: status_high.tx.end, at: 100ms, stable_for: 100ms}\n  - id: status_high_reply\n    source: {test: status, measurement: status_high.reply}\n    function: uart_line\n  # Неизвестная команда при LOW и HIGH\n  - id: bad_low_gpio\n    source: {test: invalid_input, measurement: bad_low.trace}\n    function: gpio_window\n    args: {pin: PA5, sample: bad_low.sample, anchor: bad_low.tx.end, at: 100ms, stable_for: 100ms}\n  - id: bad_low_reply\n    source: {test: invalid_input, measurement: bad_low.reply}\n    function: uart_line\n  - id: raise_again_gpio\n    source: {test: invalid_input, measurement: raise_again.trace}\n    function: gpio_window\n    args: {pin: PA5, sample: raise_again.sample, anchor: raise_again.tx.end, at: 100ms, stable_for: 100ms}\n  - id: raise_again_reply\n    source: {test: invalid_input, measurement: raise_again.reply}\n    function: uart_line\n  - id: bad_high_gpio\n    source: {test: invalid_input, measurement: bad_high.trace}\n    function: gpio_window\n    args: {pin: PA5, sample: bad_high.sample, anchor: bad_high.tx.end, at: 100ms, stable_for: 100ms}\n  - id: bad_high_reply\n    source: {test: invalid_input, measurement: bad_high.reply}\n    function: uart_line\n"
+  },
+  "bench": {
+    "schema_version": "1.0",
+    "id": "b0000000-0000-4000-8000-000000000060",
+    "name": "BluePill 01",
+    "profile": {
+      "id": "b0000000-0000-4000-8000-000000000061",
+      "version": 3,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "revision": 1,
+    "state": "READY",
+    "last_seen": "2026-12-18T11:50:00+03:00",
+    "instruments": [
+      {
+        "instrument": "host_gpio",
+        "driver": "rpi_gpio",
+        "driver_version": "0.1.0",
+        "channels": [
+          "BCM27"
+        ],
+        "status": "AVAILABLE"
+      },
+      {
+        "instrument": "serial",
+        "driver": "usb_uart",
+        "driver_version": "0.1.0",
+        "channels": [
+          "USART1"
+        ],
+        "status": "AVAILABLE"
+      },
+      {
+        "instrument": "probe",
+        "driver": "jlink",
+        "driver_version": "0.1.0",
+        "channels": [
+          "SWD",
+          "NRST"
+        ],
+        "status": "AVAILABLE"
+      },
+      {
+        "instrument": "rdc2",
+        "driver": "rdc2",
+        "driver_version": "0.1.0",
+        "channels": [],
+        "status": "MISSING"
+      }
+    ],
+    "problem": "RDC2 не подключён. Доступны UART, GPIO и прошивка через SWD."
+  },
+  "preview": {
+    "schema_version": "1.0",
+    "operation_id": "b0000000-0000-4000-8000-000000000070",
+    "rows": [
+      {
+        "attempt_id": "b0000000-0000-4000-8000-000000000020",
+        "expected_revision": 1,
+        "previous": {
+          "value": "85",
+          "scale": {
+            "maximum": "100"
+          }
+        },
+        "proposed": {
+          "value": "90",
+          "scale": {
+            "maximum": "100"
+          }
+        },
+        "evaluation_id": "b0000000-0000-4000-8000-000000000080",
+        "excluded": null
+      },
+      {
+        "attempt_id": "b0000000-0000-4000-8000-000000000023",
+        "expected_revision": 0,
+        "previous": null,
+        "proposed": null,
+        "evaluation_id": null,
+        "excluded": "insufficient_data"
+      },
+      {
+        "attempt_id": "b0000000-0000-4000-8000-000000000024",
+        "expected_revision": 1,
+        "previous": {
+          "value": "100",
+          "scale": {
+            "maximum": "100"
+          }
+        },
+        "proposed": {
+          "value": "95",
+          "scale": {
+            "maximum": "100"
+          }
+        },
+        "evaluation_id": "b0000000-0000-4000-8000-000000000084",
+        "excluded": null
+      },
+      {
+        "attempt_id": "b0000000-0000-4000-8000-000000000026",
+        "expected_revision": 1,
+        "previous": {
+          "value": "65",
+          "scale": {
+            "maximum": "100"
+          }
+        },
+        "proposed": null,
+        "evaluation_id": null,
+        "excluded": "manual_override"
+      }
+    ]
+  },
+  "validation": {
+    "schema_version": "1.0",
+    "revision": 4,
+    "diagnostics": [],
+    "compatible_benches": [
+      "b0000000-0000-4000-8000-000000000060"
+    ]
+  }
+}

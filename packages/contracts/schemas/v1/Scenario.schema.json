@@ -1,0 +1,2756 @@
+{
+  "$defs": {
+    "AbortScenarioStep": {
+      "additionalProperties": false,
+      "properties": {
+        "abort_scenario": {
+          "$ref": "#/$defs/ExitArgs"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        }
+      },
+      "required": [
+        "abort_scenario"
+      ],
+      "title": "AbortScenarioStep",
+      "type": "object"
+    },
+    "AllOf": {
+      "additionalProperties": false,
+      "properties": {
+        "all": {
+          "items": {
+            "$ref": "#/$defs/Condition"
+          },
+          "minItems": 1,
+          "title": "All",
+          "type": "array"
+        }
+      },
+      "required": [
+        "all"
+      ],
+      "title": "AllOf",
+      "type": "object"
+    },
+    "AnyOf": {
+      "additionalProperties": false,
+      "properties": {
+        "any": {
+          "items": {
+            "$ref": "#/$defs/Condition"
+          },
+          "minItems": 1,
+          "title": "Any",
+          "type": "array"
+        }
+      },
+      "required": [
+        "any"
+      ],
+      "title": "AnyOf",
+      "type": "object"
+    },
+    "BranchArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "condition": {
+          "$ref": "#/$defs/Condition"
+        },
+        "else": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "title": "Else",
+          "type": "array"
+        },
+        "then": {
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "minItems": 1,
+          "title": "Then",
+          "type": "array"
+        }
+      },
+      "required": [
+        "condition",
+        "then"
+      ],
+      "title": "BranchArgs",
+      "type": "object"
+    },
+    "BranchStep": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "if": {
+          "$ref": "#/$defs/BranchArgs"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        }
+      },
+      "required": [
+        "if"
+      ],
+      "title": "BranchStep",
+      "type": "object"
+    },
+    "CallArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "patternProperties": {
+            "^[A-Za-z_][A-Za-z0-9_]*$": {
+              "$ref": "#/$defs/JsonValue"
+            }
+          },
+          "title": "Args",
+          "type": "object"
+        },
+        "sequence": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Sequence",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sequence"
+      ],
+      "title": "CallArgs",
+      "type": "object"
+    },
+    "CallStep": {
+      "additionalProperties": false,
+      "properties": {
+        "call": {
+          "$ref": "#/$defs/CallArgs"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        }
+      },
+      "required": [
+        "call"
+      ],
+      "title": "CallStep",
+      "type": "object"
+    },
+    "CaptureArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "handle": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Handle",
+          "type": "string"
+        },
+        "max_channel_skew": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|ms|s)$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z]+\\.[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Channel Skew"
+        },
+        "pins": {
+          "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Pins",
+          "type": "array"
+        },
+        "sample_rate": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+(\\.[0-9]+)?(Hz|kHz|MHz)$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z]+\\.[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sample Rate"
+        }
+      },
+      "required": [
+        "handle",
+        "pins"
+      ],
+      "title": "CaptureArgs",
+      "type": "object"
+    },
+    "CaptureStartStep": {
+      "additionalProperties": false,
+      "properties": {
+        "gpio.capture.start": {
+          "$ref": "#/$defs/CaptureArgs"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        }
+      },
+      "required": [
+        "gpio.capture.start"
+      ],
+      "title": "CaptureStartStep",
+      "type": "object"
+    },
+    "CaptureStopStep": {
+      "additionalProperties": false,
+      "properties": {
+        "gpio.capture.stop": {
+          "$ref": "#/$defs/SaveHandle"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        }
+      },
+      "required": [
+        "gpio.capture.stop"
+      ],
+      "title": "CaptureStopStep",
+      "type": "object"
+    },
+    "Compare": {
+      "additionalProperties": false,
+      "properties": {
+        "left": {
+          "$ref": "#/$defs/JsonValue"
+        },
+        "operator": {
+          "enum": [
+            "eq",
+            "ne",
+            "lt",
+            "le",
+            "gt",
+            "ge"
+          ],
+          "title": "Operator",
+          "type": "string"
+        },
+        "right": {
+          "$ref": "#/$defs/JsonValue"
+        }
+      },
+      "required": [
+        "left",
+        "operator",
+        "right"
+      ],
+      "title": "Compare",
+      "type": "object"
+    },
+    "Condition": {
+      "anyOf": [
+        {
+          "pattern": "^\\$\\{[a-z]+\\.[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*\\}$",
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/Compare"
+        },
+        {
+          "$ref": "#/$defs/AllOf"
+        },
+        {
+          "$ref": "#/$defs/AnyOf"
+        }
+      ]
+    },
+    "ConfigureStep": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        },
+        "uart.configure": {
+          "$ref": "#/$defs/UartConfig"
+        }
+      },
+      "required": [
+        "uart.configure"
+      ],
+      "title": "ConfigureStep",
+      "type": "object"
+    },
+    "Defaults": {
+      "additionalProperties": false,
+      "properties": {
+        "iterations": {
+          "default": 1,
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Iterations",
+          "type": "integer"
+        },
+        "reset": {
+          "default": "before_test",
+          "enum": [
+            "before_test",
+            "before_iteration",
+            "manual"
+          ],
+          "title": "Reset",
+          "type": "string"
+        },
+        "startup_delay": {
+          "default": "0ms",
+          "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|ms|s)$",
+          "title": "Startup Delay",
+          "type": "string"
+        }
+      },
+      "title": "Defaults",
+      "type": "object"
+    },
+    "DelayArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "duration": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|ms|s)$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z]+\\.[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*\\}$",
+              "type": "string"
+            }
+          ],
+          "title": "Duration"
+        }
+      },
+      "required": [
+        "duration"
+      ],
+      "title": "DelayArgs",
+      "type": "object"
+    },
+    "DelayStep": {
+      "additionalProperties": false,
+      "properties": {
+        "delay": {
+          "$ref": "#/$defs/DelayArgs"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        }
+      },
+      "required": [
+        "delay"
+      ],
+      "title": "DelayStep",
+      "type": "object"
+    },
+    "EmptyArgs": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "EmptyArgs",
+      "type": "object"
+    },
+    "EventArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "edge": {
+          "enum": [
+            "rising",
+            "falling",
+            "both"
+          ],
+          "title": "Edge",
+          "type": "string"
+        },
+        "pin": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Pin",
+          "type": "string"
+        },
+        "save_as": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Save As",
+          "type": "string"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|ms|s)$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z]+\\.[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*\\}$",
+              "type": "string"
+            }
+          ],
+          "title": "Timeout"
+        }
+      },
+      "required": [
+        "pin",
+        "save_as",
+        "edge",
+        "timeout"
+      ],
+      "title": "EventArgs",
+      "type": "object"
+    },
+    "ExitArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "pattern": "\\S",
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "title": "ExitArgs",
+      "type": "object"
+    },
+    "ExtraRequirement": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "enum": [
+            "uart",
+            "digital_input",
+            "digital_output",
+            "edge_detection",
+            "logic_capture",
+            "pulse_generation",
+            "pwm_generation"
+          ],
+          "title": "Capability",
+          "type": "string"
+        },
+        "instrument": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Instrument"
+        },
+        "interface": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Interface"
+        },
+        "min_channels": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Channels"
+        },
+        "min_sample_rate": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+(\\.[0-9]+)?(Hz|kHz|MHz)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Sample Rate"
+        },
+        "pins": {
+          "default": [],
+          "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "type": "string"
+          },
+          "title": "Pins",
+          "type": "array"
+        }
+      },
+      "required": [
+        "capability"
+      ],
+      "title": "ExtraRequirement",
+      "type": "object"
+    },
+    "FlushStep": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        },
+        "uart.flush": {
+          "$ref": "#/$defs/Port"
+        }
+      },
+      "required": [
+        "uart.flush"
+      ],
+      "title": "FlushStep",
+      "type": "object"
+    },
+    "Handle": {
+      "additionalProperties": false,
+      "properties": {
+        "handle": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Handle",
+          "type": "string"
+        }
+      },
+      "required": [
+        "handle"
+      ],
+      "title": "Handle",
+      "type": "object"
+    },
+    "HexData": {
+      "additionalProperties": false,
+      "properties": {
+        "hex": {
+          "pattern": "^[0-9A-Fa-f]{2}( ?[0-9A-Fa-f]{2})*$",
+          "title": "Hex",
+          "type": "string"
+        }
+      },
+      "required": [
+        "hex"
+      ],
+      "title": "HexData",
+      "type": "object"
+    },
+    "Interface": {
+      "additionalProperties": false,
+      "properties": {
+        "baudrate": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "title": "Baudrate",
+          "type": "integer"
+        },
+        "data_bits": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "title": "Data Bits",
+          "type": "integer"
+        },
+        "parity": {
+          "enum": [
+            "none",
+            "even",
+            "odd",
+            "mark",
+            "space"
+          ],
+          "title": "Parity",
+          "type": "string"
+        },
+        "stop_bits": {
+          "anyOf": [
+            {
+              "maximum": 2,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "maximum": 1.5,
+              "minimum": 1.5,
+              "type": "number"
+            }
+          ],
+          "title": "Stop Bits"
+        }
+      },
+      "required": [
+        "baudrate",
+        "data_bits",
+        "parity",
+        "stop_bits"
+      ],
+      "title": "Interface",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "Limits": {
+      "additionalProperties": false,
+      "properties": {
+        "max_operations": {
+          "exclusiveMinimum": 0,
+          "maximum": 100000,
+          "title": "Max Operations",
+          "type": "integer"
+        },
+        "timeout": {
+          "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|ms|s)$",
+          "title": "Timeout",
+          "type": "string"
+        }
+      },
+      "required": [
+        "timeout",
+        "max_operations"
+      ],
+      "title": "Limits",
+      "type": "object"
+    },
+    "LogArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "message": {
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "title": "LogArgs",
+      "type": "object"
+    },
+    "LogStep": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "log": {
+          "$ref": "#/$defs/LogArgs"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        }
+      },
+      "required": [
+        "log"
+      ],
+      "title": "LogStep",
+      "type": "object"
+    },
+    "Metadata": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "id": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "\\S",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "Metadata",
+      "type": "object"
+    },
+    "Metric": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "patternProperties": {
+            "^[A-Za-z_][A-Za-z0-9_]*$": {
+              "$ref": "#/$defs/JsonValue"
+            }
+          },
+          "title": "Args",
+          "type": "object"
+        },
+        "function": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Function",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "missing": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Missing"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ObservationSource"
+            },
+            {
+              "$ref": "#/$defs/MetricSource"
+            }
+          ],
+          "title": "Source"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "function"
+      ],
+      "title": "Metric",
+      "type": "object"
+    },
+    "MetricSource": {
+      "additionalProperties": false,
+      "properties": {
+        "metric": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Metric",
+          "type": "string"
+        }
+      },
+      "required": [
+        "metric"
+      ],
+      "title": "MetricSource",
+      "type": "object"
+    },
+    "ObservationSource": {
+      "additionalProperties": false,
+      "properties": {
+        "measurement": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+          "title": "Measurement",
+          "type": "string"
+        },
+        "test": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Test",
+          "type": "string"
+        }
+      },
+      "required": [
+        "test",
+        "measurement"
+      ],
+      "title": "ObservationSource",
+      "type": "object"
+    },
+    "Port": {
+      "additionalProperties": false,
+      "properties": {
+        "interface": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Interface",
+          "type": "string"
+        }
+      },
+      "required": [
+        "interface"
+      ],
+      "title": "Port",
+      "type": "object"
+    },
+    "PulseArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "duration": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|ms|s)$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z]+\\.[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*\\}$",
+              "type": "string"
+            }
+          ],
+          "title": "Duration"
+        },
+        "pin": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Pin",
+          "type": "string"
+        },
+        "tolerance": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|ms|s)$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z]+\\.[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*\\}$",
+              "type": "string"
+            }
+          ],
+          "title": "Tolerance"
+        }
+      },
+      "required": [
+        "pin",
+        "duration",
+        "tolerance"
+      ],
+      "title": "PulseArgs",
+      "type": "object"
+    },
+    "PulseStep": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        },
+        "pulse": {
+          "$ref": "#/$defs/PulseArgs"
+        }
+      },
+      "required": [
+        "pulse"
+      ],
+      "title": "PulseStep",
+      "type": "object"
+    },
+    "PwmArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "duty_cycle": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+(\\.[0-9]+)?%$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z]+\\.[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*\\}$",
+              "type": "string"
+            }
+          ],
+          "title": "Duty Cycle"
+        },
+        "frequency": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+(\\.[0-9]+)?(Hz|kHz|MHz)$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z]+\\.[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*\\}$",
+              "type": "string"
+            }
+          ],
+          "title": "Frequency"
+        },
+        "handle": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Handle",
+          "type": "string"
+        },
+        "pin": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Pin",
+          "type": "string"
+        },
+        "tolerance": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|ms|s)$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z]+\\.[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*\\}$",
+              "type": "string"
+            }
+          ],
+          "title": "Tolerance"
+        }
+      },
+      "required": [
+        "handle",
+        "pin",
+        "frequency",
+        "duty_cycle",
+        "tolerance"
+      ],
+      "title": "PwmArgs",
+      "type": "object"
+    },
+    "PwmStartStep": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        },
+        "pwm.start": {
+          "$ref": "#/$defs/PwmArgs"
+        }
+      },
+      "required": [
+        "pwm.start"
+      ],
+      "title": "PwmStartStep",
+      "type": "object"
+    },
+    "PwmStopStep": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        },
+        "pwm.stop": {
+          "$ref": "#/$defs/Handle"
+        }
+      },
+      "required": [
+        "pwm.stop"
+      ],
+      "title": "PwmStopStep",
+      "type": "object"
+    },
+    "ReadArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "pin": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Pin",
+          "type": "string"
+        },
+        "save_as": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Save As",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pin",
+        "save_as"
+      ],
+      "title": "ReadArgs",
+      "type": "object"
+    },
+    "ReadStep": {
+      "additionalProperties": false,
+      "properties": {
+        "gpio.read": {
+          "$ref": "#/$defs/ReadArgs"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        }
+      },
+      "required": [
+        "gpio.read"
+      ],
+      "title": "ReadStep",
+      "type": "object"
+    },
+    "ReceiveArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "handle": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Handle",
+          "type": "string"
+        },
+        "interface": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Interface",
+          "type": "string"
+        },
+        "length": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Length"
+        },
+        "until": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Until"
+        }
+      },
+      "required": [
+        "handle",
+        "interface"
+      ],
+      "title": "ReceiveArgs",
+      "type": "object"
+    },
+    "ReceiveStartStep": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        },
+        "uart.receive.start": {
+          "$ref": "#/$defs/ReceiveArgs"
+        }
+      },
+      "required": [
+        "uart.receive.start"
+      ],
+      "title": "ReceiveStartStep",
+      "type": "object"
+    },
+    "ReceiveWaitStep": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        },
+        "uart.receive.wait": {
+          "$ref": "#/$defs/WaitArgs"
+        }
+      },
+      "required": [
+        "uart.receive.wait"
+      ],
+      "title": "ReceiveWaitStep",
+      "type": "object"
+    },
+    "RepeatArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "title": "Count",
+          "type": "integer"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "minItems": 1,
+          "title": "Steps",
+          "type": "array"
+        }
+      },
+      "required": [
+        "count",
+        "steps"
+      ],
+      "title": "RepeatArgs",
+      "type": "object"
+    },
+    "RepeatStep": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        },
+        "repeat": {
+          "$ref": "#/$defs/RepeatArgs"
+        }
+      },
+      "required": [
+        "repeat"
+      ],
+      "title": "RepeatStep",
+      "type": "object"
+    },
+    "ResetStep": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        },
+        "reset": {
+          "$ref": "#/$defs/EmptyArgs"
+        }
+      },
+      "required": [
+        "reset"
+      ],
+      "title": "ResetStep",
+      "type": "object"
+    },
+    "SaveHandle": {
+      "additionalProperties": false,
+      "properties": {
+        "handle": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Handle",
+          "type": "string"
+        },
+        "save_as": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Save As",
+          "type": "string"
+        }
+      },
+      "required": [
+        "handle",
+        "save_as"
+      ],
+      "title": "SaveHandle",
+      "type": "object"
+    },
+    "ScenarioTest": {
+      "additionalProperties": false,
+      "properties": {
+        "after_each": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "title": "After Each",
+          "type": "array"
+        },
+        "before_each": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "title": "Before Each",
+          "type": "array"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "id": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "iterations": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 10000,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Iterations"
+        },
+        "name": {
+          "pattern": "\\S",
+          "title": "Name",
+          "type": "string"
+        },
+        "reset": {
+          "anyOf": [
+            {
+              "enum": [
+                "before_test",
+                "before_iteration",
+                "manual"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reset"
+        },
+        "setup": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "title": "Setup",
+          "type": "array"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "minItems": 1,
+          "title": "Steps",
+          "type": "array"
+        },
+        "teardown": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "title": "Teardown",
+          "type": "array"
+        },
+        "variables": {
+          "patternProperties": {
+            "^[A-Za-z_][A-Za-z0-9_]*$": {
+              "$ref": "#/$defs/JsonValue"
+            }
+          },
+          "title": "Variables",
+          "type": "object"
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Condition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "steps"
+      ],
+      "title": "ScenarioTest",
+      "type": "object"
+    },
+    "SendArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/HexData"
+            }
+          ],
+          "title": "Data"
+        },
+        "interface": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Interface",
+          "type": "string"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|ms|s)$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z]+\\.[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timeout"
+        }
+      },
+      "required": [
+        "interface",
+        "data"
+      ],
+      "title": "SendArgs",
+      "type": "object"
+    },
+    "SendStep": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        },
+        "uart.send": {
+          "$ref": "#/$defs/SendArgs"
+        }
+      },
+      "required": [
+        "uart.send"
+      ],
+      "title": "SendStep",
+      "type": "object"
+    },
+    "Sequence": {
+      "additionalProperties": false,
+      "properties": {
+        "parameters": {
+          "patternProperties": {
+            "^[A-Za-z_][A-Za-z0-9_]*$": {
+              "enum": [
+                "string",
+                "boolean",
+                "integer",
+                "number",
+                "duration",
+                "frequency",
+                "percent",
+                "bytes"
+              ],
+              "type": "string"
+            }
+          },
+          "title": "Parameters",
+          "type": "object"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "minItems": 1,
+          "title": "Steps",
+          "type": "array"
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "title": "Sequence",
+      "type": "object"
+    },
+    "SkipIterationStep": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        },
+        "skip_iteration": {
+          "$ref": "#/$defs/ExitArgs"
+        }
+      },
+      "required": [
+        "skip_iteration"
+      ],
+      "title": "SkipIterationStep",
+      "type": "object"
+    },
+    "SkipTestStep": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        },
+        "skip_test": {
+          "$ref": "#/$defs/ExitArgs"
+        }
+      },
+      "required": [
+        "skip_test"
+      ],
+      "title": "SkipTestStep",
+      "type": "object"
+    },
+    "Step": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ConfigureStep"
+        },
+        {
+          "$ref": "#/$defs/FlushStep"
+        },
+        {
+          "$ref": "#/$defs/SendStep"
+        },
+        {
+          "$ref": "#/$defs/ReceiveStartStep"
+        },
+        {
+          "$ref": "#/$defs/ReceiveWaitStep"
+        },
+        {
+          "$ref": "#/$defs/ReadStep"
+        },
+        {
+          "$ref": "#/$defs/WriteStep"
+        },
+        {
+          "$ref": "#/$defs/CaptureStartStep"
+        },
+        {
+          "$ref": "#/$defs/CaptureStopStep"
+        },
+        {
+          "$ref": "#/$defs/PulseStep"
+        },
+        {
+          "$ref": "#/$defs/PwmStartStep"
+        },
+        {
+          "$ref": "#/$defs/PwmStopStep"
+        },
+        {
+          "$ref": "#/$defs/DelayStep"
+        },
+        {
+          "$ref": "#/$defs/WaitUntilStep"
+        },
+        {
+          "$ref": "#/$defs/WaitEventStep"
+        },
+        {
+          "$ref": "#/$defs/ResetStep"
+        },
+        {
+          "$ref": "#/$defs/BranchStep"
+        },
+        {
+          "$ref": "#/$defs/RepeatStep"
+        },
+        {
+          "$ref": "#/$defs/CallStep"
+        },
+        {
+          "$ref": "#/$defs/LogStep"
+        },
+        {
+          "$ref": "#/$defs/SkipIterationStep"
+        },
+        {
+          "$ref": "#/$defs/SkipTestStep"
+        },
+        {
+          "$ref": "#/$defs/AbortScenarioStep"
+        }
+      ]
+    },
+    "Target": {
+      "additionalProperties": false,
+      "properties": {
+        "platform": {
+          "pattern": "\\S",
+          "title": "Platform",
+          "type": "string"
+        }
+      },
+      "required": [
+        "platform"
+      ],
+      "title": "Target",
+      "type": "object"
+    },
+    "TimePoint": {
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+          "title": "After",
+          "type": "string"
+        },
+        "offset": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|ms|s)$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z]+\\.[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*\\}$",
+              "type": "string"
+            }
+          ],
+          "title": "Offset"
+        }
+      },
+      "required": [
+        "after",
+        "offset"
+      ],
+      "title": "TimePoint",
+      "type": "object"
+    },
+    "UartConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "baudrate": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "title": "Baudrate",
+          "type": "integer"
+        },
+        "data_bits": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "title": "Data Bits",
+          "type": "integer"
+        },
+        "interface": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Interface",
+          "type": "string"
+        },
+        "parity": {
+          "enum": [
+            "none",
+            "even",
+            "odd",
+            "mark",
+            "space"
+          ],
+          "title": "Parity",
+          "type": "string"
+        },
+        "stop_bits": {
+          "anyOf": [
+            {
+              "maximum": 2,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "maximum": 1.5,
+              "minimum": 1.5,
+              "type": "number"
+            }
+          ],
+          "title": "Stop Bits"
+        }
+      },
+      "required": [
+        "baudrate",
+        "data_bits",
+        "parity",
+        "stop_bits",
+        "interface"
+      ],
+      "title": "UartConfig",
+      "type": "object"
+    },
+    "WaitArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "deadline": {
+          "$ref": "#/$defs/TimePoint"
+        },
+        "handle": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Handle",
+          "type": "string"
+        },
+        "save_as": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Save As",
+          "type": "string"
+        }
+      },
+      "required": [
+        "handle",
+        "save_as",
+        "deadline"
+      ],
+      "title": "WaitArgs",
+      "type": "object"
+    },
+    "WaitEventStep": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        },
+        "wait_event": {
+          "$ref": "#/$defs/EventArgs"
+        }
+      },
+      "required": [
+        "wait_event"
+      ],
+      "title": "WaitEventStep",
+      "type": "object"
+    },
+    "WaitUntilStep": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        },
+        "wait_until": {
+          "$ref": "#/$defs/TimePoint"
+        }
+      },
+      "required": [
+        "wait_until"
+      ],
+      "title": "WaitUntilStep",
+      "type": "object"
+    },
+    "WriteArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "pin": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Pin",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "pattern": "^\\$\\{[a-z]+\\.[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*\\}$",
+              "type": "string"
+            }
+          ],
+          "title": "Value"
+        }
+      },
+      "required": [
+        "pin",
+        "value"
+      ],
+      "title": "WriteArgs",
+      "type": "object"
+    },
+    "WriteStep": {
+      "additionalProperties": false,
+      "properties": {
+        "gpio.write": {
+          "$ref": "#/$defs/WriteArgs"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "on_timeout": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "skip_iteration",
+                "skip_test",
+                "abort_scenario"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On Timeout"
+        }
+      },
+      "required": [
+        "gpio.write"
+      ],
+      "title": "WriteStep",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "defaults": {
+      "$ref": "#/$defs/Defaults"
+    },
+    "interfaces": {
+      "patternProperties": {
+        "^[A-Za-z_][A-Za-z0-9_]*$": {
+          "$ref": "#/$defs/Interface"
+        }
+      },
+      "title": "Interfaces",
+      "type": "object"
+    },
+    "kind": {
+      "const": "scenario",
+      "title": "Kind",
+      "type": "string"
+    },
+    "limits": {
+      "$ref": "#/$defs/Limits"
+    },
+    "metadata": {
+      "$ref": "#/$defs/Metadata"
+    },
+    "metrics": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Metric"
+      },
+      "title": "Metrics",
+      "type": "array"
+    },
+    "requirements": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ExtraRequirement"
+      },
+      "title": "Requirements",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "sequences": {
+      "patternProperties": {
+        "^[A-Za-z_][A-Za-z0-9_]*$": {
+          "$ref": "#/$defs/Sequence"
+        }
+      },
+      "title": "Sequences",
+      "type": "object"
+    },
+    "setup": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Step"
+      },
+      "title": "Setup",
+      "type": "array"
+    },
+    "target": {
+      "$ref": "#/$defs/Target"
+    },
+    "teardown": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Step"
+      },
+      "title": "Teardown",
+      "type": "array"
+    },
+    "tests": {
+      "items": {
+        "$ref": "#/$defs/ScenarioTest"
+      },
+      "maxItems": 100,
+      "minItems": 1,
+      "title": "Tests",
+      "type": "array"
+    },
+    "variables": {
+      "patternProperties": {
+        "^[A-Za-z_][A-Za-z0-9_]*$": {
+          "$ref": "#/$defs/JsonValue"
+        }
+      },
+      "title": "Variables",
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema_version",
+    "kind",
+    "metadata",
+    "target",
+    "limits",
+    "tests"
+  ],
+  "title": "Scenario",
+  "type": "object"
+}

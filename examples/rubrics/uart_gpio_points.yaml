@@ -1,0 +1,82 @@
+# Проект экспорта. В лабораторной №1 проверки внутри критерия равноценны.
+schema_version: "1.0"
+kind: rubric
+metadata:
+  id: uart_gpio_points
+  name: Управление PA5 через USART1 — 100 баллов
+
+# Общий допуск к начислению баллов. Только ON и OFF могут подтвердить переход.
+gate:
+  any:
+    - "${metrics.first_on_gpio.rose}"
+    - "${metrics.first_off_gpio.fell}"
+    - "${metrics.second_on_gpio.rose}"
+    - "${metrics.set_high_gpio.rose}"
+    - "${metrics.again_high_gpio.rose}"
+    - "${metrics.set_low_gpio.fell}"
+    - "${metrics.again_low_gpio.fell}"
+    - "${metrics.raise_pin_gpio.rose}"
+    - "${metrics.raise_again_gpio.rose}"
+
+criteria:
+  - id: initialization
+    name: Инициализация
+    points: 10
+    model: proportional
+    checks:
+      - "${metrics.boot_gpio.unchanged_low}"
+      - {left: "${metrics.boot_reply}", operator: eq, right: "OFF\r\n"}
+
+  - id: switching
+    name: Физическое переключение PA5
+    points: 30
+    model: proportional
+    checks:
+      - "${metrics.first_on_gpio.rose_stable}"
+      - "${metrics.first_off_gpio.fell_stable}"
+      - "${metrics.second_on_gpio.rose_stable}"
+
+  - id: acknowledgments
+    name: Подтверждение команд
+    points: 15
+    model: proportional
+    checks:
+      - {left: "${metrics.first_on_reply}", operator: eq, right: "OK\r\n"}
+      - {left: "${metrics.first_off_reply}", operator: eq, right: "OK\r\n"}
+      - {left: "${metrics.second_on_reply}", operator: eq, right: "OK\r\n"}
+
+  - id: idempotency
+    name: Повторные команды
+    points: 15
+    model: proportional
+    checks:
+      - all:
+          - "${metrics.again_high_gpio.unchanged_high}"
+          - {left: "${metrics.again_high_reply}", operator: eq, right: "OK\r\n"}
+      - all:
+          - "${metrics.again_low_gpio.unchanged_low}"
+          - {left: "${metrics.again_low_reply}", operator: eq, right: "OK\r\n"}
+
+  - id: status
+    name: Состояние выхода
+    points: 15
+    model: proportional
+    checks:
+      - all:
+          - "${metrics.status_low_gpio.unchanged_low}"
+          - {left: "${metrics.status_low_reply}", operator: eq, right: "OFF\r\n"}
+      - all:
+          - "${metrics.status_high_gpio.unchanged_high}"
+          - {left: "${metrics.status_high_reply}", operator: eq, right: "ON\r\n"}
+
+  - id: invalid_input
+    name: Неизвестные команды
+    points: 15
+    model: proportional
+    checks:
+      - all:
+          - "${metrics.bad_low_gpio.unchanged_low}"
+          - {left: "${metrics.bad_low_reply}", operator: eq, right: "ERROR\r\n"}
+      - all:
+          - "${metrics.bad_high_gpio.unchanged_high}"
+          - {left: "${metrics.bad_high_reply}", operator: eq, right: "ERROR\r\n"}

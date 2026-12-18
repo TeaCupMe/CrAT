@@ -1,0 +1,153 @@
+{
+  "$defs": {
+    "MemoryRegion": {
+      "additionalProperties": false,
+      "properties": {
+        "size_bytes": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "title": "Size Bytes",
+          "type": "integer"
+        },
+        "start": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "size_bytes"
+      ],
+      "title": "MemoryRegion",
+      "type": "object"
+    },
+    "SwdRoute": {
+      "additionalProperties": false,
+      "properties": {
+        "swclk": {
+          "pattern": "\\S",
+          "title": "Swclk",
+          "type": "string"
+        },
+        "swdio": {
+          "pattern": "\\S",
+          "title": "Swdio",
+          "type": "string"
+        }
+      },
+      "required": [
+        "swdio",
+        "swclk"
+      ],
+      "title": "SwdRoute",
+      "type": "object"
+    },
+    "UartRoute": {
+      "additionalProperties": false,
+      "properties": {
+        "dut_rx": {
+          "pattern": "\\S",
+          "title": "Dut Rx",
+          "type": "string"
+        },
+        "dut_tx": {
+          "pattern": "\\S",
+          "title": "Dut Tx",
+          "type": "string"
+        }
+      },
+      "required": [
+        "dut_tx",
+        "dut_rx"
+      ],
+      "title": "UartRoute",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "flash": {
+      "$ref": "#/$defs/MemoryRegion"
+    },
+    "gpio": {
+      "items": {
+        "pattern": "\\S",
+        "type": "string"
+      },
+      "title": "Gpio",
+      "type": "array"
+    },
+    "id": {
+      "pattern": "\\S",
+      "title": "Id",
+      "type": "string"
+    },
+    "kind": {
+      "const": "platform",
+      "title": "Kind",
+      "type": "string"
+    },
+    "package": {
+      "pattern": "\\S",
+      "title": "Package",
+      "type": "string"
+    },
+    "reserved": {
+      "patternProperties": {
+        "\\S": {
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "title": "Reserved",
+      "type": "object"
+    },
+    "reset": {
+      "const": "NRST",
+      "title": "Reset",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "sram": {
+      "$ref": "#/$defs/MemoryRegion"
+    },
+    "swd": {
+      "$ref": "#/$defs/SwdRoute"
+    },
+    "uart": {
+      "patternProperties": {
+        "\\S": {
+          "items": {
+            "$ref": "#/$defs/UartRoute"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "title": "Uart",
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema_version",
+    "kind",
+    "id",
+    "package",
+    "flash",
+    "sram",
+    "gpio",
+    "reserved",
+    "uart",
+    "swd",
+    "reset"
+  ],
+  "title": "Platform",
+  "type": "object"
+}

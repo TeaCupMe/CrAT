@@ -1,0 +1,118 @@
+{
+  "$defs": {
+    "ContentKind": {
+      "enum": [
+        "scenario",
+        "rubric",
+        "check",
+        "hardware_profile",
+        "hardware_requirements"
+      ],
+      "type": "string"
+    },
+    "VersionRef": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "version": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "sha256"
+      ],
+      "title": "VersionRef",
+      "type": "object"
+    },
+    "Visibility": {
+      "enum": [
+        "PRIVATE",
+        "LABORATORY",
+        "GLOBAL"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "editable": {
+      "title": "Editable",
+      "type": "boolean"
+    },
+    "item_id": {
+      "format": "uuid",
+      "title": "Item Id",
+      "type": "string"
+    },
+    "kind": {
+      "$ref": "#/$defs/ContentKind"
+    },
+    "name": {
+      "pattern": "\\S",
+      "title": "Name",
+      "type": "string"
+    },
+    "published": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VersionRef"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "revision": {
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991,
+      "title": "Revision",
+      "type": "integer"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "source_yaml": {
+      "title": "Source Yaml",
+      "type": "string"
+    },
+    "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+    },
+    "visibility": {
+      "$ref": "#/$defs/Visibility"
+    }
+  },
+  "required": [
+    "schema_version",
+    "item_id",
+    "kind",
+    "name",
+    "visibility",
+    "revision",
+    "updated_at",
+    "published",
+    "editable",
+    "source_yaml"
+  ],
+  "title": "ContentDraft",
+  "type": "object"
+}

@@ -1,0 +1,40 @@
+[tool.uv]
+required-version = ">=0.12.23"
+
+[tool.uv.workspace]
+members = ["apps/server", "apps/runner", "packages/contracts", "packages/scenario"]
+
+[tool.uv.sources]
+crat-contracts = { workspace = true }
+crat-scenario = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "httpx2>=2,<3",
+    "jsonschema>=4.23,<5",
+    "openapi-spec-validator>=0.7,<1",
+    "types-jsonschema>=4.23,<5",
+    "pytest>=9,<10",
+    "ruff>=0.14,<1",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["apps/*/src", "packages/*/src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pyright]
+include = ["apps/server", "apps/runner", "packages", "tests", "tools"]
+extraPaths = ["apps/server/src", "apps/runner/src", "packages/contracts/src", "packages/scenario/src"]
+pythonVersion = "3.12"
+typeCheckingMode = "strict"
+venvPath = "."
+venv = ".venv"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["apps/server/tests", "apps/runner/tests", "packages/contracts/tests", "packages/scenario/tests", "tests/integration"]
+addopts = ["--strict-config", "--strict-markers", "--import-mode=importlib"]

@@ -1,0 +1,211 @@
+{
+  "$defs": {
+    "AttemptRow": {
+      "additionalProperties": false,
+      "properties": {
+        "assignment_id": {
+          "format": "uuid",
+          "title": "Assignment Id",
+          "type": "string"
+        },
+        "attempt_number": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Attempt Number",
+          "type": "integer"
+        },
+        "bench_name": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bench Name"
+        },
+        "check_version_id": {
+          "format": "uuid",
+          "title": "Check Version Id",
+          "type": "string"
+        },
+        "current_test": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Current Test"
+        },
+        "grade": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GradeRevision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "group": {
+          "pattern": "\\S",
+          "title": "Group",
+          "type": "string"
+        },
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Problem"
+        },
+        "schema_version": {
+          "const": "1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/AttemptStatus"
+        },
+        "student": {
+          "pattern": "\\S",
+          "title": "Student",
+          "type": "string"
+        },
+        "submitted_at": {
+          "format": "date-time",
+          "title": "Submitted At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "id",
+        "status",
+        "assignment_id",
+        "student",
+        "group",
+        "attempt_number",
+        "submitted_at",
+        "check_version_id"
+      ],
+      "title": "AttemptRow",
+      "type": "object"
+    },
+    "AttemptStatus": {
+      "enum": [
+        "RECEIVED",
+        "VALIDATING",
+        "QUEUED",
+        "RUNNING",
+        "EVALUATING",
+        "COMPLETED",
+        "REJECTED",
+        "TECHNICAL_ERROR",
+        "INCONCLUSIVE",
+        "CONFIGURATION_ERROR"
+      ],
+      "title": "AttemptStatus",
+      "type": "string"
+    },
+    "Cursor": {
+      "maxLength": 1024,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "type": "string"
+    },
+    "GradeRevision": {
+      "additionalProperties": false,
+      "properties": {
+        "revision": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "title": "Revision",
+          "type": "integer"
+        },
+        "scale": {
+          "$ref": "#/$defs/GradeScale"
+        },
+        "value": {
+          "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "scale",
+        "revision"
+      ],
+      "title": "GradeRevision",
+      "type": "object"
+    },
+    "GradeScale": {
+      "additionalProperties": false,
+      "properties": {
+        "maximum": {
+          "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+          "title": "Maximum",
+          "type": "string"
+        }
+      },
+      "required": [
+        "maximum"
+      ],
+      "title": "GradeScale",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "items": {
+      "items": {
+        "$ref": "#/$defs/AttemptRow"
+      },
+      "title": "Items",
+      "type": "array"
+    },
+    "next_cursor": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Cursor"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "items",
+    "next_cursor"
+  ],
+  "title": "AttemptPage",
+  "type": "object"
+}

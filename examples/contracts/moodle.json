@@ -1,0 +1,232 @@
+{
+  "link": {
+    "schema_version": "1.0",
+    "id": "a0000000-0000-4000-8000-000000000006",
+    "teacher_id": "12"
+  },
+  "catalog": {
+    "schema_version": "1.0",
+    "items": [
+      {
+        "laboratory_id": "a0000000-0000-4000-8000-000000000100",
+        "laboratory": "Embedded",
+        "check_id": "a0000000-0000-4000-8000-000000000200",
+        "name": "GPIO / UART",
+        "version": {
+          "id": "a0000000-0000-4000-8000-000000000003",
+          "version": 3,
+          "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+        },
+        "target": "STM32F103C8T6",
+        "compatible": 2,
+        "available": 1
+      },
+      {
+        "laboratory_id": "a0000000-0000-4000-8000-000000000100",
+        "laboratory": "Embedded",
+        "check_id": "a0000000-0000-4000-8000-000000000200",
+        "name": "GPIO / UART",
+        "version": {
+          "id": "a0000000-0000-4000-8000-000000000004",
+          "version": 4,
+          "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+        },
+        "target": "STM32F103C8T6",
+        "compatible": 2,
+        "available": 1
+      }
+    ]
+  },
+  "bindings": [
+    {
+      "schema_version": "1.0",
+      "course_id": "7",
+      "assignment_id": "42",
+      "id": "a0000000-0000-4000-8000-000000000010",
+      "check_version_id": "a0000000-0000-4000-8000-000000000003"
+    },
+    {
+      "schema_version": "1.0",
+      "course_id": "7",
+      "assignment_id": "42",
+      "id": "a0000000-0000-4000-8000-000000000011",
+      "check_version_id": "a0000000-0000-4000-8000-000000000004"
+    }
+  ],
+  "submissions": [
+    {
+      "metadata": {
+        "schema_version": "1.0",
+        "course_id": "7",
+        "assignment_id": "42",
+        "student_id": "19",
+        "external_attempt_id": "105",
+        "attempt_number": 0,
+        "submitted_at": "2026-12-02T10:00:00Z",
+        "check_version_id": "a0000000-0000-4000-8000-000000000003",
+        "scale": {
+          "maximum": "100"
+        },
+        "binding_id": "a0000000-0000-4000-8000-000000000010",
+        "firmware": {
+          "object_id": "a0000000-0000-4000-8000-000000000020",
+          "size_bytes": 10,
+          "sha256": "2af44f6f4a114d8d069396c463183aed2c91256fd6b3faf288f224a1a424ba87"
+        }
+      },
+      "firmware_hex": "001000200900000800ff"
+    },
+    {
+      "metadata": {
+        "schema_version": "1.0",
+        "course_id": "7",
+        "assignment_id": "42",
+        "student_id": "19",
+        "external_attempt_id": "106",
+        "attempt_number": 1,
+        "submitted_at": "2026-12-02T10:01:00Z",
+        "check_version_id": "a0000000-0000-4000-8000-000000000004",
+        "scale": {
+          "maximum": "100"
+        },
+        "binding_id": "a0000000-0000-4000-8000-000000000011",
+        "firmware": {
+          "object_id": "a0000000-0000-4000-8000-000000000021",
+          "size_bytes": 10,
+          "sha256": "36d087d6688f1043d0ff9cae952de471a64e6696c317d09582275564bb4ff431"
+        }
+      },
+      "firmware_hex": "001000200900000801ff"
+    }
+  ],
+  "attempts": [
+    {
+      "schema_version": "1.0",
+      "id": "a0000000-0000-4000-8000-000000000030",
+      "address": {
+        "course_id": "7",
+        "assignment_id": "42",
+        "student_id": "19",
+        "external_attempt_id": "105",
+        "attempt_number": 0
+      },
+      "check_version_id": "a0000000-0000-4000-8000-000000000003",
+      "status": "COMPLETED",
+      "grade": {
+        "value": "85.00",
+        "scale": {
+          "maximum": "100"
+        },
+        "revision": 1
+      },
+      "feedback": "Checked"
+    },
+    {
+      "schema_version": "1.0",
+      "id": "a0000000-0000-4000-8000-000000000031",
+      "address": {
+        "course_id": "7",
+        "assignment_id": "42",
+        "student_id": "19",
+        "external_attempt_id": "106",
+        "attempt_number": 1
+      },
+      "check_version_id": "a0000000-0000-4000-8000-000000000004",
+      "status": "COMPLETED",
+      "grade": {
+        "value": "95.00",
+        "scale": {
+          "maximum": "100"
+        },
+        "revision": 1
+      },
+      "feedback": "Checked"
+    }
+  ],
+  "corrected": {
+    "schema_version": "1.0",
+    "id": "a0000000-0000-4000-8000-000000000030",
+    "address": {
+      "course_id": "7",
+      "assignment_id": "42",
+      "student_id": "19",
+      "external_attempt_id": "105",
+      "attempt_number": 0
+    },
+    "check_version_id": "a0000000-0000-4000-8000-000000000003",
+    "status": "COMPLETED",
+    "grade": {
+      "value": "90.00",
+      "scale": {
+        "maximum": "100"
+      },
+      "revision": 2
+    },
+    "feedback": "Checked"
+  },
+  "ack": {
+    "schema_version": "1.0",
+    "address": {
+      "course_id": "7",
+      "assignment_id": "42",
+      "student_id": "19",
+      "external_attempt_id": "105",
+      "attempt_number": 0
+    },
+    "grade": {
+      "value": "90.00",
+      "scale": {
+        "maximum": "100"
+      },
+      "revision": 2
+    }
+  },
+  "delivery": {
+    "schema_version": "1.0",
+    "attempt_id": "a0000000-0000-4000-8000-000000000030",
+    "acknowledged_revision": 2,
+    "current_revision": 2
+  },
+  "report": {
+    "schema_version": "1.0",
+    "attempt_id": "a0000000-0000-4000-8000-000000000030",
+    "revision": 2,
+    "mode": "educational",
+    "criteria": [
+      {
+        "name": "GPIO",
+        "earned": "10",
+        "maximum": "10",
+        "expected": "High",
+        "actual": "High"
+      }
+    ]
+  },
+  "conflict": {
+    "schema_version": "1.0",
+    "address": {
+      "course_id": "7",
+      "assignment_id": "42",
+      "student_id": "19",
+      "external_attempt_id": "105",
+      "attempt_number": 0
+    },
+    "grade": {
+      "value": "90.00",
+      "scale": {
+        "maximum": "100"
+      },
+      "revision": 2
+    },
+    "reason": "manual_change",
+    "current_scale": {
+      "maximum": "100"
+    },
+    "observed": {
+      "value": "77.00",
+      "scale": {
+        "maximum": "100"
+      }
+    }
+  }
+}

@@ -1,0 +1,413 @@
+{
+  "$defs": {
+    "CaptureNeed": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "const": "logic_capture",
+          "title": "Capability",
+          "type": "string"
+        },
+        "duration_ns": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration Ns"
+        },
+        "instrument": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Instrument"
+        },
+        "max_channel_skew_ns": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Channel Skew Ns"
+        },
+        "min_channels": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Channels"
+        },
+        "min_sample_rate_hz": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Sample Rate Hz"
+        },
+        "pins": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Pins",
+          "type": "array"
+        }
+      },
+      "required": [
+        "capability",
+        "pins"
+      ],
+      "title": "CaptureNeed",
+      "type": "object"
+    },
+    "GenerationNeed": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "const": "pwm_generation",
+          "title": "Capability",
+          "type": "string"
+        },
+        "frequency_hz": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "title": "Frequency Hz",
+          "type": "integer"
+        },
+        "instrument": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Instrument"
+        },
+        "pins": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Pins",
+          "type": "array"
+        }
+      },
+      "required": [
+        "capability",
+        "pins",
+        "frequency_hz"
+      ],
+      "title": "GenerationNeed",
+      "type": "object"
+    },
+    "Need": {
+      "discriminator": {
+        "mapping": {
+          "digital_input": "#/$defs/PinNeed",
+          "digital_output": "#/$defs/PinNeed",
+          "edge_detection": "#/$defs/PinNeed",
+          "logic_capture": "#/$defs/CaptureNeed",
+          "pulse_generation": "#/$defs/PulseNeed",
+          "pwm_generation": "#/$defs/GenerationNeed",
+          "uart": "#/$defs/UartNeed"
+        },
+        "propertyName": "capability"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/UartNeed"
+        },
+        {
+          "$ref": "#/$defs/PinNeed"
+        },
+        {
+          "$ref": "#/$defs/CaptureNeed"
+        },
+        {
+          "$ref": "#/$defs/GenerationNeed"
+        },
+        {
+          "$ref": "#/$defs/PulseNeed"
+        }
+      ]
+    },
+    "PinNeed": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "enum": [
+            "digital_input",
+            "digital_output",
+            "edge_detection"
+          ],
+          "title": "Capability",
+          "type": "string"
+        },
+        "instrument": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Instrument"
+        },
+        "pins": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "maxItems": 1,
+          "minItems": 1,
+          "title": "Pins",
+          "type": "array"
+        }
+      },
+      "required": [
+        "capability",
+        "pins"
+      ],
+      "title": "PinNeed",
+      "type": "object"
+    },
+    "PulseNeed": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "const": "pulse_generation",
+          "title": "Capability",
+          "type": "string"
+        },
+        "duration_ns": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration Ns"
+        },
+        "frequency_hz": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Frequency Hz"
+        },
+        "instrument": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Instrument"
+        },
+        "pins": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Pins",
+          "type": "array"
+        }
+      },
+      "required": [
+        "capability",
+        "pins"
+      ],
+      "title": "PulseNeed",
+      "type": "object"
+    },
+    "Target": {
+      "additionalProperties": false,
+      "properties": {
+        "platform": {
+          "pattern": "\\S",
+          "title": "Platform",
+          "type": "string"
+        }
+      },
+      "required": [
+        "platform"
+      ],
+      "title": "Target",
+      "type": "object"
+    },
+    "UartMode": {
+      "additionalProperties": false,
+      "properties": {
+        "baudrate": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "title": "Baudrate",
+          "type": "integer"
+        },
+        "data_bits": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "title": "Data Bits",
+          "type": "integer"
+        },
+        "parity": {
+          "enum": [
+            "none",
+            "even",
+            "odd",
+            "mark",
+            "space"
+          ],
+          "title": "Parity",
+          "type": "string"
+        },
+        "stop_bits": {
+          "enum": [
+            "1",
+            "1.5",
+            "2"
+          ],
+          "title": "Stop Bits",
+          "type": "string"
+        }
+      },
+      "required": [
+        "baudrate",
+        "data_bits",
+        "parity",
+        "stop_bits"
+      ],
+      "title": "UartMode",
+      "type": "object"
+    },
+    "UartNeed": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "const": "uart",
+          "title": "Capability",
+          "type": "string"
+        },
+        "instrument": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Instrument"
+        },
+        "interface": {
+          "pattern": "\\S",
+          "title": "Interface",
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/$defs/UartMode"
+        }
+      },
+      "required": [
+        "capability",
+        "interface",
+        "mode"
+      ],
+      "title": "UartNeed",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "kind": {
+      "const": "hardware_requirements",
+      "title": "Kind",
+      "type": "string"
+    },
+    "requirements": {
+      "items": {
+        "$ref": "#/$defs/Need"
+      },
+      "title": "Requirements",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "target": {
+      "$ref": "#/$defs/Target"
+    }
+  },
+  "required": [
+    "schema_version",
+    "kind",
+    "target",
+    "requirements"
+  ],
+  "title": "HardwareRequirements",
+  "type": "object"
+}

@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check and build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.12.23"
+          enable-cache: true
+      - name: Install Python workspace
+        run: uv sync --locked --all-packages
+      - name: Install pnpm workspace
+        run: corepack pnpm install --frozen-lockfile
+      - name: Check generated JSON Schema, OpenAPI and TypeScript
+        run: corepack pnpm run contracts:check
+      - name: Check, test and build Python packages
+        run: corepack pnpm run check:python
+      - name: Check, test and build the web app
+        run: corepack pnpm run check:web
+
+  contracts:
+    name: K8 contract compatibility and PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: crat_test
+          POSTGRES_USER: crat_test
+          POSTGRES_PASSWORD: crat_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U crat_test -d crat_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.12.23"
+          enable-cache: true
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: uv sync --locked --all-packages
+      - run: corepack pnpm install --frozen-lockfile
+      - name: Read the target branch's reviewed v1 signatures
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .cache/target
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /tests/compatibility/v1.json
+      - name: Protect existing signatures on pull requests
+        if: github.event_name == 'pull_request' && hashFiles('.cache/target/tests/compatibility/v1.json') != ''
+        run: uv run --no-sync python -m tools.compatibility --base .cache/target/tests/compatibility/v1.json
+      - name: Verify producers, consumers, migrations and recovery
+        env:
+          CRAT_TEST_DATABASE_URL: postgresql://crat_test:crat_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/crat_test
+        run: corepack pnpm run contracts:verify --service

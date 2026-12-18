@@ -1,0 +1,31 @@
+schema_version: "1.0"
+kind: scenario
+metadata: {id: gpio_events, name: Ожидание фронта на PA5}
+target: {platform: stm32f103c8t6}
+limits: {timeout: 10s, max_operations: 50}
+defaults: {reset: before_test, startup_delay: 1s, iterations: 3}
+variables: {window: 250ms}
+tests:
+  - id: edges
+    name: Наблюдение периодического сигнала
+    steps:
+      - wait_event:
+          pin: PA5
+          edge: rising
+          timeout: "${scenario.window}"
+          save_as: event
+        on_timeout: continue
+      - if:
+          condition: {left: "${iteration.event.received}", operator: eq, right: true}
+          then:
+            - log: {message: "Фронт зарегистрирован"}
+          else:
+            - log: {message: "За время наблюдения фронт не обнаружен"}
+metrics:
+  - id: received
+    source: {test: edges, measurement: event.received}
+    function: identity
+  - id: fraction
+    source: {metric: received}
+    function: success_rate
+    missing: error

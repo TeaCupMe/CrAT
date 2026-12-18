@@ -1,0 +1,27 @@
+# Пример согласованной возможности MVP. Формат вызова см. в docs/dsl-cases.md.
+schema_version: "1.0"
+kind: scenario
+metadata: {id: uart_packet, name: Четыре байта с CR LF внутри ответа}
+target: {platform: stm32f103c8t6}
+limits: {timeout: 10s, max_operations: 50}
+defaults: {reset: before_test, startup_delay: 1s}
+interfaces:
+  USART1: {baudrate: 115200, data_bits: 8, parity: none, stop_bits: 1}
+tests:
+  - id: read
+    name: Проверка ответа на READ
+    steps:
+      - uart.flush: {interface: USART1}
+      - uart.receive.start: {interface: USART1, length: 4, handle: rx}
+      - uart.send: {interface: USART1, data: "READ\r\n"}
+        id: tx
+      - uart.receive.wait:
+          handle: rx
+          deadline: {after: tx.end, offset: 500ms}
+          save_as: packet
+        on_timeout: skip_test
+metrics:
+  - id: matches
+    source: {test: read, measurement: packet}
+    function: bytes_equal
+    args: {expected: {hex: "41 0D 0A 42"}}

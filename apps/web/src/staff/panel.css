@@ -1,0 +1,759 @@
+.panel {
+  color-scheme: light;
+  --bg: #f6f7fb;
+  --paper: white;
+  --fg: #192039;
+  --muted: #626d85;
+  --line: #e3e6ef;
+  --accent: #5746cd;
+  --pale: #efedff;
+  --red: #b13243;
+  --green: #077558;
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--fg);
+  font:
+    14px/1.5 "Segoe UI",
+    system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  &[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #12151f;
+    --paper: #1c202e;
+    --fg: #edf0fc;
+    --muted: #abb5ce;
+    --line: #34394a;
+    --accent: #b8afff;
+    --pale: #312e50;
+    --red: #ff98a2;
+    --green: #70deb7;
+  }
+  *,
+  & {
+    box-sizing: border-box;
+  }
+  :focus-visible,
+  .labpicker:focus-within {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+  }
+  svg {
+    flex-shrink: 0;
+  }
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    padding: 9px 13px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  button,
+  .healthLink {
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.4;
+    min-height: 38px;
+    transition: background 0.15s;
+  }
+  button:hover:not(:disabled),
+  .healthLink:hover {
+    background: var(--bg);
+    color: var(--accent);
+  }
+  button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  button.primary,
+  .filters button[aria-pressed="true"],
+  .actions button[aria-pressed="true"] {
+    background: #5947d6;
+    color: white;
+    border-color: transparent;
+  }
+  button.primary:hover:not(:disabled) {
+    background: #4636bd;
+    color: white;
+  }
+  h1,
+  h2,
+  h3,
+  p {
+    margin: 0;
+  }
+  h1 {
+    font-size: 29px;
+    line-height: 1.3;
+    letter-spacing: -0.035em;
+  }
+  h2 {
+    font-size: 17px;
+    letter-spacing: -0.02em;
+  }
+  h3 {
+    font-size: 14px;
+    margin: 20px 0 10px;
+  }
+  p {
+    margin: 10px 0 16px;
+    color: var(--muted);
+  }
+  small {
+    font-size: 12px;
+    display: block;
+    color: var(--muted);
+    font-weight: 400;
+  }
+  hr {
+    border: none;
+    border-top: 1px solid var(--line);
+    margin: 22px 0;
+  }
+  b,
+  strong {
+    font-weight: 600;
+  }
+  .between,
+  .actions,
+  .brand,
+  .bar,
+  .crumbs,
+  .account,
+  .identity,
+  .sync,
+  .heading,
+  .footnote,
+  .labpicker > span,
+  .search,
+  .summary,
+  .choice,
+  summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .between,
+  .bar,
+  .heading {
+    justify-content: space-between;
+  }
+  .actions,
+  .heading {
+    flex-wrap: wrap;
+  }
+  .shell {
+    display: grid;
+    grid-template-columns: 254px minmax(0, 1fr);
+  }
+  .sidebar,
+  .bar,
+  .card {
+    background: var(--paper);
+  }
+  .sidebar {
+    padding: 0 16px;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--line);
+    min-height: 100dvh;
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    overflow: auto;
+  }
+  .brand {
+    font-size: 23px;
+    letter-spacing: -1px;
+    font-weight: 740;
+    min-height: 72px;
+  }
+  .brand > span {
+    background: #5947d6;
+    color: white;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+  }
+  em {
+    font:
+      600 12px/20px "Segoe UI",
+      sans-serif;
+    letter-spacing: 0;
+    border-radius: 6px;
+    padding: 0 6px;
+    background: var(--bg);
+  }
+  .brand em {
+    background: var(--pale);
+    color: var(--accent);
+    margin-left: auto;
+  }
+  .labpicker {
+    position: relative;
+    display: block;
+    margin: 15px 0 8px;
+    padding: 9px 10px 11px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  .labpicker > span {
+    gap: 6px;
+    font-size: 13px;
+    margin-top: 3px;
+  }
+  .labpicker b {
+    flex: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .labpicker select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+  nav small {
+    font-weight: 650;
+    letter-spacing: 1.15px;
+    text-transform: uppercase;
+    font-size: 10px;
+    margin: 23px 12px 7px;
+  }
+  nav button,
+  .healthLink {
+    font-weight: 500;
+    font-size: 14px;
+    justify-content: flex-start;
+    border: 0;
+    width: 100%;
+    gap: 12px;
+    padding: 11px 12px;
+    margin: 1px 0;
+    text-decoration: none;
+    color: var(--muted);
+  }
+  nav button[aria-current] {
+    background: var(--pale);
+    color: var(--accent);
+    font-weight: 650;
+  }
+  nav {
+    padding-bottom: 30px;
+  }
+  .healthLink {
+    margin-top: auto;
+  }
+  .account {
+    border-top: 1px solid var(--line);
+    margin-top: 14px;
+    padding: 19px 0;
+    font-size: 13px;
+  }
+  .account button,
+  .bar button[aria-label] {
+    border: none;
+    color: var(--muted);
+    padding: 7px;
+    margin-left: auto;
+  }
+  .bar {
+    min-height: 72px;
+    border-bottom: 1px solid var(--line);
+    padding: 12px 3%;
+  }
+  .crumbs,
+  .subtle,
+  .number,
+  .tableBottom,
+  .footnote {
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .crumbs b {
+    color: var(--fg);
+  }
+  .workspace {
+    width: 94%;
+    max-width: 1460px;
+    margin: 28px auto;
+  }
+  .heading {
+    margin-bottom: 22px;
+  }
+  .heading p {
+    margin: 5px 0 0;
+  }
+  .filters {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+  }
+  .filters button {
+    padding: 7px 11px;
+    gap: 8px;
+  }
+  .filters [aria-pressed="true"] em {
+    background: #ffffff30;
+  }
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 1.7fr) minmax(340px, 1fr);
+    gap: 18px;
+    align-items: start;
+  }
+  .card {
+    border: 1px solid var(--line);
+    border-radius: 15px;
+    box-shadow: 0 2px 4px #24274804;
+    overflow: hidden;
+  }
+  .box,
+  .detail {
+    padding: 21px;
+  }
+  .tableTop {
+    padding: 15px 19px;
+  }
+  .search {
+    max-width: 60%;
+    position: relative;
+  }
+  .search svg {
+    position: absolute;
+    left: 11px;
+    color: var(--muted);
+  }
+  .search input {
+    padding: 8px 8px 8px 35px;
+    font-size: 13px;
+    width: 203px;
+  }
+  input::placeholder {
+    color: var(--muted);
+  }
+  .row {
+    display: grid;
+    grid-template-columns: minmax(135px, 1fr) 66px 118px 46px 15px;
+    gap: 6px;
+    align-items: center;
+    text-align: left;
+    border: none;
+    border-top: 1px solid var(--line);
+    padding: 13px 18px;
+    border-radius: 0;
+    width: 100%;
+    font-size: 14px;
+    font-weight: 400;
+  }
+  .row[aria-pressed="true"] {
+    box-shadow: inset 3px 0 var(--accent);
+    background: color-mix(in srgb, var(--pale) 65%, var(--paper));
+  }
+  .row:focus-visible {
+    outline-offset: -3px;
+  }
+  .row svg {
+    color: var(--muted);
+  }
+  .row[aria-pressed="true"] svg {
+    color: var(--accent);
+  }
+  .row strong {
+    font-size: 16px;
+  }
+  .row strong,
+  .columns span:last-child {
+    text-align: right;
+  }
+  .columns,
+  .tableBottom {
+    padding-block: 10px;
+    font-size: 12px;
+    color: var(--muted);
+    background: var(--bg);
+    font-weight: 500;
+  }
+  .tableBottom {
+    border-top: 1px solid var(--line);
+    padding: 12px 18px;
+  }
+  .identity small {
+    margin-top: 3px;
+  }
+  .avatar {
+    flex: none;
+    display: grid;
+    place-items: center;
+    background: #e8e5ff;
+    color: #5240c1;
+    font-size: 12px;
+    font-weight: 650;
+    width: 35px;
+    height: 35px;
+    border-radius: 50%;
+  }
+  .tint1 {
+    color: #116554;
+    background: #d7f4ea;
+  }
+  .tint2 {
+    color: #a44a19;
+    background: #ffe9d6;
+  }
+  .tint3 {
+    color: #345da4;
+    background: #dceaff;
+  }
+  .tint4 {
+    color: #a73868;
+    background: #ffe1ef;
+  }
+  .COMPLETED {
+    --ink: var(--green);
+    --dot: #15ab7b;
+  }
+  .TECHNICAL_ERROR {
+    --ink: var(--red);
+    --dot: #e55562;
+  }
+  .QUEUED {
+    --ink: light-dark(#925700, #ffc06f);
+    --dot: #ed9d20;
+  }
+  .RUNNING {
+    --ink: light-dark(#255ec2, #86b8ff);
+    --dot: #468df6;
+  }
+  .dot,
+  .badge:before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    background: var(--dot, var(--muted));
+    border-radius: 50%;
+    flex: none;
+  }
+  .badge {
+    display: inline-flex;
+    justify-self: start;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink);
+    background: color-mix(in srgb, var(--dot, var(--muted)) 11%, var(--paper));
+    border-radius: 30px;
+    padding: 5px 9px;
+  }
+  .detail > .identity {
+    padding: 18px 0;
+  }
+  .summary {
+    padding: 13px 16px;
+    background: var(--bg);
+    border-radius: 12px;
+    gap: 18px;
+  }
+  .score {
+    position: relative;
+    display: grid;
+    color: var(--accent);
+  }
+  .score > * {
+    grid-area: 1/1;
+    text-align: center;
+    align-self: center;
+  }
+  .score b {
+    display: block;
+    color: var(--fg);
+    font-size: 30px;
+    line-height: 1.15;
+  }
+  .sync {
+    color: var(--green);
+    font-size: 12px;
+    gap: 5px;
+  }
+  .summary .sync {
+    margin-top: 6px;
+  }
+  .criteria,
+  .feedback,
+  .footnote,
+  .pending {
+    font-size: 13px;
+  }
+  details,
+  .choice {
+    border-top: 1px solid var(--line);
+  }
+  summary,
+  .choice {
+    padding: 10px 0;
+    cursor: pointer;
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary svg {
+    color: var(--muted);
+  }
+  details[open] svg {
+    transform: rotate(90deg);
+  }
+  summary strong,
+  .choice > :last-child {
+    margin-left: auto;
+    white-space: nowrap;
+  }
+  .miss,
+  [role="alert"],
+  .note.error {
+    color: var(--red);
+  }
+  .feedback,
+  .note {
+    background: var(--pale);
+    padding: 14px;
+    border-radius: 10px;
+    margin: 13px 0;
+    overflow-wrap: anywhere;
+  }
+  .feedback p,
+  .summary p {
+    margin: 4px 0 0;
+    color: var(--fg);
+  }
+  .footnote {
+    font-size: 12px;
+    margin-top: 16px;
+  }
+  .pending {
+    padding: 26px 0;
+    border-top: 1px solid var(--line);
+  }
+  .pending > svg,
+  .student .brand {
+    color: var(--accent);
+  }
+  label > input:not([type="checkbox"]),
+  label:not(.labpicker) > select {
+    display: block;
+    margin: 8px 0;
+    width: 100%;
+  }
+  .search input {
+    margin: 0 !important;
+  }
+  .box .actions {
+    margin-top: 16px;
+  }
+  input,
+  select,
+  progress {
+    accent-color: var(--accent);
+  }
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr));
+    gap: 18px;
+  }
+  .login {
+    max-width: 410px;
+    margin: auto;
+    text-align: center;
+    transform: translateY(20vh);
+  }
+  .code > div {
+    padding: 14px;
+  }
+  .code textarea {
+    display: block;
+    background: var(--bg);
+    padding: 16px;
+    width: 100%;
+    height: 55vh;
+    white-space: pre;
+    resize: vertical;
+    border-radius: 0;
+    border-inline: none;
+    font:
+      13px/22px Consolas,
+      monospace;
+  }
+  .student {
+    max-width: 800px;
+    margin: auto;
+    padding: 18px 20px 40px;
+  }
+  .student .heading {
+    margin: 22px 0;
+  }
+  .student .summary {
+    margin: 20px 0;
+  }
+  @media (max-width: 1180px) {
+    .shell {
+      grid-template-columns: 212px minmax(0, 1fr);
+    }
+    .row .avatar {
+      display: none;
+    }
+    .row {
+      grid-template-columns: minmax(112px, 1fr) 54px 110px 36px 15px;
+      padding-inline: 12px;
+      font-size: 13px;
+    }
+    .split {
+      gap: 12px;
+    }
+    .detail {
+      padding: 16px;
+    }
+  }
+  @media (max-width: 1050px) {
+    .shell {
+      display: block;
+    }
+    .sidebar {
+      height: auto;
+      min-height: 0;
+      position: static;
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 8px;
+      border: 0;
+    }
+    .labpicker {
+      margin: 0;
+      max-width: 235px;
+      padding: 4px 7px;
+    }
+    .brand {
+      min-height: 58px;
+      font-size: 20px;
+    }
+    .brand em,
+    .labpicker small,
+    nav small,
+    .account > .avatar,
+    .crumbs {
+      display: none;
+    }
+    .account {
+      margin: 0;
+      padding: 0;
+      border: 0;
+    }
+    .sidebar nav {
+      grid-column: 1/-1;
+      grid-row: 2;
+      display: flex;
+      overflow: auto;
+      padding: 4px;
+      gap: 6px;
+    }
+    .healthLink {
+      display: none;
+    }
+    .bar {
+      min-height: 0;
+      justify-content: flex-end;
+      padding-block: 7px;
+    }
+    .workspace {
+      margin: 18px auto;
+    }
+  }
+  @media (max-width: 805px) {
+    .split {
+      grid-template-columns: 1fr;
+    }
+    .table {
+      max-height: 45vh;
+      overflow: auto;
+    }
+    .tableTop {
+      position: sticky;
+      top: 0;
+      background: var(--paper);
+      z-index: 1;
+    }
+    .filters {
+      flex-wrap: nowrap;
+      overflow: auto;
+      padding: 3px;
+    }
+    .filters button,
+    nav button {
+      white-space: nowrap;
+      flex: none;
+    }
+    .account > div {
+      display: none;
+    }
+    .sidebar {
+      padding: 0 8px;
+    }
+    .heading h1 {
+      font-size: 24px;
+    }
+    .heading {
+      margin-bottom: 12px;
+    }
+    .box,
+    .detail {
+      padding: 15px;
+    }
+    .choice {
+      flex-wrap: wrap;
+    }
+    .student .summary {
+      flex-wrap: wrap;
+    }
+    .row {
+      grid-template-columns: minmax(92px, 1fr) 110px 32px 12px;
+      gap: 3px;
+    }
+    .row > :nth-child(2) {
+      display: none;
+    }
+    .tableTop {
+      padding: 8px 12px;
+    }
+    .summary {
+      gap: 12px;
+      padding: 10px;
+    }
+    .student {
+      padding: 8px;
+    }
+    .student .brand {
+      font-size: 17px;
+    }
+    .actions {
+      gap: 6px;
+    }
+  }
+}

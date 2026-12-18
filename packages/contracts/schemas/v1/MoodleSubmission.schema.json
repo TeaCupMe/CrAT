@@ -1,0 +1,118 @@
+{
+  "$defs": {
+    "Artifact": {
+      "additionalProperties": false,
+      "properties": {
+        "object_id": {
+          "format": "uuid",
+          "title": "Object Id",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size_bytes": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Size Bytes",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "object_id",
+        "size_bytes",
+        "sha256"
+      ],
+      "title": "Artifact",
+      "type": "object"
+    },
+    "GradeScale": {
+      "additionalProperties": false,
+      "properties": {
+        "maximum": {
+          "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+          "title": "Maximum",
+          "type": "string"
+        }
+      },
+      "required": [
+        "maximum"
+      ],
+      "title": "GradeScale",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "assignment_id": {
+      "pattern": "\\S",
+      "title": "Assignment Id",
+      "type": "string"
+    },
+    "attempt_number": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "Attempt Number",
+      "type": "integer"
+    },
+    "binding_id": {
+      "format": "uuid",
+      "title": "Binding Id",
+      "type": "string"
+    },
+    "check_version_id": {
+      "format": "uuid",
+      "title": "Check Version Id",
+      "type": "string"
+    },
+    "course_id": {
+      "pattern": "\\S",
+      "title": "Course Id",
+      "type": "string"
+    },
+    "external_attempt_id": {
+      "pattern": "\\S",
+      "title": "External Attempt Id",
+      "type": "string"
+    },
+    "firmware": {
+      "$ref": "#/$defs/Artifact"
+    },
+    "scale": {
+      "$ref": "#/$defs/GradeScale"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "student_id": {
+      "pattern": "\\S",
+      "title": "Student Id",
+      "type": "string"
+    },
+    "submitted_at": {
+      "format": "date-time",
+      "title": "Submitted At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "course_id",
+    "assignment_id",
+    "student_id",
+    "external_attempt_id",
+    "attempt_number",
+    "submitted_at",
+    "check_version_id",
+    "scale",
+    "firmware",
+    "binding_id"
+  ],
+  "title": "MoodleSubmission",
+  "type": "object"
+}

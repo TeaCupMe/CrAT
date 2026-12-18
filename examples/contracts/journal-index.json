@@ -1,0 +1,295 @@
+{
+  "schema_version": "1.0",
+  "kind": "journal_index",
+  "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+  "report_sha256": "908b0f9f8b5c353d5a30f285abb9a5f35ef36240b823a585e962262a3c18f2f8",
+  "scenario": "uart_gpio_control",
+  "scenario_sha256": "ae24e3cb58de1494eb0e802c369677a97ea1a324a4a2aacf4e2a1ca3327b4243",
+  "image_sha256": "3dc95e90a30f99eaac88bccfef9d00d7f339cc136bd9d54bbcbe84b09c9217ef",
+  "requirements": {
+    "schema_version": "1.0",
+    "kind": "hardware_requirements",
+    "target": {
+      "platform": "stm32f103c8t6"
+    },
+    "requirements": [
+      {
+        "instrument": null,
+        "capability": "uart",
+        "interface": "USART1",
+        "mode": {
+          "baudrate": 115200,
+          "data_bits": 8,
+          "parity": "none",
+          "stop_bits": "1"
+        }
+      },
+      {
+        "instrument": null,
+        "capability": "edge_detection",
+        "pins": [
+          "PA5"
+        ]
+      },
+      {
+        "instrument": null,
+        "capability": "digital_input",
+        "pins": [
+          "PA5"
+        ]
+      }
+    ]
+  },
+  "clock_id": "virtual.monotonic",
+  "bindings": [
+    {
+      "capability": "flash",
+      "endpoint": "SWD",
+      "instrument": "probe",
+      "channel": "SWD"
+    },
+    {
+      "capability": "reset",
+      "endpoint": "NRST",
+      "instrument": "probe",
+      "channel": "NRST"
+    },
+    {
+      "capability": "uart",
+      "endpoint": "USART1",
+      "instrument": "serial",
+      "channel": "USART1"
+    },
+    {
+      "capability": "edge_detection",
+      "endpoint": "PA5",
+      "instrument": "host_gpio",
+      "channel": "BCM27"
+    },
+    {
+      "capability": "digital_input",
+      "endpoint": "PA5",
+      "instrument": "host_gpio",
+      "channel": "BCM27"
+    }
+  ],
+  "devices": [
+    {
+      "instrument": "probe",
+      "driver": "virtual.jlink",
+      "version": "0.1.0",
+      "capabilities": [
+        "flash",
+        "reset"
+      ],
+      "virtual": true
+    },
+    {
+      "instrument": "serial",
+      "driver": "virtual.usb_uart",
+      "version": "0.1.0",
+      "capabilities": [
+        "uart"
+      ],
+      "virtual": true
+    },
+    {
+      "instrument": "host_gpio",
+      "driver": "virtual.rpi_gpio",
+      "version": "0.1.0",
+      "capabilities": [
+        "digital_input",
+        "digital_output",
+        "edge_detection"
+      ],
+      "virtual": true
+    }
+  ],
+  "start_ns": 0,
+  "end_ns": 1500694445,
+  "runner_version": "0.1.0",
+  "status": "technical_error",
+  "error": "serial.receive: incomplete",
+  "operations": 10,
+  "resets": 1,
+  "transmissions": 1,
+  "tests": [
+    {
+      "id": "initialization",
+      "iterations": 1,
+      "status": "failed"
+    }
+  ],
+  "steps": [
+    {
+      "test": "initialization",
+      "iteration": 1,
+      "phase": "steps",
+      "operation": "call",
+      "path": "boot",
+      "start_ns": 1000000000,
+      "end_ns": 1500694445,
+      "status": "failed",
+      "measurement": null,
+      "endpoint": null,
+      "detail": "serial.receive: incomplete",
+      "reading": null,
+      "late": null
+    },
+    {
+      "test": "initialization",
+      "iteration": 1,
+      "phase": "steps",
+      "operation": "uart.flush",
+      "path": "boot.@0",
+      "start_ns": 1000000000,
+      "end_ns": 1000000000,
+      "status": "completed",
+      "measurement": null,
+      "endpoint": "USART1",
+      "detail": null,
+      "reading": {
+        "index": 0,
+        "first_loss_ns": null,
+        "last_loss_ns": null,
+        "status": "flushed",
+        "deadline_ns": null
+      },
+      "late": null
+    },
+    {
+      "test": "initialization",
+      "iteration": 1,
+      "phase": "steps",
+      "operation": "uart.receive.start",
+      "path": "boot.@1",
+      "start_ns": 1000000000,
+      "end_ns": 1000000000,
+      "status": "completed",
+      "measurement": null,
+      "endpoint": "USART1",
+      "detail": null,
+      "reading": null,
+      "late": null
+    },
+    {
+      "test": "initialization",
+      "iteration": 1,
+      "phase": "steps",
+      "operation": "gpio.capture.start",
+      "path": "boot.@2",
+      "start_ns": 1000000000,
+      "end_ns": 1000000000,
+      "status": "completed",
+      "measurement": null,
+      "endpoint": "PA5",
+      "detail": null,
+      "reading": null,
+      "late": null
+    },
+    {
+      "test": "initialization",
+      "iteration": 1,
+      "phase": "steps",
+      "operation": "uart.send",
+      "path": "boot.tx",
+      "start_ns": 1000000000,
+      "end_ns": 1000694445,
+      "status": "completed",
+      "measurement": "boot.tx",
+      "endpoint": "USART1",
+      "detail": null,
+      "reading": {
+        "index": 1
+      },
+      "late": null
+    },
+    {
+      "test": "initialization",
+      "iteration": 1,
+      "phase": "steps",
+      "operation": "wait_until",
+      "path": "boot.@4",
+      "start_ns": 1000694445,
+      "end_ns": 1100694445,
+      "status": "completed",
+      "measurement": null,
+      "endpoint": null,
+      "detail": null,
+      "reading": null,
+      "late": null
+    },
+    {
+      "test": "initialization",
+      "iteration": 1,
+      "phase": "steps",
+      "operation": "gpio.read",
+      "path": "boot.@5",
+      "start_ns": 1100694445,
+      "end_ns": 1100694445,
+      "status": "completed",
+      "measurement": "boot.sample",
+      "endpoint": "PA5",
+      "detail": null,
+      "reading": {
+        "index": 2
+      },
+      "late": null
+    },
+    {
+      "test": "initialization",
+      "iteration": 1,
+      "phase": "steps",
+      "operation": "wait_until",
+      "path": "boot.@6",
+      "start_ns": 1100694445,
+      "end_ns": 1200694445,
+      "status": "completed",
+      "measurement": null,
+      "endpoint": null,
+      "detail": null,
+      "reading": null,
+      "late": null
+    },
+    {
+      "test": "initialization",
+      "iteration": 1,
+      "phase": "steps",
+      "operation": "gpio.capture.stop",
+      "path": "boot.@7",
+      "start_ns": 1200694445,
+      "end_ns": 1200694445,
+      "status": "completed",
+      "measurement": "boot.trace",
+      "endpoint": "PA5",
+      "detail": null,
+      "reading": {
+        "index": 3,
+        "first_loss_ns": null,
+        "last_loss_ns": null
+      },
+      "late": null
+    },
+    {
+      "test": "initialization",
+      "iteration": 1,
+      "phase": "steps",
+      "operation": "uart.receive.wait",
+      "path": "boot.@8",
+      "start_ns": 1200694445,
+      "end_ns": 1500694445,
+      "status": "failed",
+      "measurement": "boot.reply",
+      "endpoint": "USART1",
+      "detail": "serial.receive: incomplete",
+      "reading": {
+        "index": 4,
+        "first_loss_ns": 1005520834,
+        "last_loss_ns": 1005694445,
+        "status": "incomplete",
+        "deadline_ns": 1500694445
+      },
+      "late": null
+    }
+  ]
+}

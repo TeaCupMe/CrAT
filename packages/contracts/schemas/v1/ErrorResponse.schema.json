@@ -1,0 +1,85 @@
+{
+  "$defs": {
+    "FieldIssue": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "pattern": "\\S",
+          "title": "Code",
+          "type": "string"
+        },
+        "path": {
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ]
+          },
+          "title": "Path",
+          "type": "array"
+        },
+        "source": {
+          "enum": [
+            "body",
+            "query",
+            "path",
+            "header",
+            "cookie"
+          ],
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "path",
+        "code"
+      ],
+      "title": "FieldIssue",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "code": {
+      "pattern": "\\S",
+      "title": "Code",
+      "type": "string"
+    },
+    "issues": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/FieldIssue"
+      },
+      "title": "Issues",
+      "type": "array"
+    },
+    "message": {
+      "pattern": "\\S",
+      "title": "Message",
+      "type": "string"
+    },
+    "request_id": {
+      "format": "uuid",
+      "title": "Request Id",
+      "type": "string"
+    },
+    "retryable": {
+      "title": "Retryable",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "code",
+    "message",
+    "request_id",
+    "retryable"
+  ],
+  "title": "ErrorResponse",
+  "type": "object"
+}

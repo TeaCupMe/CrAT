@@ -1,0 +1,148 @@
+{
+  "runner_id": "815cfe2e-0031-4036-ba2a-000000000031",
+  "heartbeat": {
+    "schema_version": "1.0",
+    "runner_version": "0.1.0",
+    "supported_schemas": [
+      "1.0"
+    ],
+    "supported_protocols": [
+      "1.0"
+    ],
+    "profile": {
+      "id": "815cfe2e-0031-4036-ba2a-000000000006",
+      "version": 1,
+      "sha256": "2ea8c2aa84c71b24326c830c808212891b5c27578c4d587e932a6ab290509b38"
+    },
+    "state": "READY",
+    "self_test": "PASSED",
+    "instruments": [
+      {
+        "instrument": "host_gpio",
+        "driver": "rpi_gpio",
+        "driver_version": "0.1.0",
+        "channels": [
+          "BCM27"
+        ],
+        "status": "AVAILABLE"
+      },
+      {
+        "instrument": "serial",
+        "driver": "usb_uart",
+        "driver_version": "0.1.0",
+        "channels": [
+          "USART1"
+        ],
+        "status": "AVAILABLE"
+      },
+      {
+        "instrument": "probe",
+        "driver": "jlink",
+        "driver_version": "0.1.0",
+        "channels": [
+          "SWD",
+          "NRST"
+        ],
+        "status": "AVAILABLE"
+      }
+    ]
+  },
+  "claim": {
+    "schema_version": "1.0",
+    "request_id": "815cfe2e-0031-4036-ba2a-000000000032",
+    "available_instruments": [
+      "host_gpio",
+      "serial",
+      "probe"
+    ]
+  },
+  "assignment": {
+    "schema_version": "1.0",
+    "request_id": "815cfe2e-0031-4036-ba2a-000000000032",
+    "run": {
+      "schema_version": "1.0",
+      "id": "815cfe2e-0031-4036-ba2a-000000000011",
+      "number": 1,
+      "origin": {
+        "type": "STUDENT",
+        "attempt_id": "815cfe2e-0031-4036-ba2a-000000000010"
+      },
+      "bench_id": "815cfe2e-0031-4036-ba2a-000000000012",
+      "status": "ASSIGNED",
+      "assigned_at": "2026-12-02T10:00:02Z"
+    },
+    "lease": {
+      "schema_version": "1.0",
+      "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+      "lease_id": "815cfe2e-0031-4036-ba2a-000000000033",
+      "server_time": "2026-12-02T10:00:02Z",
+      "expires_at": "2026-12-02T10:01:02Z"
+    },
+    "profile": {
+      "id": "815cfe2e-0031-4036-ba2a-000000000006",
+      "version": 1,
+      "sha256": "2ea8c2aa84c71b24326c830c808212891b5c27578c4d587e932a6ab290509b38"
+    },
+    "scenario": {
+      "id": "815cfe2e-0031-4036-ba2a-000000000002",
+      "version": 1,
+      "sha256": "ae24e3cb58de1494eb0e802c369677a97ea1a324a4a2aacf4e2a1ca3327b4243"
+    },
+    "firmware": {
+      "object_id": "815cfe2e-0031-4036-ba2a-000000000005",
+      "size_bytes": 7,
+      "sha256": "3dc95e90a30f99eaac88bccfef9d00d7f339cc136bd9d54bbcbe84b09c9217ef"
+    }
+  },
+  "firmware_hex": "4b322d74657374",
+  "object_hex": "000102030405060708090a0b0c0d0e0f",
+  "plan": {
+    "schema_version": "1.0",
+    "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+    "manifest_sha256": "d46526c0cc902fc63440f97ec7907f13fe0cd15c047d1d7b617e47d23cd2b8aa",
+    "block_size_bytes": 6,
+    "missing": [
+      {
+        "object_id": "815cfe2e-0031-4036-ba2a-000000000007",
+        "indices": [
+          0,
+          1,
+          2
+        ]
+      }
+    ]
+  },
+  "completion": {
+    "schema_version": "1.0",
+    "lease_id": "815cfe2e-0031-4036-ba2a-000000000033",
+    "manifest_sha256": "d46526c0cc902fc63440f97ec7907f13fe0cd15c047d1d7b617e47d23cd2b8aa"
+  },
+  "snapshot": {
+    "schema_version": "1.0",
+    "run": {
+      "schema_version": "1.0",
+      "id": "815cfe2e-0031-4036-ba2a-000000000011",
+      "number": 1,
+      "origin": {
+        "type": "STUDENT",
+        "attempt_id": "815cfe2e-0031-4036-ba2a-000000000010"
+      },
+      "bench_id": "815cfe2e-0031-4036-ba2a-000000000012",
+      "status": "COMPLETED",
+      "assigned_at": "2026-12-02T10:00:02Z"
+    },
+    "last_sequence": 3,
+    "receipt": {
+      "schema_version": "1.0",
+      "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+      "manifest_sha256": "d46526c0cc902fc63440f97ec7907f13fe0cd15c047d1d7b617e47d23cd2b8aa",
+      "accepted_at": "2026-12-02T10:01:01Z"
+    }
+  },
+  "failure": {
+    "schema_version": "1.0",
+    "lease_id": "815cfe2e-0031-4036-ba2a-000000000033",
+    "stage": "EXECUTING",
+    "code": "RUNNER_RESTARTED"
+  }
+}

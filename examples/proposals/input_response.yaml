@@ -1,0 +1,32 @@
+# Пример согласованной возможности MVP. Формат вызова см. в docs/dsl-cases.md.
+schema_version: "1.0"
+kind: scenario
+metadata: {id: input_response, name: Задержка реакции PA5 на сигнал PA0}
+target: {platform: stm32f103c8t6}
+limits: {timeout: 10s, max_operations: 50}
+defaults: {reset: before_test, startup_delay: 1s}
+tests:
+  - id: response
+    name: Наблюдение входа и выхода при подаче уровня
+    steps:
+      - gpio.write: {pin: PA0, value: false}
+      - delay: {duration: 1ms}
+      - gpio.capture.start:
+          pins: [PA0, PA5]
+          sample_rate: 1MHz
+          max_channel_skew: 1us
+          handle: pair
+      - gpio.write: {pin: PA0, value: true}
+      - delay: {duration: 1ms}
+      - gpio.capture.stop: {handle: pair, save_as: trace}
+    after_each:
+      - gpio.write: {pin: PA0, value: false}
+metrics:
+  - id: response_time
+    source: {test: response, measurement: trace}
+    function: edge_delay
+    args:
+      stimulus: {pin: PA0, edge: rising}
+      response: {pin: PA5, edge: rising}
+      window: 500us
+    unit: us

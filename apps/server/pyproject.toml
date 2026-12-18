@@ -1,0 +1,24 @@
+[project]
+name = "crat-server"
+version = "0.1.0"
+description = "HTTP API CrAT"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "crat-contracts==0.1.0",
+    "crat-scenario==0.1.0",
+    "fastapi>=0.120,<1",
+    "uvicorn>=0.38,<1",
+    "alembic>=1.16,<2",
+    "sqlalchemy>=2.0,<2.1",
+    "psycopg[binary]>=3.2,<4",
+    "pyyaml>=6.0.2,<7",
+]
+
+[project.scripts]
+crat-db = "crat_server.database:main"
+crat-analyze = "crat_server.analysis.__main__:main"
+crat-grade = "crat_server.grading.__main__:main"
+
+[build-system]
+requires = ["uv_build==0.12.23"]
+build-backend = "uv_build"

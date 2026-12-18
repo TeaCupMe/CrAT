@@ -1,0 +1,888 @@
+{
+  "$defs": {
+    "CaptureNeed": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "const": "logic_capture",
+          "title": "Capability",
+          "type": "string"
+        },
+        "duration_ns": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration Ns"
+        },
+        "instrument": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Instrument"
+        },
+        "max_channel_skew_ns": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Channel Skew Ns"
+        },
+        "min_channels": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Channels"
+        },
+        "min_sample_rate_hz": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Sample Rate Hz"
+        },
+        "pins": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Pins",
+          "type": "array"
+        }
+      },
+      "required": [
+        "capability",
+        "pins"
+      ],
+      "title": "CaptureNeed",
+      "type": "object"
+    },
+    "GenerationNeed": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "const": "pwm_generation",
+          "title": "Capability",
+          "type": "string"
+        },
+        "frequency_hz": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "title": "Frequency Hz",
+          "type": "integer"
+        },
+        "instrument": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Instrument"
+        },
+        "pins": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Pins",
+          "type": "array"
+        }
+      },
+      "required": [
+        "capability",
+        "pins",
+        "frequency_hz"
+      ],
+      "title": "GenerationNeed",
+      "type": "object"
+    },
+    "HardwareRequirements": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "hardware_requirements",
+          "title": "Kind",
+          "type": "string"
+        },
+        "requirements": {
+          "items": {
+            "$ref": "#/$defs/Need"
+          },
+          "title": "Requirements",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/Target"
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "target",
+        "requirements"
+      ],
+      "title": "HardwareRequirements",
+      "type": "object"
+    },
+    "JournalBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "pattern": "\\S",
+          "title": "Capability",
+          "type": "string"
+        },
+        "channel": {
+          "pattern": "\\S",
+          "title": "Channel",
+          "type": "string"
+        },
+        "endpoint": {
+          "pattern": "\\S",
+          "title": "Endpoint",
+          "type": "string"
+        },
+        "instrument": {
+          "pattern": "\\S",
+          "title": "Instrument",
+          "type": "string"
+        }
+      },
+      "required": [
+        "capability",
+        "endpoint",
+        "instrument",
+        "channel"
+      ],
+      "title": "JournalBinding",
+      "type": "object"
+    },
+    "JournalDevice": {
+      "additionalProperties": false,
+      "properties": {
+        "capabilities": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": "Capabilities",
+          "type": "array"
+        },
+        "driver": {
+          "pattern": "\\S",
+          "title": "Driver",
+          "type": "string"
+        },
+        "instrument": {
+          "pattern": "\\S",
+          "title": "Instrument",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "\\S",
+          "title": "Version",
+          "type": "string"
+        },
+        "virtual": {
+          "title": "Virtual",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "instrument",
+        "driver",
+        "version",
+        "capabilities",
+        "virtual"
+      ],
+      "title": "JournalDevice",
+      "type": "object"
+    },
+    "JournalStep": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Detail"
+        },
+        "end_ns": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "End Ns",
+          "type": "integer"
+        },
+        "endpoint": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Endpoint"
+        },
+        "iteration": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Iteration",
+          "type": "integer"
+        },
+        "late": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecordRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "measurement": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Measurement"
+        },
+        "operation": {
+          "pattern": "\\S",
+          "title": "Operation",
+          "type": "string"
+        },
+        "path": {
+          "pattern": "\\S",
+          "title": "Path",
+          "type": "string"
+        },
+        "phase": {
+          "pattern": "\\S",
+          "title": "Phase",
+          "type": "string"
+        },
+        "reading": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecordRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "start_ns": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Start Ns",
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "skipped",
+            "timeout",
+            "interrupted",
+            "failed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "test": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Test"
+        }
+      },
+      "required": [
+        "test",
+        "iteration",
+        "phase",
+        "operation",
+        "path",
+        "start_ns",
+        "end_ns",
+        "status",
+        "measurement",
+        "endpoint",
+        "detail",
+        "reading",
+        "late"
+      ],
+      "title": "JournalStep",
+      "type": "object"
+    },
+    "JournalTest": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "\\S",
+          "title": "Id",
+          "type": "string"
+        },
+        "iterations": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Iterations",
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "failed",
+            "skipped",
+            "completed",
+            "skip_iteration",
+            "skip_test",
+            "abort_scenario"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "iterations",
+        "status"
+      ],
+      "title": "JournalTest",
+      "type": "object"
+    },
+    "Need": {
+      "discriminator": {
+        "mapping": {
+          "digital_input": "#/$defs/PinNeed",
+          "digital_output": "#/$defs/PinNeed",
+          "edge_detection": "#/$defs/PinNeed",
+          "logic_capture": "#/$defs/CaptureNeed",
+          "pulse_generation": "#/$defs/PulseNeed",
+          "pwm_generation": "#/$defs/GenerationNeed",
+          "uart": "#/$defs/UartNeed"
+        },
+        "propertyName": "capability"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/UartNeed"
+        },
+        {
+          "$ref": "#/$defs/PinNeed"
+        },
+        {
+          "$ref": "#/$defs/CaptureNeed"
+        },
+        {
+          "$ref": "#/$defs/GenerationNeed"
+        },
+        {
+          "$ref": "#/$defs/PulseNeed"
+        }
+      ]
+    },
+    "PinNeed": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "enum": [
+            "digital_input",
+            "digital_output",
+            "edge_detection"
+          ],
+          "title": "Capability",
+          "type": "string"
+        },
+        "instrument": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Instrument"
+        },
+        "pins": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "maxItems": 1,
+          "minItems": 1,
+          "title": "Pins",
+          "type": "array"
+        }
+      },
+      "required": [
+        "capability",
+        "pins"
+      ],
+      "title": "PinNeed",
+      "type": "object"
+    },
+    "PulseNeed": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "const": "pulse_generation",
+          "title": "Capability",
+          "type": "string"
+        },
+        "duration_ns": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration Ns"
+        },
+        "frequency_hz": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Frequency Hz"
+        },
+        "instrument": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Instrument"
+        },
+        "pins": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Pins",
+          "type": "array"
+        }
+      },
+      "required": [
+        "capability",
+        "pins"
+      ],
+      "title": "PulseNeed",
+      "type": "object"
+    },
+    "RecordRef": {
+      "additionalProperties": false,
+      "properties": {
+        "deadline_ns": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Deadline Ns"
+        },
+        "first_loss_ns": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "First Loss Ns"
+        },
+        "index": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Index",
+          "type": "integer"
+        },
+        "last_loss_ns": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Loss Ns"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "enum": [
+                "received",
+                "timeout",
+                "incomplete",
+                "flushed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Status"
+        }
+      },
+      "required": [
+        "index"
+      ],
+      "title": "RecordRef",
+      "type": "object"
+    },
+    "Target": {
+      "additionalProperties": false,
+      "properties": {
+        "platform": {
+          "pattern": "\\S",
+          "title": "Platform",
+          "type": "string"
+        }
+      },
+      "required": [
+        "platform"
+      ],
+      "title": "Target",
+      "type": "object"
+    },
+    "UartMode": {
+      "additionalProperties": false,
+      "properties": {
+        "baudrate": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "title": "Baudrate",
+          "type": "integer"
+        },
+        "data_bits": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "title": "Data Bits",
+          "type": "integer"
+        },
+        "parity": {
+          "enum": [
+            "none",
+            "even",
+            "odd",
+            "mark",
+            "space"
+          ],
+          "title": "Parity",
+          "type": "string"
+        },
+        "stop_bits": {
+          "enum": [
+            "1",
+            "1.5",
+            "2"
+          ],
+          "title": "Stop Bits",
+          "type": "string"
+        }
+      },
+      "required": [
+        "baudrate",
+        "data_bits",
+        "parity",
+        "stop_bits"
+      ],
+      "title": "UartMode",
+      "type": "object"
+    },
+    "UartNeed": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "const": "uart",
+          "title": "Capability",
+          "type": "string"
+        },
+        "instrument": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Instrument"
+        },
+        "interface": {
+          "pattern": "\\S",
+          "title": "Interface",
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/$defs/UartMode"
+        }
+      },
+      "required": [
+        "capability",
+        "interface",
+        "mode"
+      ],
+      "title": "UartNeed",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "bindings": {
+      "items": {
+        "$ref": "#/$defs/JournalBinding"
+      },
+      "title": "Bindings",
+      "type": "array"
+    },
+    "clock_id": {
+      "pattern": "\\S",
+      "title": "Clock Id",
+      "type": "string"
+    },
+    "devices": {
+      "items": {
+        "$ref": "#/$defs/JournalDevice"
+      },
+      "title": "Devices",
+      "type": "array"
+    },
+    "end_ns": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "End Ns",
+      "type": "integer"
+    },
+    "error": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Error"
+    },
+    "image_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Image Sha256",
+      "type": "string"
+    },
+    "kind": {
+      "const": "journal_index",
+      "title": "Kind",
+      "type": "string"
+    },
+    "operations": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "Operations",
+      "type": "integer"
+    },
+    "report_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Report Sha256",
+      "type": "string"
+    },
+    "requirements": {
+      "$ref": "#/$defs/HardwareRequirements"
+    },
+    "resets": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "Resets",
+      "type": "integer"
+    },
+    "run_id": {
+      "format": "uuid",
+      "title": "Run Id",
+      "type": "string"
+    },
+    "runner_version": {
+      "pattern": "\\S",
+      "title": "Runner Version",
+      "type": "string"
+    },
+    "scenario": {
+      "pattern": "\\S",
+      "title": "Scenario",
+      "type": "string"
+    },
+    "scenario_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Scenario Sha256",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "start_ns": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "Start Ns",
+      "type": "integer"
+    },
+    "status": {
+      "enum": [
+        "completed",
+        "aborted",
+        "technical_error",
+        "limit_exceeded"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "steps": {
+      "items": {
+        "$ref": "#/$defs/JournalStep"
+      },
+      "title": "Steps",
+      "type": "array"
+    },
+    "tests": {
+      "items": {
+        "$ref": "#/$defs/JournalTest"
+      },
+      "title": "Tests",
+      "type": "array"
+    },
+    "transmissions": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "Transmissions",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "kind",
+    "run_id",
+    "report_sha256",
+    "scenario",
+    "scenario_sha256",
+    "image_sha256",
+    "requirements",
+    "clock_id",
+    "bindings",
+    "devices",
+    "start_ns",
+    "end_ns",
+    "runner_version",
+    "status",
+    "error",
+    "operations",
+    "resets",
+    "transmissions",
+    "tests",
+    "steps"
+  ],
+  "title": "JournalIndex",
+  "type": "object"
+}

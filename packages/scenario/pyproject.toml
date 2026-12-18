@@ -1,0 +1,14 @@
+[project]
+name = "crat-scenario"
+version = "0.1.0"
+description = "Модель сценариев и операции DSL CrAT"
+requires-python = ">=3.12,<3.13"
+dependencies = ["crat-contracts==0.1.0", "pyyaml>=6.0.2,<7"]
+
+[project.scripts]
+crat-check-scenario = "crat_scenario.cli:main"
+crat-check-hardware = "crat_scenario.check_hardware:main"
+
+[build-system]
+requires = ["uv_build==0.12.23"]
+build-backend = "uv_build"

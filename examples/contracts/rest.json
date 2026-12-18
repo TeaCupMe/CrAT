@@ -1,0 +1,25 @@
+{
+  "versions": {
+    "schema_version": "1.0",
+    "api_major": 1,
+    "document_versions": ["1.0"],
+    "runner_protocols": ["1.0"]
+  },
+  "error": {
+    "request_id": "8e8fd65d-f528-4939-8dc3-0b0d3fc76533",
+    "code": "validation_error",
+    "message": "Проверьте параметры запроса",
+    "retryable": false,
+    "issues": [{"source": "query", "path": ["limit"], "code": "less_than_equal"}]
+  },
+  "query": {"limit": 1},
+  "page": {
+    "schema_version": "1.0",
+    "items": [{
+      "id": "815cfe2e-0031-4036-ba2a-000000000002",
+      "version": 1,
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    }],
+    "next_cursor": null
+  }
+}

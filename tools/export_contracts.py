@@ -1,0 +1,564 @@
+"""Export the contract catalog without starting a server or mounting future endpoints."""
+
+import json
+import re
+from copy import deepcopy
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from pydantic import BaseModel
+from pydantic.json_schema import models_json_schema
+
+from crat_contracts import api, moodle, staff
+from crat_contracts.attempts import Attempt, CheckVersion, GradeRevision
+from crat_contracts.bundle import JournalIndex
+from crat_contracts.hardware import HardwareProfile, HardwareRequirements, Platform
+from crat_contracts.ipc import WorkerCommand, WorkerEvent
+from crat_contracts.jobs import JobRequest, JobSnapshot
+from crat_contracts.measurements import Measurement, ResultManifest
+from crat_contracts.rest import (
+    API_PREFIX,
+    CSRF_HEADER,
+    IDEMPOTENCY_KEY,
+    SESSION_COOKIE,
+    SUPPORTED,
+    ApiVersions,
+    ErrorResponse,
+    PageQuery,
+)
+from crat_contracts.runs import Run
+from crat_contracts.scenario import Scenario
+from crat_server.main import app
+from crat_server.rest import ERRORS, REQUEST_HEADERS, error_spec
+
+DOCUMENTS = (
+    CheckVersion,
+    Attempt,
+    Run,
+    Measurement,
+    ResultManifest,
+    Platform,
+    HardwareProfile,
+    HardwareRequirements,
+    Scenario,
+    ErrorResponse,
+    ApiVersions,
+    PageQuery,
+    api.VersionPage,
+    api.Assignment,
+    api.Heartbeat,
+    api.UploadPlan,
+    api.RunSnapshot,
+    api.RunFailure,
+    JournalIndex,
+    moodle.AssignmentBinding,
+    moodle.MoodleSubmission,
+    moodle.LmsAttempt,
+    moodle.GradeAcknowledgement,
+    moodle.GradeConflict,
+    moodle.DeliveryState,
+    moodle.StudentReport,
+    staff.StaffSession,
+    staff.Laboratory,
+    staff.ContentDraft,
+    staff.ValidationResult,
+    staff.Bench,
+    staff.AttemptPage,
+    staff.StaffReport,
+    staff.RecalculationPreview,
+)
+# Database and local process messages have no public HTTP operations.
+INTERNAL_DOCUMENTS = (JobRequest, JobSnapshot, WorkerCommand, WorkerEvent)
+type Json = dict[str, Any]
+type Model = type[BaseModel]
+
+
+@dataclass(frozen=True)
+class Endpoint:
+    method: Literal["get", "post", "put"]
+    path: str
+    operation: str
+    request: Model | Literal["binary"] | None
+    response: Model | Literal["binary"] | None
+    status: int = 200
+
+
+# The running FastAPI app exposes only implemented routes. Keep the rest design-only.
+PLANNED = (
+    Endpoint("post", "lms/teacher-links", "linkTeacher", moodle.TeacherCode, moodle.TeacherLink),
+    Endpoint(
+        "post", "lms/check-catalog", "listLmsChecks", moodle.CourseAccess, moodle.CheckCatalog
+    ),
+    Endpoint(
+        "post", "lms/bindings", "bindAssignment", moodle.BindingRequest, moodle.AssignmentBinding
+    ),
+    Endpoint("post", "lms/attempts", "submitAttempt", moodle.MoodleSubmission, api.LmsAttempt),
+    Endpoint("get", "lms/attempts/{id}", "getLmsAttempt", None, api.LmsAttempt),
+    Endpoint("get", "lms/attempts/{id}/report", "getStudentReport", None, moodle.StudentReport),
+    Endpoint(
+        "post",
+        "lms/attempts/{id}/acknowledgements",
+        "acknowledgeGrade",
+        moodle.GradeAcknowledgement,
+        moodle.DeliveryState,
+    ),
+    Endpoint(
+        "post",
+        "lms/attempts/{id}/conflicts",
+        "reportGradeConflict",
+        moodle.GradeConflict,
+        moodle.DeliveryState,
+    ),
+    Endpoint(
+        "post", "runner/registrations", "registerRunner", api.Registration, api.RunnerCredentials
+    ),
+    Endpoint("post", "runner/heartbeats", "reportHeartbeat", api.Heartbeat, api.HeartbeatAck),
+    Endpoint("get", "runner/profiles/{id}", "downloadProfile", None, "binary"),
+    Endpoint("get", "runner/runs/{id}", "getRunnerRun", None, api.RunSnapshot),
+    Endpoint("get", "runner/runs/{id}/files/{kind}", "downloadRunFile", None, "binary"),
+    Endpoint("put", "runner/runs/{id}/progress", "reportProgress", api.Progress, None, 204),
+    Endpoint("post", "runner/runs/{id}/failures", "failRun", api.RunFailure, api.RunSnapshot),
+    Endpoint("post", "runner/claims", "claimRun", api.Claim, api.Assignment),
+    Endpoint("post", "runner/runs/{id}/flashing", "startFlashing", api.LeaseRequest, api.Lease),
+    Endpoint("post", "runner/runs/{id}/renewals", "renewLease", api.Renewal, api.Lease),
+    Endpoint("put", "runner/runs/{id}/manifest", "putManifest", ResultManifest, api.UploadPlan),
+    Endpoint(
+        "put", "runner/runs/{id}/objects/{object}/parts/{index}", "putBlock", "binary", None, 204
+    ),
+    Endpoint("post", "runner/runs/{id}/complete", "completeRun", api.Completion, api.Receipt),
+    Endpoint("get", "staff/session", "getSession", None, staff.StaffSession),
+    Endpoint("post", "staff/session", "loginStaff", staff.Login, staff.StaffSession),
+    Endpoint("post", "staff/logout", "logoutStaff", None, staff.StaffSession),
+    Endpoint("get", "staff/laboratories", "listLaboratories", None, staff.LaboratoryPage),
+    Endpoint(
+        "post", "staff/laboratories", "createLaboratory", staff.CreateLaboratory, staff.Laboratory
+    ),
+    Endpoint(
+        "put",
+        "staff/laboratories/{lab}",
+        "renameLaboratory",
+        staff.RenameLaboratory,
+        staff.Laboratory,
+    ),
+    Endpoint("get", "staff/laboratories/{lab}/members", "listMembers", None, staff.MemberPage),
+    Endpoint(
+        "put",
+        "staff/laboratories/{lab}/members/{id}",
+        "setMemberRoles",
+        staff.SetRoles,
+        staff.Member,
+    ),
+    Endpoint("get", "staff/laboratories/{lab}/content", "listContent", None, staff.ContentPage),
+    Endpoint(
+        "post",
+        "staff/laboratories/{lab}/content",
+        "createContent",
+        staff.CreateContent,
+        staff.ContentDraft,
+    ),
+    Endpoint("get", "staff/content/{id}/draft", "getDraft", None, staff.ContentDraft),
+    Endpoint("put", "staff/content/{id}/draft", "saveDraft", staff.SaveDraft, staff.ContentDraft),
+    Endpoint(
+        "post",
+        "staff/content/{id}/validate",
+        "validateDraft",
+        staff.Revision,
+        staff.ValidationResult,
+    ),
+    Endpoint(
+        "post",
+        "staff/content/{id}/versions",
+        "publishDraft",
+        staff.PublishDraft,
+        staff.PublishedContent,
+    ),
+    Endpoint("get", "staff/content/{id}/versions", "listVersions", None, api.VersionPage),
+    Endpoint("get", "staff/versions/{id}", "getVersion", None, staff.PublishedContent),
+    Endpoint(
+        "post", "staff/versions/{id}/restore", "restoreDraft", staff.Revision, staff.ContentDraft
+    ),
+    Endpoint("get", "staff/laboratories/{lab}/benches", "listBenches", None, staff.BenchPage),
+    Endpoint(
+        "post", "staff/laboratories/{lab}/benches", "createBench", staff.BenchConfig, staff.Bench
+    ),
+    Endpoint("put", "staff/benches/{id}", "updateBench", staff.UpdateBench, staff.Bench),
+    Endpoint(
+        "post",
+        "staff/benches/{id}/registration-tokens",
+        "issueRegistrationToken",
+        staff.Revision,
+        staff.RegistrationToken,
+    ),
+    Endpoint(
+        "post",
+        "staff/benches/{id}/commands",
+        "commandBench",
+        staff.BenchCommand,
+        api.Operation,
+        202,
+    ),
+    Endpoint(
+        "post",
+        "staff/laboratories/{lab}/test-runs",
+        "launchTest",
+        staff.TestLaunch,
+        api.Operation,
+        202,
+    ),
+    Endpoint("get", "staff/test-runs/{id}", "getTestRun", None, Run),
+    Endpoint(
+        "get", "staff/laboratories/{lab}/assignments", "listAssignments", None, staff.AssignmentPage
+    ),
+    Endpoint(
+        "put",
+        "staff/assignments/{id}/report-policy",
+        "setReportPolicy",
+        staff.ReportPolicy,
+        staff.AssignmentCard,
+    ),
+    Endpoint("get", "staff/laboratories/{lab}/attempts", "listAttempts", None, staff.AttemptPage),
+    Endpoint("get", "staff/attempts/{id}/report", "getStaffReport", None, staff.StaffReport),
+    Endpoint(
+        "get", "staff/recalculations/{id}", "getRecalculation", None, staff.RecalculationPreview
+    ),
+    Endpoint(
+        "get",
+        "staff/laboratories/{lab}/integrations",
+        "listIntegrations",
+        None,
+        staff.IntegrationPage,
+    ),
+    Endpoint(
+        "post", "staff/integrations/{id}/teacher-codes", "issueTeacherCode", None, staff.LinkCode
+    ),
+    Endpoint("get", "staff/attempts/{id}/firmware", "downloadFirmware", None, "binary"),
+    Endpoint("get", "staff/attempts/{id}", "getStaffAttempt", None, api.StaffAttempt),
+    Endpoint(
+        "post", "staff/attempts/{id}/extra-runs", "requestExtraRun", api.Reason, api.Operation, 202
+    ),
+    Endpoint(
+        "post",
+        "staff/attempts/{id}/manual-grades",
+        "setManualGrade",
+        api.ManualGrade,
+        GradeRevision,
+    ),
+    Endpoint(
+        "post",
+        "staff/recalculations",
+        "previewRecalculation",
+        api.Recalculation,
+        api.Operation,
+        202,
+    ),
+    Endpoint(
+        "post",
+        "staff/recalculations/{id}/confirm",
+        "confirmRecalculation",
+        api.Confirmation,
+        api.Operation,
+        202,
+    ),
+    Endpoint("get", "staff/operations/{id}", "getOperation", None, api.Operation),
+)
+
+
+def ref(model: Model) -> Json:
+    return {"$ref": f"#/components/schemas/{model.__name__}"}
+
+
+def content(model: Model) -> Json:
+    return {"application/json": {"schema": ref(model)}}
+
+
+def media_content(model: Model | Literal["binary"]) -> Json:
+    binary = {"type": "string", "format": "binary"}
+    if model == "binary":
+        return {"application/octet-stream": {"schema": binary}}
+    if model in (moodle.MoodleSubmission, staff.TestLaunch):
+        return {
+            "multipart/form-data": {
+                "schema": {
+                    "type": "object",
+                    "required": ["metadata", "firmware"],
+                    "properties": {"metadata": ref(model), "firmware": binary},
+                },
+                "encoding": {"metadata": {"contentType": "application/json"}},
+            }
+        }
+    return content(model)
+
+
+DIGEST = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+
+
+def header(name: str, schema: Json) -> Json:
+    return {"in": "header", "name": name, "required": True, "schema": schema}
+
+
+def runner_errors(endpoint: Endpoint) -> dict[str, int]:
+    errors = {"incompatible_version": 409}
+    if endpoint.request is api.Registration:
+        errors["unauthenticated"] = 401
+    if endpoint.request is api.Claim:
+        errors.update(
+            bench_not_ready=409,
+            bench_busy=409,
+            profile_mismatch=409,
+            request_conflict=409,
+            lease_expired=409,
+            invalid_transition=409,
+        )
+    if endpoint.path.startswith("runner/runs/") and endpoint.operation != "getRunnerRun":
+        errors.update(lease_mismatch=409, lease_expired=409, invalid_transition=409)
+    if endpoint.request is api.Progress:
+        errors["sequence_conflict"] = 409
+    if endpoint.operation in {"putManifest", "completeRun"}:
+        errors.update(manifest_conflict=409, checksum_mismatch=422)
+    if endpoint.operation == "completeRun":
+        errors["result_incomplete"] = 409
+    if endpoint.operation == "putBlock":
+        errors.update(invalid_block=422, block_conflict=409, checksum_mismatch=422)
+    return errors
+
+
+def operation(endpoint: Endpoint) -> Json:
+    group = endpoint.path.split("/")[0]
+    staff_command = group == "staff" and endpoint.method != "get"
+    result: Json = {"description": "Success", "headers": REQUEST_HEADERS}
+    if endpoint.response:
+        result["content"] = media_content(endpoint.response)
+    if group in ("runner", "lms", "staff"):
+        headers: Json = {
+            **REQUEST_HEADERS,
+            "Cache-Control": {"required": True, "schema": {"type": "string", "const": "no-store"}},
+        }
+        result["headers"] = headers
+    if endpoint.response == "binary":
+        result["headers"][api.DIGEST_HEADER] = {"required": True, "schema": DIGEST}
+        result["headers"]["Content-Length"] = {
+            "required": True,
+            "schema": {"type": "integer", "minimum": 0},
+        }
+    responses: Json = {
+        str(endpoint.status): result,
+        **{str(status): {"$ref": f"#/components/responses/Error{status}"} for status in ERRORS},
+        "default": {
+            "description": "Request failed",
+            "headers": REQUEST_HEADERS,
+            "content": content(ErrorResponse),
+        },
+    }
+    if endpoint.request is api.Claim:
+        responses["204"] = {
+            "description": "No compatible work available",
+            "headers": REQUEST_HEADERS,
+        }
+
+    op: Json = {
+        "operationId": endpoint.operation,
+        "tags": [group],
+        "x-implementation-status": "planned",
+        "security": []
+        if endpoint.request is api.Registration
+        else [{"staff": [], "csrf": []}]
+        if staff_command
+        else [{group: []}],
+        "responses": responses,
+        "parameters": [
+            {
+                "name": name,
+                "in": "path",
+                "required": True,
+                "schema": {"type": "integer", "minimum": 0}
+                if name == "index"
+                else {"type": "string", "enum": list(api.FILE_KINDS)}
+                if name == "kind"
+                else {"type": "string", "format": "uuid"},
+            }
+            for name in re.findall(r"{(\w+)}", endpoint.path)
+        ],
+    }
+    if endpoint.request:
+        op["requestBody"] = {"required": True, "content": media_content(endpoint.request)}
+    if group == "staff":
+        op["x-staff-errors"] = {"forbidden": 403, "not_found": 404}
+        if staff_command:
+            op["x-staff-errors"].update(csrf_failed=403, idempotency_conflict=409)
+        if endpoint.operation in (
+            "saveDraft",
+            "validateDraft",
+            "publishDraft",
+            "restoreDraft",
+            "setMemberRoles",
+            "renameLaboratory",
+            "setReportPolicy",
+            "setManualGrade",
+            "confirmRecalculation",
+            "updateBench",
+            "commandBench",
+            "launchTest",
+            "issueRegistrationToken",
+        ):
+            op["x-staff-errors"]["revision_conflict"] = 409
+        if endpoint.operation == "getSession":
+            op["security"] = [{}, {"staff": []}]
+        if endpoint.response is staff.StaffSession:
+            result["headers"]["Set-Cookie"] = {
+                "schema": {"type": "string"},
+                "description": "crat_session, Secure, HttpOnly, SameSite=Lax, Path=/",
+            }
+        if endpoint.operation.startswith("list"):
+            props = PageQuery.model_json_schema()["properties"]
+            for name in ("limit", "cursor"):
+                schema = (
+                    props[name]
+                    if name == "limit"
+                    else {"type": "string", "pattern": "^[A-Za-z0-9_-]+$", "maxLength": 1024}
+                )
+                op["parameters"].append(
+                    {"name": name, "in": "query", "required": False, "schema": schema}
+                )
+        if endpoint.operation == "listAttempts":
+            for name, schema in (
+                ("assignment_id", {"type": "string", "format": "uuid"}),
+                ("status", {"$ref": "#/components/schemas/AttemptStatus"}),
+                ("search", {"type": "string", "minLength": 1}),
+            ):
+                op["parameters"].append(
+                    {"name": name, "in": "query", "required": False, "schema": schema}
+                )
+    if group == "lms":
+        if endpoint.method == "get":
+            for name in ("course_id", "assignment_id", "student_id"):
+                op["parameters"].append(
+                    {
+                        "name": name,
+                        "in": "query",
+                        "required": True,
+                        "schema": {"type": "string", "pattern": r"\S"},
+                    }
+                )
+        op["x-lms-errors"] = {
+            "linkTeacher": {"invalid_link_code": 401, "link_conflict": 409},
+            "listLmsChecks": {"forbidden": 403},
+            "bindAssignment": {"forbidden": 403, "binding_conflict": 409, "request_conflict": 409},
+            "submitAttempt": {
+                "binding_mismatch": 409,
+                "submission_conflict": 409,
+                "checksum_mismatch": 422,
+            },
+            "getLmsAttempt": {"not_found": 404},
+            "getStudentReport": {"not_found": 404},
+            "acknowledgeGrade": {"revision_conflict": 409, "delivery_blocked": 409},
+            "reportGradeConflict": {"revision_conflict": 409},
+        }[endpoint.operation]
+    if group == "runner":
+        op["x-runner-errors"] = runner_errors(endpoint)
+        if endpoint.request is not api.Registration:
+            op["parameters"].append(
+                header(
+                    api.PROTOCOL_HEADER,
+                    {"type": "string", "enum": list(SUPPORTED.runner_protocols)},
+                )
+            )
+        if endpoint.operation in {"downloadRunFile", "putManifest", "putBlock"}:
+            op["parameters"].append(header(api.LEASE_HEADER, {"type": "string", "format": "uuid"}))
+        if endpoint.operation in {"putManifest", "putBlock"}:
+            op["parameters"].append(header(api.DIGEST_HEADER, DIGEST))
+    if staff_command:
+        op["parameters"].append(
+            {
+                "name": CSRF_HEADER,
+                "in": "header",
+                "required": True,
+                "schema": {"type": "string", "minLength": 1},
+            }
+        )
+        op["parameters"].append(
+            {
+                "name": IDEMPOTENCY_KEY,
+                "in": "header",
+                "required": True,
+                "schema": {"type": "string", "format": "uuid"},
+            }
+        )
+        op["x-idempotency"] = (
+            "session-transition"
+            if endpoint.response is staff.StaffSession
+            else "single-use"
+            if endpoint.response in (staff.RegistrationToken, staff.LinkCode)
+            else "staff-key"
+        )
+    elif endpoint.method == "get":
+        op["x-idempotency"] = "safe"
+    else:
+        op["x-idempotency"] = {
+            "submitAttempt": "submission",
+            "linkTeacher": "single-use",
+            "listLmsChecks": "safe",
+            "bindAssignment": "request_id",
+            "acknowledgeGrade": "attempt-revision",
+            "reportGradeConflict": "attempt-revision-observation",
+            "registerRunner": "single-use",
+            "claimRun": "request_id",
+            "startFlashing": "run-lease",
+            "renewLease": "lease-request_id",
+            "reportHeartbeat": "state-snapshot",
+            "reportProgress": "run-sequence",
+            "failRun": "run-failure",
+            "putManifest": "run-manifest",
+            "putBlock": "run-object-index",
+            "completeRun": "run-manifest",
+        }[endpoint.operation]
+    return op
+
+
+def openapi_document() -> Json:
+    spec = deepcopy(app.openapi())
+    models: set[Model] = {*DOCUMENTS, api.ApiError}
+    for endpoint in PLANNED:
+        for model in (endpoint.request, endpoint.response):
+            if isinstance(model, type):
+                models.add(model)
+        path = API_PREFIX + "/" + endpoint.path
+        entry = spec["paths"].setdefault(path, {})
+        if endpoint.method in entry:
+            raise ValueError(f"Remove the planned definition of {endpoint.method} {path}")
+        entry[endpoint.method] = operation(endpoint)
+
+    _, schema = models_json_schema(
+        [(model, "validation") for model in sorted(models, key=lambda m: m.__name__)],
+        ref_template="#/components/schemas/{model}",
+    )
+    schemas = spec["components"]["schemas"]
+    for name, definition in schema["$defs"].items():
+        if name in schemas and schemas[name] != definition:
+            raise ValueError(f"Conflicting schema for {name}")
+        schemas[name] = definition
+    spec["components"]["responses"] = {
+        f"Error{status}": {**error_spec(status), "content": content(ErrorResponse)}
+        for status in ERRORS
+    }
+    spec["components"]["securitySchemes"] = {
+        "lms": {"type": "http", "scheme": "bearer"},
+        "runner": {"type": "http", "scheme": "bearer"},
+        "staff": {"type": "apiKey", "in": "cookie", "name": SESSION_COOKIE},
+        "csrf": {"type": "apiKey", "in": "header", "name": CSRF_HEADER},
+    }
+    return spec
+
+
+def export() -> dict[str, Json]:
+    documents = {
+        f"{model.__name__}.schema.json": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            **model.model_json_schema(mode="validation"),
+        }
+        for model in (*DOCUMENTS, *INTERNAL_DOCUMENTS)
+    }
+    return {**documents, "openapi.json": openapi_document()}
+
+
+if __name__ == "__main__":
+    print(json.dumps(export(), sort_keys=True, allow_nan=False))

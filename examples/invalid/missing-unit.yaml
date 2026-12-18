@@ -1,0 +1,16 @@
+# Ожидаемая ошибка — предел времени без единицы измерения.
+schema_version: "1.0"
+kind: scenario
+metadata: {id: gpio_baseline, name: Уровень PA5 после сброса}
+target: {platform: stm32f103c8t6}
+limits: {timeout: 5, max_operations: 20}
+defaults: {reset: before_test, startup_delay: 1s, iterations: 1}
+tests:
+  - id: baseline
+    name: Начальный уровень
+    steps:
+      - gpio.read: {pin: PA5, save_as: initial}
+metrics:
+  - id: initial_level
+    source: {test: baseline, measurement: initial}
+    function: identity

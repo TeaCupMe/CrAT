@@ -1,0 +1,43 @@
+{
+  "$defs": {
+    "Version": {
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
+      "type": "string"
+    },
+    "Versions": {
+      "items": {
+        "$ref": "#/$defs/Version"
+      },
+      "minItems": 1,
+      "type": "array"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "api_major": {
+      "const": 1,
+      "title": "Api Major",
+      "type": "integer"
+    },
+    "document_versions": {
+      "$ref": "#/$defs/Versions"
+    },
+    "runner_protocols": {
+      "$ref": "#/$defs/Versions"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "api_major",
+    "document_versions",
+    "runner_protocols"
+  ],
+  "title": "ApiVersions",
+  "type": "object"
+}

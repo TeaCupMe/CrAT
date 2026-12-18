@@ -1,0 +1,15 @@
+# Ожидаемая ошибка — рекурсивный вызов последовательности.
+schema_version: "1.0"
+kind: scenario
+metadata: {id: cycle, name: Циклическая последовательность}
+target: {platform: stm32f103c8t6}
+limits: {timeout: 5s, max_operations: 20}
+sequences:
+  loop:
+    steps:
+      - call: {sequence: loop}
+tests:
+  - id: demo
+    name: Проверка рекурсии
+    steps:
+      - call: {sequence: loop}

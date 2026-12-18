@@ -1,0 +1,192 @@
+{
+  "$defs": {
+    "Cancelled": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "cancelled",
+          "title": "Kind",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/StopReason"
+        }
+      },
+      "required": [
+        "kind",
+        "reason"
+      ],
+      "title": "Cancelled",
+      "type": "object"
+    },
+    "Failed": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "invalid_resource",
+            "protocol_error",
+            "execution_failed",
+            "result_limit"
+          ],
+          "title": "Code",
+          "type": "string"
+        },
+        "kind": {
+          "const": "failed",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "code"
+      ],
+      "title": "Failed",
+      "type": "object"
+    },
+    "Finished": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "finished",
+          "title": "Kind",
+          "type": "string"
+        },
+        "manifest_bytes": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "title": "Manifest Bytes",
+          "type": "integer"
+        },
+        "manifest_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Manifest Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "manifest_bytes",
+        "manifest_sha256"
+      ],
+      "title": "Finished",
+      "type": "object"
+    },
+    "Iteration": {
+      "additionalProperties": false,
+      "properties": {
+        "iteration": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "title": "Iteration",
+          "type": "integer"
+        },
+        "kind": {
+          "const": "iteration",
+          "title": "Kind",
+          "type": "string"
+        },
+        "test": {
+          "pattern": "\\S",
+          "title": "Test",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "test",
+        "iteration"
+      ],
+      "title": "Iteration",
+      "type": "object"
+    },
+    "Stage": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "prepared",
+            "executing"
+          ],
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "Stage",
+      "type": "object"
+    },
+    "StopReason": {
+      "enum": [
+        "cancelled",
+        "lease_expired",
+        "timeout",
+        "flash_denied",
+        "protocol_error"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "event": {
+      "discriminator": {
+        "mapping": {
+          "cancelled": "#/$defs/Cancelled",
+          "executing": "#/$defs/Stage",
+          "failed": "#/$defs/Failed",
+          "finished": "#/$defs/Finished",
+          "iteration": "#/$defs/Iteration",
+          "prepared": "#/$defs/Stage"
+        },
+        "propertyName": "kind"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Stage"
+        },
+        {
+          "$ref": "#/$defs/Iteration"
+        },
+        {
+          "$ref": "#/$defs/Finished"
+        },
+        {
+          "$ref": "#/$defs/Failed"
+        },
+        {
+          "$ref": "#/$defs/Cancelled"
+        }
+      ],
+      "title": "Event"
+    },
+    "run_id": {
+      "format": "uuid",
+      "title": "Run Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "sequence": {
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991,
+      "title": "Sequence",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "run_id",
+    "sequence",
+    "event"
+  ],
+  "title": "WorkerEvent",
+  "type": "object"
+}

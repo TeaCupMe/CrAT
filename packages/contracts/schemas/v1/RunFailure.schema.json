@@ -1,0 +1,67 @@
+{
+  "$defs": {
+    "ActiveStage": {
+      "enum": [
+        "ASSIGNED",
+        "PREPARING",
+        "FLASHING",
+        "EXECUTING",
+        "UPLOADING"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "code": {
+      "enum": [
+        "DEVICE_UNAVAILABLE",
+        "SELF_TEST_FAILED",
+        "INVALID_FILE",
+        "FLASH_FAILED",
+        "EXECUTION_FAILED",
+        "UPLOAD_FAILED",
+        "WORKER_EXITED",
+        "RUNNER_RESTARTED",
+        "RECOVERY_FAILED"
+      ],
+      "title": "Code",
+      "type": "string"
+    },
+    "instrument": {
+      "anyOf": [
+        {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Instrument"
+    },
+    "lease_id": {
+      "format": "uuid",
+      "title": "Lease Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "stage": {
+      "$ref": "#/$defs/ActiveStage"
+    }
+  },
+  "required": [
+    "schema_version",
+    "lease_id",
+    "stage",
+    "code"
+  ],
+  "title": "RunFailure",
+  "type": "object"
+}

@@ -1,0 +1,24 @@
+# Пример согласованной возможности MVP. Формат вызова см. в docs/dsl-cases.md.
+schema_version: "1.0"
+kind: scenario
+metadata: {id: paired_outputs, name: Синхронность выходов PA4 и PA6}
+target: {platform: stm32f103c8t6}
+limits: {timeout: 10s, max_operations: 50}
+defaults: {reset: before_test, startup_delay: 1s}
+tests:
+  - id: outputs
+    name: Первые фронты двух выходов в одном окне
+    steps:
+      - gpio.capture.start:
+          pins: [PA4, PA6]
+          sample_rate: 1MHz
+          max_channel_skew: 1us
+          handle: pair
+      - delay: {duration: 5ms}
+      - gpio.capture.stop: {handle: pair, save_as: trace}
+metrics:
+  - id: output_skew
+    source: {test: outputs, measurement: trace}
+    function: edge_skew
+    args: {pins: [PA4, PA6], edge: rising, window: 5ms}
+    unit: us

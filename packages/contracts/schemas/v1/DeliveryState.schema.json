@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "acknowledged_revision": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "Acknowledged Revision",
+      "type": "integer"
+    },
+    "attempt_id": {
+      "format": "uuid",
+      "title": "Attempt Id",
+      "type": "string"
+    },
+    "conflict_id": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Conflict Id"
+    },
+    "current_revision": {
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991,
+      "title": "Current Revision",
+      "type": "integer"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "attempt_id",
+    "current_revision",
+    "acknowledged_revision"
+  ],
+  "title": "DeliveryState",
+  "type": "object"
+}

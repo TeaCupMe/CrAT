@@ -1,0 +1,600 @@
+"""Integration checks in a new private schema of a dedicated test database."""
+
+import hashlib
+import json
+import os
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from io import BytesIO
+from pathlib import Path
+from threading import Barrier
+from uuid import uuid4
+
+import pytest
+from alembic import command
+from alembic.runtime.migration import MigrationContext
+from sqlalchemy import Connection, Engine, text
+from sqlalchemy.exc import IntegrityError as ConstraintError
+from sqlalchemy.schema import CreateSchema, DropSchema
+
+from crat_contracts.api import Assignment, Operation, Reason, RunSnapshot
+from crat_contracts.attempts import Attempt, Submission
+from crat_contracts.hardware import HardwareProfile
+from crat_contracts.jobs import (
+    GradeDelivery,
+    JobRequest,
+    JobSnapshot,
+    PrimaryEvaluation,
+    StaffOperation,
+)
+from crat_runner.bench import VirtualBench
+from crat_runner.bundle import pack_report
+from crat_runner.execution import execute
+from crat_runner.simulation import Firmware, Simulation
+from crat_scenario import ScenarioError, parse_scenario
+from crat_scenario.check_hardware import read_document
+from crat_server.analysis import analyze
+from crat_server.analysis.bundle import analyze_bundle
+from crat_server.artifacts import Artifacts, IntegrityError, LocalFiles, artifact_transaction
+from crat_server.authorization import Principal
+from crat_server.content import Content, RevisionConflict
+from crat_server.database import database, migration_config, upgrade
+from crat_server.grading import evaluate, evaluate_submission
+from crat_server.idempotency import execute_once
+from crat_server.jobs import JobConflict, Jobs, LeaseLost, primary_request
+from crat_server.rest import ApiProblem
+
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
+LAB = (EXAMPLES / "scenarios/uart_gpio_control.yaml").read_text(encoding="utf8")
+BASE = (EXAMPLES / "scenarios/gpio_baseline.yaml").read_text(encoding="utf8")
+
+
+@pytest.fixture
+def engine() -> Iterator[Engine]:
+    url = os.getenv("CRAT_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Запустите tools/test_postgres.py или задайте CRAT_TEST_DATABASE_URL")
+    admin = database(url)
+    name = "crat_test_" + uuid4().hex
+    with admin.begin() as connection:
+        connection.execute(CreateSchema(name))
+    # A connection option also sets the search path on new concurrent connections.
+    test = database(admin.url.update_query_dict({"options": "-csearch_path=" + name}))
+    try:
+        with test.begin() as connection:
+            upgrade(connection)
+        yield test
+    finally:
+        test.dispose()
+        with admin.begin() as connection:
+            connection.execute(DropSchema(name, cascade=True))
+        admin.dispose()
+
+
+def test_migrate_twice_and_reverse(engine: Engine) -> None:
+    with engine.begin() as connection:
+        upgrade(connection)
+        assert MigrationContext.configure(connection).get_current_revision() == "0003_jobs"
+        command.downgrade(migration_config(connection), "base")
+        assert connection.scalar(text("SELECT to_regclass('background_jobs')")) is None
+        assert connection.scalar(text("SELECT to_regclass('content_items')")) is None
+        upgrade(connection)
+        assert connection.scalar(text("SELECT count(*) FROM artifacts")) == 0
+
+
+def test_staff_idempotency_is_atomic_under_concurrency(engine: Engine) -> None:
+    actor = Principal("staff", uuid4())
+    key, target = uuid4(), uuid4()
+    body = Reason(schema_version="1.0", reason="retry")
+    barrier = Barrier(2)
+
+    def create() -> Operation:
+        return Operation(schema_version="1.0", id=uuid4(), status="PENDING", processed=0, total=1)
+
+    def submit() -> Operation:
+        with engine.begin() as db:
+            barrier.wait(timeout=10)
+
+            def action() -> Operation:
+                db.execute(text("INSERT INTO effects DEFAULT VALUES"))
+                return create()
+
+            return execute_once(db, actor, "extra", key, target, body, Operation, action)
+
+    with engine.begin() as db:
+        db.execute(text("CREATE TABLE effects (id serial PRIMARY KEY)"))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a, b = pool.submit(submit), pool.submit(submit)
+        assert a.result() == b.result()
+    with engine.begin() as db:
+        assert db.scalar(text("SELECT count(*) FROM effects")) == 1
+        changed = Reason(schema_version="1.0", reason="other")
+        for resource, payload in ((target, changed), (uuid4(), body)):
+            with pytest.raises(ApiProblem) as error:
+                execute_once(db, actor, "extra", key, resource, payload, Operation, create)
+            assert error.value.status_code == 409
+        for person, name in ((Principal("staff", uuid4()), "extra"), (actor, "manual")):
+            assert (
+                execute_once(db, person, name, key, target, body, Operation, create) != a.result()
+            )
+
+        def failing() -> Operation:
+            db.execute(text("INSERT INTO effects DEFAULT VALUES"))
+            raise RuntimeError("rollback")
+
+        other = uuid4()
+        with pytest.raises(RuntimeError, match="rollback"):
+            execute_once(db, actor, "extra", other, target, body, Operation, failing)
+        assert db.scalar(text("SELECT count(*) FROM effects")) == 1
+        assert execute_once(db, actor, "extra", other, target, body, Operation, create).total == 1
+
+
+def test_draft_validation_publication_restore(engine: Engine) -> None:
+    invalid = (EXAMPLES / "invalid/missing-unit.yaml").read_text(encoding="utf8")
+    with engine.begin() as conn:
+        draft = Content(conn).create("scenario", invalid)
+    item = draft.item_id
+    original = "# Комментарий автора\r\n" + BASE.replace("\n", "\r\n")
+    with engine.begin() as conn:
+        content = Content(conn)
+        assert content.draft(item) == draft
+        with pytest.raises(ScenarioError, match="limits.timeout"):
+            content.publish(item, expected_revision=1)
+        assert content.history(item) == []
+        assert content.save(item, original, expected_revision=1).revision == 2
+        with pytest.raises(RevisionConflict):
+            content.publish(item, expected_revision=1)
+        first = content.publish(item, expected_revision=2, comment="Первая")
+        assert first.version_number == 1 and first.draft_revision == 2
+        assert first.document_jsonb["metadata"]["id"] == "gpio_baseline"
+        assert first.sha256 == hashlib.sha256(original.encode()).hexdigest()
+        assert first.source_yaml == original
+        assert content.publish(item, expected_revision=2) == first
+    with engine.begin() as conn:
+        content = Content(conn)
+        content.save(item, LAB, expected_revision=2)
+        second = content.publish(item, expected_revision=3)
+        assert second.id != first.id and second.version_number == 2
+        assert content.history(item) == [first.reference(), second.reference()]
+        restored = content.restore(first.id, expected_revision=3)
+        assert restored.revision == 4 and restored.source_yaml == original
+        assert content.version(first.id) == first
+        assert content.version(second.id).source_yaml == LAB
+        with pytest.raises(RevisionConflict):
+            content.restore(second.id, expected_revision=3)
+
+
+def test_database_blocks_version_changes(engine: Engine) -> None:
+    with engine.begin() as conn:
+        content = Content(conn)
+        draft = content.create("scenario", BASE)
+        version = content.publish(draft.item_id, expected_revision=1)
+    for statement in (
+        "UPDATE published_versions SET comment='changed'",
+        "DELETE FROM published_versions",
+        "TRUNCATE published_versions",
+    ):
+        with pytest.raises(ConstraintError, match="immutable"), engine.begin() as conn:
+            conn.execute(text(statement))
+    with engine.begin() as conn:
+        assert Content(conn).version(version.id) == version
+
+
+def test_racing_editors_and_publishers(engine: Engine) -> None:
+    with engine.begin() as conn:
+        item = Content(conn).create("scenario", BASE).item_id
+    gate = Barrier(2, timeout=15)
+
+    def save(label: str) -> str:
+        with engine.begin() as conn:
+            gate.wait()
+            try:
+                Content(conn).save(item, BASE + "\n# " + label, expected_revision=1)
+            except RevisionConflict:
+                return "conflict"
+            return "saved"
+
+    def publish(label: str) -> str:
+        with engine.begin() as conn:
+            gate.wait()
+            return str(Content(conn).publish(item, expected_revision=2, comment=label).id)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(save, ("a", "b"))) == ["conflict", "saved"]
+        assert len(set(pool.map(publish, ("a", "b")))) == 1
+    with engine.begin() as conn:
+        assert len(Content(conn).history(item)) == 1
+
+
+def test_check_pins_published_inputs(engine: Engine) -> None:
+    with engine.begin() as conn:
+        content = Content(conn)
+        scenario = content.create("scenario", LAB)
+        rubric = content.create(
+            "rubric", (EXAMPLES / "rubrics/uart_gpio_points.yaml").read_text("utf8")
+        )
+        requirements = content.create(
+            "hardware_requirements",
+            (EXAMPLES / "requirements/uart_gpio_control.yaml").read_text("utf8"),
+        )
+        profile = content.create(
+            "hardware_profile", (EXAMPLES / "profiles/bluepill_basic.yaml").read_text("utf8")
+        )
+        content.publish(profile.item_id, expected_revision=1)
+        s, r, h = (
+            content.publish(d.item_id, expected_revision=1)
+            for d in (scenario, rubric, requirements)
+        )
+        data = {
+            "schema_version": "1.0",
+            "kind": "check",
+            "scenario_version_id": str(s.id),
+            "rubric_version_id": str(r.id),
+            "requirements_version_id": str(h.id),
+            "analysis": [
+                {"function": name, "version": "1.0.0"} for name in ("gpio_window", "uart_line")
+            ],
+        }
+        check = content.create("check", json.dumps(data))
+        initial = content.publish(check.item_id, expected_revision=1)
+        snapshot = content.check_version(initial.id)
+        assert (snapshot.scenario, snapshot.rubric, snapshot.hardware_requirements) == (
+            s.reference(),
+            r.reference(),
+            h.reference(),
+        )
+        content.save(scenario.item_id, BASE, expected_revision=1)
+        newer = content.publish(scenario.item_id, expected_revision=2)
+        assert content.check_version(initial.id) == snapshot
+        for revision, change in enumerate(
+            [
+                {"analysis": list[str]()},
+                {"scenario_version_id": str(newer.id)},
+                {"rubric_version_id": str(h.id)},
+            ],
+            start=1,
+        ):
+            edited = content.save(
+                check.item_id, json.dumps(data | change), expected_revision=revision
+            )
+            with pytest.raises(ValueError):
+                content.publish(check.item_id, expected_revision=edited.revision)
+        assert content.history(check.item_id) == [initial.reference()]
+
+
+def test_grading_uses_the_rubric_pinned_at_submission(engine: Engine) -> None:
+    parsed = parse_scenario(LAB)
+    profile = read_document(EXAMPLES / "profiles/bluepill_basic.yaml", HardwareProfile)
+    bench = VirtualBench(profile, parsed.requirements, Simulation(firmware=Firmware.PARTIAL))
+    image = b"submitted fixture"
+    sha = hashlib.sha256(image).hexdigest()
+    report = execute(parsed, bench, image, sha256=sha)
+    analysis = analyze(parsed, report.to_dict())
+    with engine.begin() as conn:
+        content = Content(conn)
+        source = (EXAMPLES / "rubrics/uart_gpio_points.yaml").read_text("utf8")
+        drafts = (
+            content.create("scenario", LAB),
+            content.create("rubric", source),
+            content.create("hardware_requirements", parsed.requirements.model_dump_json()),
+        )
+        scenario, rubric, requirements = (
+            content.publish(d.item_id, expected_revision=1) for d in drafts
+        )
+        data = json.loads((EXAMPLES / "contracts/uart-run.json").read_bytes())
+        check = content.create(
+            "check",
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "kind": "check",
+                    "scenario_version_id": str(scenario.id),
+                    "rubric_version_id": str(rubric.id),
+                    "requirements_version_id": str(requirements.id),
+                    "analysis": data["check_version"]["analysis"],
+                }
+            ),
+        )
+        published = content.publish(check.item_id, expected_revision=1)
+        submission = data["attempt"]["submission"]
+        submission["check_version_id"] = str(published.id)
+        submission["firmware"].update(sha256=sha, size_bytes=len(image))
+        content.save(
+            rubric.item_id,
+            source.replace("id: invalid_input", "id: replacement"),
+            expected_revision=1,
+        )
+        content.publish(rubric.item_id, expected_revision=2)
+        result = evaluate_submission(content, Submission.model_validate(submission), analysis)
+        assert result.grade and result.grade.value == "4.25"
+        assert result.criteria[-1].id == "invalid_input"
+        assert result.inputs.check and result.inputs.check.rubric == rubric.reference()
+        submission["firmware"]["sha256"] = "0" * 64
+        with pytest.raises(ValueError, match="образу"):
+            evaluate_submission(content, Submission.model_validate(submission), analysis)
+
+
+def _unexpected(_db: Connection, job: JobSnapshot) -> None:
+    pytest.fail(f"Unexpected effect for {job.id}")
+
+
+def _expire(db: Connection) -> None:
+    # Emulate downtime without sleeps or replacing the database clock.
+    db.execute(
+        text("UPDATE background_jobs SET expires_at=clock_timestamp() WHERE status='RUNNING'")
+    )
+
+
+def _ready(db: Connection) -> None:
+    db.execute(
+        text("UPDATE background_jobs SET available_at=clock_timestamp() WHERE status='RETRY_WAIT'")
+    )
+
+
+def test_recover_primary_evaluation_after_crashes(engine: Engine) -> None:
+    runner = json.loads((EXAMPLES / "contracts/runner.json").read_bytes())
+    assignment = Assignment.model_validate(runner["assignment"])
+    student = json.loads((EXAMPLES / "contracts/uart-run.json").read_bytes())["attempt"]
+    student["submission"]["firmware"] = runner["assignment"]["firmware"]
+    attempt = Attempt.model_validate(student)
+    lab = parse_scenario(LAB)
+    profile = EXAMPLES / "profiles/bluepill_basic.yaml"
+    bench = VirtualBench(
+        read_document(profile, HardwareProfile),
+        lab.requirements,
+        Simulation(firmware=Firmware.PARTIAL),
+    )
+    report = execute(
+        lab, bench, bytes.fromhex(runner["firmware_hex"]), sha256=assignment.firmware.sha256
+    )
+    bundle = pack_report(report, assignment)
+    runner["snapshot"]["receipt"]["manifest_sha256"] = hashlib.sha256(bundle.manifest).hexdigest()
+    request = primary_request(RunSnapshot.model_validate(runner["snapshot"]), attempt)
+
+    # S5/S6 boundary doubles. No unique constraint on effects to mask duplicate callbacks.
+    with engine.begin() as db:
+        db.execute(text("CREATE TABLE accepted (run_id uuid PRIMARY KEY)"))
+        db.execute(text("CREATE TABLE evaluations (run_id uuid, score text)"))
+
+    def accept(db: Connection) -> JobSnapshot:
+        db.execute(text("INSERT INTO accepted VALUES (:id)"), {"id": assignment.run.id})
+        return Jobs(db).enqueue(request)
+
+    with pytest.raises(RuntimeError, match="before commit"), engine.begin() as db:
+        accept(db)
+        raise RuntimeError("before commit")
+    with engine.begin() as db:
+        assert db.scalar(text("SELECT count(*) FROM background_jobs")) == 0
+        pending = accept(db)
+    engine.dispose()
+    with engine.begin() as db:
+        queue = Jobs(db)
+        assert queue.enqueue(request) == pending
+        assert isinstance(request.payload, PrimaryEvaluation)
+        changed_receipt = request.payload.receipt.model_copy(update={"manifest_sha256": "0" * 64})
+        with pytest.raises(JobConflict):
+            queue.enqueue(
+                JobRequest(
+                    schema_version="1.0",
+                    payload=request.payload.model_copy(update={"receipt": changed_receipt}),
+                )
+            )
+        changed = request.payload.model_copy(update={"engine_version": "2.0.0"})
+        with pytest.raises(JobConflict):
+            queue.enqueue(JobRequest(schema_version="1.0", payload=changed))
+        lost = queue.claim(uuid4())
+        assert lost and lost.token and lost.tries == 1
+        old_token = lost.token
+        renewed = queue.renew(lost.id, old_token, seconds=120)
+        assert renewed.expires_at and lost.expires_at and renewed.expires_at > lost.expires_at
+    with engine.begin() as db:
+        _expire(db)
+        queue = Jobs(db)
+        with pytest.raises(LeaseLost):
+            queue.renew(lost.id, old_token)
+        recovered = queue.recover_one(_unexpected)
+        assert (
+            recovered
+            and recovered.status == "RETRY_WAIT"
+            and recovered.last_error == "lease_expired"
+        )
+        assert queue.claim(uuid4()) is None
+        assert queue.recover_one(_unexpected) is None
+        _ready(db)
+    with engine.begin() as db:
+        current = Jobs(db).claim(uuid4())
+        assert current and current.token and current.token != old_token and current.tries == 2
+        token = current.token
+
+    # Read and compute outside the queue transaction, using the exact accepted K3 bytes.
+    task = current.request.payload
+    assert isinstance(task, PrimaryEvaluation)
+    assert task.check_version_id == attempt.submission.check_version_id
+    analysis = analyze_bundle(bundle, assignment, task.receipt, lab, profile.read_bytes())
+    result = evaluate(
+        analysis,
+        (EXAMPLES / "rubrics/uart_gpio_points.yaml").read_text("utf8"),
+        scale=attempt.submission.scale,
+    )
+    assert result.grade and result.grade.value == "4.25"
+    score = result.grade.value
+    delivery = JobRequest(
+        schema_version="1.0",
+        payload=GradeDelivery(kind="deliver_grade", attempt_id=task.attempt_id, revision=1),
+    )
+
+    def persist(db: Connection, job: JobSnapshot) -> None:
+        assert job.request == request
+        db.execute(
+            text("INSERT INTO evaluations VALUES (:id,:score)"),
+            {"id": task.receipt.run_id, "score": score},
+        )
+        Jobs(db).enqueue(delivery)
+
+    def interrupted(db: Connection, job: JobSnapshot) -> None:
+        persist(db, job)
+        raise RuntimeError("before acknowledgement")
+
+    with engine.begin() as db:
+        queue = Jobs(db)
+        with pytest.raises(LeaseLost):
+            queue.complete(lost.id, old_token, _unexpected)
+        with pytest.raises(RuntimeError, match="before acknowledgement"):
+            queue.complete(current.id, token, interrupted)
+
+        def expires_during_write(conn: Connection, job: JobSnapshot) -> None:
+            persist(conn, job)
+            _expire(conn)
+
+        with pytest.raises(LeaseLost):
+            queue.complete(current.id, token, expires_during_write)
+        assert db.scalar(text("SELECT count(*) FROM evaluations")) == 0
+        assert db.scalar(text("SELECT count(*) FROM background_jobs")) == 1
+        _expire(db)
+    with engine.begin() as db:
+        assert Jobs(db).recover_one(_unexpected)
+        _ready(db)
+    with engine.begin() as db:
+        final = Jobs(db).claim(uuid4())
+        assert final and final.token and final.tries == 3
+        final_token = final.token
+    with engine.begin() as db:
+        assert Jobs(db).complete(final.id, final_token, persist).status == "SUCCEEDED"
+    engine.dispose()
+    with engine.begin() as db:
+        queue = Jobs(db)
+        assert queue.enqueue(request).status == "SUCCEEDED"
+        with pytest.raises(LeaseLost):
+            queue.complete(final.id, final_token, _unexpected)
+        follow_up = queue.claim(uuid4())
+        assert follow_up and follow_up.request == delivery and follow_up.token
+        queue.fail(follow_up.id, follow_up.token, "service_unavailable", _unexpected)
+        assert queue.claim(uuid4()) is None
+        assert db.execute(text("SELECT * FROM evaluations")).all() == [(assignment.run.id, "4.25")]
+        assert db.scalar(text("SELECT count(*) FROM background_jobs")) == 2
+        next_delivery = JobRequest(
+            schema_version="1.0",
+            payload=GradeDelivery(kind="deliver_grade", attempt_id=task.attempt_id, revision=2),
+        )
+        assert queue.enqueue(next_delivery).id != follow_up.id
+
+
+def test_job_retry_budget_terminal_effect_and_manual_restart(engine: Engine) -> None:
+    request = JobRequest.model_validate(
+        json.loads((EXAMPLES / "contracts/jobs.json").read_bytes())["claimed"]["request"]
+    )
+
+    def record(db: Connection, job: JobSnapshot) -> None:
+        db.execute(text("INSERT INTO transitions VALUES (:state)"), {"state": job.status})
+
+    with engine.begin() as db:
+        db.execute(text("CREATE TABLE transitions (state text)"))
+        queue = Jobs(db)
+        job = queue.enqueue(request, max_tries=3)
+        for delay in (5, 10):
+            processing = queue.claim(uuid4())
+            assert processing and processing.token
+            now = db.execute(text("SELECT clock_timestamp()")).scalar_one()
+            waiting = queue.fail(job.id, processing.token, "worker_error", _unexpected)
+            assert waiting.available_at >= now + timedelta(seconds=delay)
+            assert waiting.status == "RETRY_WAIT" and queue.claim(uuid4()) is None
+            _ready(db)
+        assert queue.claim(uuid4())
+        _expire(db)
+        dead = queue.recover_one(record)
+        assert dead and dead.status == "FAILED" and dead.tries == 3
+        assert queue.enqueue(request) == dead
+        assert queue.recover_one(record) is None and queue.claim(uuid4()) is None
+        again = queue.restart(job.id, dead.generation, record)
+        assert again.request == request and again.generation == 2 and again.tries == 0
+        running = queue.claim(uuid4())
+        assert running and running.token
+        failed = queue.fail(job.id, running.token, "invalid_configuration", record)
+        assert failed.status == "FAILED" and failed.tries == 1
+        with pytest.raises(JobConflict):
+            queue.restart(job.id, dead.generation, _unexpected)
+        assert db.execute(text("SELECT state FROM transitions")).scalars().all() == [
+            "FAILED",
+            "PENDING",
+            "FAILED",
+        ]
+
+
+def test_concurrent_producers_workers_and_schedulers(engine: Engine) -> None:
+    request = JobRequest(
+        schema_version="1.0", payload=StaffOperation(kind="preview", operation_id=uuid4())
+    )
+    barrier = Barrier(2)
+
+    def producer() -> JobSnapshot:
+        with engine.begin() as db:
+            barrier.wait(timeout=10)
+            return Jobs(db).enqueue(request)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a, b = pool.submit(producer), pool.submit(producer)
+        assert a.result() == b.result()
+    with engine.begin() as first, engine.begin() as second:
+        claimed = Jobs(first).claim(uuid4())
+        assert claimed and claimed.token
+        second.execute(text("SET LOCAL lock_timeout='1s'"))
+        assert Jobs(second).claim(uuid4()) is None
+        scheduled = Jobs(second).schedule("cleanup", every_seconds=86400)
+        assert Jobs(second).enqueue(scheduled.request) == scheduled
+        assert Jobs(second).claim(uuid4())
+        assert Jobs(second).claim(uuid4()) is None
+    with engine.begin() as first:
+        _expire(first)
+    with engine.begin() as first, engine.begin() as second:
+        a1 = Jobs(first).recover_one(_unexpected)
+        a2 = Jobs(second).recover_one(_unexpected)
+        assert a1 and a2 and a1.id != a2.id
+        assert Jobs(first).recover_one(_unexpected) is None
+
+
+def test_artifacts_are_verified_on_read(engine: Engine, tmp_path: Path) -> None:
+    data = b"\x00\xfffirmware"
+    digest = hashlib.sha256(data).hexdigest()
+    files = LocalFiles(tmp_path)
+    with artifact_transaction(engine, files) as writer:
+        with pytest.raises(IntegrityError):
+            writer.put(BytesIO(data), max_bytes=64, expected_sha256="0" * 64)
+        assert writer.find_by_sha256(digest) == []
+        first = writer.put(BytesIO(data), max_bytes=64, expected_sha256=digest)
+        second = writer.put(BytesIO(data), max_bytes=64)
+    with engine.begin() as conn:
+        repo = Artifacts(conn, files)
+        assert first.object_id != second.object_id
+        assert repo.find_by_sha256(digest) == sorted([first, second], key=lambda a: a.object_id)
+        with repo.verified(first.object_id, expected_sha256=digest) as verified:
+            assert verified.read() == data
+        with pytest.raises(IntegrityError):
+            repo.verified(first.object_id, expected_sha256="0" * 64)
+        with pytest.raises(KeyError):
+            repo.get(uuid4())
+        (tmp_path / first.object_id.hex).write_bytes(b"X" * len(data))
+        with pytest.raises(IntegrityError), repo.verified(first.object_id):
+            pytest.fail("Corrupt data must never be exposed")
+        conn.execute(
+            text("UPDATE artifacts SET deleted_at=now() WHERE object_id=:id"),
+            {"id": first.object_id},
+        )
+        assert repo.find_by_sha256(digest) == [second]
+        with pytest.raises(KeyError):
+            repo.get(first.object_id)
+
+
+def test_file_rollback_keeps_prior_objects(engine: Engine, tmp_path: Path) -> None:
+    files = LocalFiles(tmp_path)
+    with artifact_transaction(engine, files) as writer:
+        kept = writer.put(BytesIO(b"same"), max_bytes=4)
+    with pytest.raises(ScenarioError), artifact_transaction(engine, files) as writer:
+        writer.put(BytesIO(b"same"), max_bytes=4)
+        content = Content(writer.db)
+        invalid = content.create("scenario", "not a scenario")
+        content.publish(invalid.item_id, expected_revision=1)
+    assert list(tmp_path.iterdir()) == [tmp_path / kept.object_id.hex]
+    with engine.begin() as conn:
+        assert conn.scalar(text("SELECT count(*) FROM content_items")) == 0
+        assert Artifacts(conn, files).find_by_sha256(kept.sha256) == [kept]

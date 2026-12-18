@@ -1,0 +1,22 @@
+{
+  "name": "crat",
+  "private": true,
+  "packageManager": "pnpm@10.28.2",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "contracts:generate": "node tools/contracts.mjs",
+    "contracts:check": "node tools/contracts.mjs --check && uv run --no-sync python -m tools.compatibility",
+    "contracts:verify": "corepack pnpm run contracts:check && corepack pnpm --filter @crat/web typecheck && corepack pnpm --filter @crat/web test && php integrations/moodle/probe/test_delivery.php && uv run --no-sync python tools/test_postgres.py --all",
+    "dev:api": "uv run --locked --all-packages python -m uvicorn crat_server.main:app --reload --reload-dir apps/server/src --reload-dir packages/contracts/src",
+    "dev:web": "corepack pnpm --filter @crat/web dev",
+    "check:python": "uv run --no-sync ruff format --check apps/server apps/runner packages tests tools && uv run --no-sync ruff check . && pyright && uv run --no-sync python -m pytest && uv build --all-packages --no-sources",
+    "check:web": "corepack pnpm --filter @crat/web check",
+    "check": "corepack pnpm run contracts:check && corepack pnpm run check:python && corepack pnpm run check:web"
+  },
+  "devDependencies": {
+    "openapi-typescript": "7.10.1",
+    "pyright": "^1.1.405"
+  }
+}

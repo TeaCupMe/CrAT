@@ -1,0 +1,19 @@
+# Пример согласованной возможности MVP. Формат вызова см. в docs/dsl-cases.md.
+schema_version: "1.0"
+kind: scenario
+metadata: {id: pwm_output, name: Измерение ШИМ на выходе PA6}
+target: {platform: stm32f103c8t6}
+limits: {timeout: 10s, max_operations: 50}
+defaults: {reset: before_test, startup_delay: 1s}
+tests:
+  - id: waveform
+    name: Запись установившегося сигнала
+    steps:
+      - gpio.capture.start: {pins: [PA6], sample_rate: 1MHz, handle: wave}
+      - delay: {duration: 10ms}
+      - gpio.capture.stop: {handle: wave, save_as: trace}
+metrics:
+  - id: pwm
+    source: {test: waveform, measurement: trace}
+    function: pwm_stats
+    args: {pin: PA6, window: 10ms, min_periods: 5}

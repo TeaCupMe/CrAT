@@ -1,0 +1,42 @@
+schema_version: "1.0"
+kind: hardware_profile
+id: bluepill_basic
+version: 1
+target: {platform: stm32f103c8t6}
+power_control: false
+recovery: reset_and_reconnect
+instruments:
+  host_gpio:
+    driver: rpi_gpio
+    model: Raspberry Pi 3 Model B
+    capabilities: [digital_input, digital_output, edge_detection]
+    idle: high_impedance
+  serial:
+    driver: usb_uart
+    model: CP2102
+    modes:
+      - {baudrate: 115200, data_bits: 8, parity: none, stop_bits: "1"}
+  probe: {driver: jlink, model: J-Link}
+connections:
+  SWD:
+    - {role: program, instrument: probe, swdio: PA13, swclk: PA14}
+  NRST:
+    - {role: reset, instrument: probe}
+  USART1:
+    - {role: uart, instrument: serial, dut_tx: PA9, dut_rx: PA10}
+  PA0:
+    - {role: drive, instrument: host_gpio, channel: BCM12}
+  PA1:
+    - {role: drive, instrument: host_gpio, channel: BCM16}
+  PA2:
+    - {role: drive, instrument: host_gpio, channel: BCM20}
+  PA3:
+    - {role: drive, instrument: host_gpio, channel: BCM21}
+  PA4:
+    - {role: observe, instrument: host_gpio, channel: BCM17}
+  PA5:
+    - {role: observe, instrument: host_gpio, channel: BCM27}
+  PA6:
+    - {role: observe, instrument: host_gpio, channel: BCM22}
+  PA7:
+    - {role: observe, instrument: host_gpio, channel: BCM23}

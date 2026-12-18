@@ -1,0 +1,90 @@
+{
+  "prepare": {
+    "schema_version": "1.0",
+    "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+    "command": {
+      "kind": "prepare",
+      "scenario": {
+        "id": "815cfe2e-0031-4036-ba2a-000000000002",
+        "version": 1,
+        "sha256": "ae24e3cb58de1494eb0e802c369677a97ea1a324a4a2aacf4e2a1ca3327b4243"
+      },
+      "scenario_bytes": 7653,
+      "profile": {
+        "id": "815cfe2e-0031-4036-ba2a-000000000006",
+        "version": 1,
+        "sha256": "2ea8c2aa84c71b24326c830c808212891b5c27578c4d587e932a6ab290509b38"
+      },
+      "profile_bytes": 1249,
+      "firmware_sha256": "3dc95e90a30f99eaac88bccfef9d00d7f339cc136bd9d54bbcbe84b09c9217ef",
+      "firmware_bytes": 7,
+      "bindings": [
+        {
+          "capability": "flash",
+          "endpoint": "SWD",
+          "instrument": "probe",
+          "channel": "SWD"
+        },
+        {
+          "capability": "reset",
+          "endpoint": "NRST",
+          "instrument": "probe",
+          "channel": "NRST"
+        },
+        {
+          "capability": "uart",
+          "endpoint": "USART1",
+          "instrument": "serial",
+          "channel": "USART1"
+        },
+        {
+          "capability": "edge_detection",
+          "endpoint": "PA5",
+          "instrument": "host_gpio",
+          "channel": "BCM27"
+        },
+        {
+          "capability": "digital_input",
+          "endpoint": "PA5",
+          "instrument": "host_gpio",
+          "channel": "BCM27"
+        }
+      ],
+      "max_result_bytes": 1048576
+    }
+  },
+  "prepared": {
+    "schema_version": "1.0",
+    "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+    "sequence": 1,
+    "event": {
+      "kind": "prepared"
+    }
+  },
+  "flash": {
+    "schema_version": "1.0",
+    "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+    "command": {
+      "kind": "flash",
+      "reply_to": 1,
+      "deadline_ns": 90000000000
+    }
+  },
+  "cancel": {
+    "schema_version": "1.0",
+    "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+    "command": {
+      "kind": "cancel",
+      "reason": "lease_expired"
+    }
+  },
+  "cancelled": {
+    "schema_version": "1.0",
+    "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+    "sequence": 2,
+    "event": {
+      "kind": "cancelled",
+      "reason": "lease_expired"
+    }
+  }
+}

@@ -1,0 +1,222 @@
+{
+  "schema_version": "1.0",
+  "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+  "hardware": {
+    "profile": {
+      "id": "815cfe2e-0031-4036-ba2a-000000000006",
+      "version": 1,
+      "sha256": "2ea8c2aa84c71b24326c830c808212891b5c27578c4d587e932a6ab290509b38"
+    },
+    "runner_version": "0.1.0",
+    "instruments": [
+      {
+        "instrument": "probe",
+        "driver": "virtual.jlink",
+        "driver_version": "0.1.0",
+        "firmware_version": null,
+        "channels": [
+          "SWD",
+          "NRST"
+        ]
+      },
+      {
+        "instrument": "serial",
+        "driver": "virtual.usb_uart",
+        "driver_version": "0.1.0",
+        "firmware_version": null,
+        "channels": [
+          "USART1"
+        ]
+      },
+      {
+        "instrument": "host_gpio",
+        "driver": "virtual.rpi_gpio",
+        "driver_version": "0.1.0",
+        "firmware_version": null,
+        "channels": [
+          "BCM27"
+        ]
+      }
+    ]
+  },
+  "objects": [
+    {
+      "object_id": "ecc37119-0030-5daa-84d0-7df6e5e59da0",
+      "size_bytes": 6776,
+      "sha256": "cae9b10be99cf25057cfe5d2312a2c4f770f49557f3dd19b19af98f836a6332b"
+    },
+    {
+      "object_id": "9615f004-d79c-514a-b596-0cee9ab81dab",
+      "size_bytes": 10,
+      "sha256": "527a770e874e1e606f6b06859c68a83a02d7cb7d94d54bb65aeb2467110a1bb1"
+    },
+    {
+      "object_id": "36c539ff-a8e8-5f83-8e54-5d488858e4e0",
+      "size_bytes": 18,
+      "sha256": "d7bc761867e3ebc60699629d31377ba429be8eadab1cb9ab6b4174218c19c0b5"
+    },
+    {
+      "object_id": "9b3dd70b-c0e4-5374-b691-cf73f8696d32",
+      "size_bytes": 10,
+      "sha256": "c4d8bf13f16683e802694269cbb4f501f5d5dff875bf951cfcc1efaf987c4d65"
+    },
+    {
+      "object_id": "5f411c4d-764a-5c8d-a569-8fa721afd52b",
+      "size_bytes": 28,
+      "sha256": "f50632e8d61f6a97896030a6461add52450463188afa4bf492a79c8caee6a27b"
+    }
+  ],
+  "measurements": [
+    {
+      "schema_version": "1.0",
+      "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+      "test": "initialization",
+      "iteration": 1,
+      "measurement": "@reading/1",
+      "loop_indices": [],
+      "source": {
+        "instrument": "serial",
+        "channel": "USART1"
+      },
+      "clock_id": "virtual.monotonic",
+      "start_ns": 1000000000,
+      "end_ns": 1000000000,
+      "quality": {
+        "complete": true,
+        "lost_events": 0,
+        "buffer_overflow": false,
+        "timing_uncertainty_ns": 0,
+        "warnings": []
+      },
+      "kind": "uart_stream",
+      "object_id": "9615f004-d79c-514a-b596-0cee9ab81dab",
+      "interface": "USART1",
+      "direction": "from_dut",
+      "baudrate": 115200,
+      "data_bits": 8,
+      "parity": "none",
+      "stop_bits": "1",
+      "timestamp_granularity": "byte",
+      "errors": []
+    },
+    {
+      "schema_version": "1.0",
+      "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+      "test": "initialization",
+      "iteration": 1,
+      "measurement": "boot.tx",
+      "loop_indices": [],
+      "source": {
+        "instrument": "serial",
+        "channel": "USART1"
+      },
+      "clock_id": "virtual.monotonic",
+      "start_ns": 1000000000,
+      "end_ns": 1000694445,
+      "quality": {
+        "complete": true,
+        "lost_events": null,
+        "buffer_overflow": null,
+        "timing_uncertainty_ns": 0,
+        "warnings": []
+      },
+      "kind": "uart_stream",
+      "object_id": "36c539ff-a8e8-5f83-8e54-5d488858e4e0",
+      "interface": "USART1",
+      "direction": "to_dut",
+      "baudrate": 115200,
+      "data_bits": 8,
+      "parity": "none",
+      "stop_bits": "1",
+      "timestamp_granularity": "operation",
+      "errors": []
+    },
+    {
+      "schema_version": "1.0",
+      "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+      "test": "initialization",
+      "iteration": 1,
+      "measurement": "boot.sample",
+      "loop_indices": [],
+      "source": {
+        "instrument": "host_gpio",
+        "channel": "BCM27"
+      },
+      "clock_id": "virtual.monotonic",
+      "start_ns": 1100694445,
+      "end_ns": 1100694445,
+      "quality": {
+        "complete": true,
+        "lost_events": null,
+        "buffer_overflow": null,
+        "timing_uncertainty_ns": 0,
+        "warnings": []
+      },
+      "kind": "scalar",
+      "value": false,
+      "unit": null
+    },
+    {
+      "schema_version": "1.0",
+      "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+      "test": "initialization",
+      "iteration": 1,
+      "measurement": "boot.trace",
+      "loop_indices": [],
+      "source": {
+        "instrument": "host_gpio",
+        "channel": "BCM27"
+      },
+      "clock_id": "virtual.monotonic",
+      "start_ns": 1000000000,
+      "end_ns": 1200694445,
+      "quality": {
+        "complete": true,
+        "lost_events": 0,
+        "buffer_overflow": false,
+        "timing_uncertainty_ns": 0,
+        "warnings": []
+      },
+      "object_id": "9b3dd70b-c0e4-5374-b691-cf73f8696d32",
+      "channels": [
+        "PA5"
+      ],
+      "kind": "digital_edges",
+      "initial_levels": [
+        false
+      ]
+    },
+    {
+      "schema_version": "1.0",
+      "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+      "test": "initialization",
+      "iteration": 1,
+      "measurement": "boot.reply",
+      "loop_indices": [],
+      "source": {
+        "instrument": "serial",
+        "channel": "USART1"
+      },
+      "clock_id": "virtual.monotonic",
+      "start_ns": 1000000000,
+      "end_ns": 1500694445,
+      "quality": {
+        "complete": false,
+        "lost_events": 3,
+        "buffer_overflow": true,
+        "timing_uncertainty_ns": 0,
+        "warnings": []
+      },
+      "kind": "uart_stream",
+      "object_id": "5f411c4d-764a-5c8d-a569-8fa721afd52b",
+      "interface": "USART1",
+      "direction": "from_dut",
+      "baudrate": 115200,
+      "data_bits": 8,
+      "parity": "none",
+      "stop_bits": "1",
+      "timestamp_granularity": "byte",
+      "errors": []
+    }
+  ]
+}

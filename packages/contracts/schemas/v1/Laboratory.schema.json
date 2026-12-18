@@ -1,0 +1,76 @@
+{
+  "$defs": {
+    "Permission": {
+      "enum": [
+        "read_attempts",
+        "grade",
+        "manage_benches",
+        "edit_scenarios",
+        "edit_rubrics",
+        "publish_checks",
+        "test_run",
+        "manage_members",
+        "download_firmware",
+        "read_logs"
+      ],
+      "type": "string"
+    },
+    "Role": {
+      "enum": [
+        "teacher",
+        "engineer",
+        "admin"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+    },
+    "name": {
+      "pattern": "\\S",
+      "title": "Name",
+      "type": "string"
+    },
+    "permissions": {
+      "items": {
+        "$ref": "#/$defs/Permission"
+      },
+      "title": "Permissions",
+      "type": "array"
+    },
+    "revision": {
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991,
+      "title": "Revision",
+      "type": "integer"
+    },
+    "roles": {
+      "items": {
+        "$ref": "#/$defs/Role"
+      },
+      "title": "Roles",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "id",
+    "name",
+    "revision",
+    "roles",
+    "permissions"
+  ],
+  "title": "Laboratory",
+  "type": "object"
+}

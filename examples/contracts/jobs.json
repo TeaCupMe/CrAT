@@ -1,0 +1,46 @@
+{
+  "claimed": {
+    "schema_version": "1.0",
+    "id": "815cfe2e-0031-4036-ba2a-000000000071",
+    "request": {
+      "schema_version": "1.0",
+      "payload": {
+        "kind": "evaluate",
+        "receipt": {
+          "schema_version": "1.0",
+          "run_id": "815cfe2e-0031-4036-ba2a-000000000011",
+          "manifest_sha256": "d46526c0cc902fc63440f97ec7907f13fe0cd15c047d1d7b617e47d23cd2b8aa",
+          "accepted_at": "2026-12-02T10:01:01Z"
+        },
+        "attempt_id": "815cfe2e-0031-4036-ba2a-000000000010",
+        "check_version_id": "815cfe2e-0031-4036-ba2a-000000000001",
+        "engine_version": "1.0.0"
+      }
+    },
+    "job_key": "evaluate:815cfe2e-0031-4036-ba2a-000000000011",
+    "status": "RUNNING",
+    "generation": 1,
+    "tries": 1,
+    "max_tries": 3,
+    "available_at": "2026-12-02T10:01:01Z",
+    "worker_id": "815cfe2e-0031-4036-ba2a-000000000072",
+    "token": "815cfe2e-0031-4036-ba2a-000000000073",
+    "expires_at": "2026-12-02T10:02:05Z",
+    "last_error": null
+  },
+  "delivery": {
+    "schema_version": "1.0",
+    "payload": {
+      "kind": "deliver_grade",
+      "attempt_id": "815cfe2e-0031-4036-ba2a-000000000010",
+      "revision": 1
+    }
+  },
+  "maintenance": {
+    "schema_version": "1.0",
+    "payload": {
+      "kind": "cleanup",
+      "slot": "2026-12-02T10:00:00Z"
+    }
+  }
+}

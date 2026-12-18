@@ -1,0 +1,168 @@
+{
+  "$defs": {
+    "BenchState": {
+      "enum": [
+        "INITIALIZING",
+        "SELF_TEST",
+        "READY",
+        "BUSY",
+        "RECOVERING",
+        "FAULTED"
+      ],
+      "type": "string"
+    },
+    "InstrumentHealth": {
+      "additionalProperties": false,
+      "properties": {
+        "channels": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": "Channels",
+          "type": "array"
+        },
+        "driver": {
+          "pattern": "\\S",
+          "title": "Driver",
+          "type": "string"
+        },
+        "driver_version": {
+          "pattern": "\\S",
+          "title": "Driver Version",
+          "type": "string"
+        },
+        "instrument": {
+          "pattern": "\\S",
+          "title": "Instrument",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "AVAILABLE",
+            "MISSING",
+            "AMBIGUOUS",
+            "FAILED"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "instrument",
+        "driver",
+        "driver_version",
+        "channels",
+        "status"
+      ],
+      "title": "InstrumentHealth",
+      "type": "object"
+    },
+    "Version": {
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
+      "type": "string"
+    },
+    "VersionRef": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "version": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "sha256"
+      ],
+      "title": "VersionRef",
+      "type": "object"
+    },
+    "Versions": {
+      "items": {
+        "$ref": "#/$defs/Version"
+      },
+      "minItems": 1,
+      "type": "array"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "instruments": {
+      "items": {
+        "$ref": "#/$defs/InstrumentHealth"
+      },
+      "title": "Instruments",
+      "type": "array"
+    },
+    "profile": {
+      "$ref": "#/$defs/VersionRef"
+    },
+    "run_id": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Run Id"
+    },
+    "runner_version": {
+      "pattern": "\\S",
+      "title": "Runner Version",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "self_test": {
+      "enum": [
+        "PENDING",
+        "PASSED",
+        "FAILED"
+      ],
+      "title": "Self Test",
+      "type": "string"
+    },
+    "state": {
+      "$ref": "#/$defs/BenchState"
+    },
+    "supported_protocols": {
+      "$ref": "#/$defs/Versions"
+    },
+    "supported_schemas": {
+      "$ref": "#/$defs/Versions"
+    }
+  },
+  "required": [
+    "schema_version",
+    "runner_version",
+    "supported_schemas",
+    "supported_protocols",
+    "profile",
+    "state",
+    "instruments",
+    "self_test"
+  ],
+  "title": "Heartbeat",
+  "type": "object"
+}

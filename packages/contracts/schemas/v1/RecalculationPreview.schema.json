@@ -1,0 +1,140 @@
+{
+  "$defs": {
+    "Grade": {
+      "additionalProperties": false,
+      "properties": {
+        "scale": {
+          "$ref": "#/$defs/GradeScale"
+        },
+        "value": {
+          "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "scale"
+      ],
+      "title": "Grade",
+      "type": "object"
+    },
+    "GradeScale": {
+      "additionalProperties": false,
+      "properties": {
+        "maximum": {
+          "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+          "title": "Maximum",
+          "type": "string"
+        }
+      },
+      "required": [
+        "maximum"
+      ],
+      "title": "GradeScale",
+      "type": "object"
+    },
+    "PreviewRow": {
+      "additionalProperties": false,
+      "properties": {
+        "attempt_id": {
+          "format": "uuid",
+          "title": "Attempt Id",
+          "type": "string"
+        },
+        "evaluation_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Evaluation Id"
+        },
+        "excluded": {
+          "anyOf": [
+            {
+              "enum": [
+                "insufficient_data",
+                "manual_override"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Excluded"
+        },
+        "expected_revision": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Expected Revision",
+          "type": "integer"
+        },
+        "previous": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Grade"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "proposed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Grade"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "attempt_id",
+        "expected_revision",
+        "previous",
+        "proposed",
+        "evaluation_id",
+        "excluded"
+      ],
+      "title": "PreviewRow",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "operation_id": {
+      "format": "uuid",
+      "title": "Operation Id",
+      "type": "string"
+    },
+    "rows": {
+      "items": {
+        "$ref": "#/$defs/PreviewRow"
+      },
+      "minItems": 1,
+      "title": "Rows",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "operation_id",
+    "rows"
+  ],
+  "title": "RecalculationPreview",
+  "type": "object"
+}

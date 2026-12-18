@@ -1,0 +1,150 @@
+{
+  "$defs": {
+    "AttemptAddress": {
+      "additionalProperties": false,
+      "properties": {
+        "assignment_id": {
+          "pattern": "\\S",
+          "title": "Assignment Id",
+          "type": "string"
+        },
+        "attempt_number": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Attempt Number",
+          "type": "integer"
+        },
+        "course_id": {
+          "pattern": "\\S",
+          "title": "Course Id",
+          "type": "string"
+        },
+        "external_attempt_id": {
+          "pattern": "\\S",
+          "title": "External Attempt Id",
+          "type": "string"
+        },
+        "student_id": {
+          "pattern": "\\S",
+          "title": "Student Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "course_id",
+        "assignment_id",
+        "student_id",
+        "external_attempt_id",
+        "attempt_number"
+      ],
+      "title": "AttemptAddress",
+      "type": "object"
+    },
+    "Grade": {
+      "additionalProperties": false,
+      "properties": {
+        "scale": {
+          "$ref": "#/$defs/GradeScale"
+        },
+        "value": {
+          "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "scale"
+      ],
+      "title": "Grade",
+      "type": "object"
+    },
+    "GradeRevision": {
+      "additionalProperties": false,
+      "properties": {
+        "revision": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "title": "Revision",
+          "type": "integer"
+        },
+        "scale": {
+          "$ref": "#/$defs/GradeScale"
+        },
+        "value": {
+          "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "scale",
+        "revision"
+      ],
+      "title": "GradeRevision",
+      "type": "object"
+    },
+    "GradeScale": {
+      "additionalProperties": false,
+      "properties": {
+        "maximum": {
+          "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+          "title": "Maximum",
+          "type": "string"
+        }
+      },
+      "required": [
+        "maximum"
+      ],
+      "title": "GradeScale",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "address": {
+      "$ref": "#/$defs/AttemptAddress"
+    },
+    "current_scale": {
+      "$ref": "#/$defs/GradeScale"
+    },
+    "grade": {
+      "$ref": "#/$defs/GradeRevision"
+    },
+    "observed": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Grade"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "reason": {
+      "enum": [
+        "manual_change",
+        "scale_changed"
+      ],
+      "title": "Reason",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "address",
+    "grade",
+    "reason",
+    "current_scale",
+    "observed"
+  ],
+  "title": "GradeConflict",
+  "type": "object"
+}

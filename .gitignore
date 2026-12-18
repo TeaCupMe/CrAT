@@ -1,0 +1,38 @@
+# Local tooling and credentials
+.cache/
+.venv/
+.env
+.env.*
+!.env.example
+*.local
+*.log
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node, builds and test output
+node_modules/
+.pnpm-store/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+playwright-report/
+test-results/
+
+# Local state
+/.local/
+*.sqlite*
+*.db
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

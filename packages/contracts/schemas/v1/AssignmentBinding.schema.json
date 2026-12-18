@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "assignment_id": {
+      "pattern": "\\S",
+      "title": "Assignment Id",
+      "type": "string"
+    },
+    "check_version_id": {
+      "format": "uuid",
+      "title": "Check Version Id",
+      "type": "string"
+    },
+    "course_id": {
+      "pattern": "\\S",
+      "title": "Course Id",
+      "type": "string"
+    },
+    "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "course_id",
+    "assignment_id",
+    "id",
+    "check_version_id"
+  ],
+  "title": "AssignmentBinding",
+  "type": "object"
+}
