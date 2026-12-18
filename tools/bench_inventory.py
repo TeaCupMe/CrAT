@@ -1,8 +1,10 @@
-"""Passive BluePill Basic inventory. No device nodes are opened."""
+"""Passive BluePill Basic inventory. Never requests or drives GPIO lines."""
 
 import argparse
+import errno
 import json
 import re
+import struct
 import sys
 from pathlib import Path
 from typing import TypedDict
@@ -24,7 +26,32 @@ def read(path: Path) -> str:
         return ""
 
 
-def inventory(root: Path, *, host_only: bool = False) -> dict[str, object]:
+def chip_info(device: Path) -> dict[str, str | int]:
+    """Linux ARM/arm64 and x86: _IOR(0xB4, 0x01, struct gpiochip_info)."""
+    if sys.platform != "linux":
+        return {"error": "unsupported_os"}
+    import fcntl
+
+    try:
+        if device.is_symlink() or not device.is_char_device():
+            return {"error": "not_gpio_device"}
+        with device.open("rb", buffering=0) as chip:
+            raw = fcntl.ioctl(chip.fileno(), 0x8044B401, bytes(68))
+    except OSError as exc:
+        return {"error": errno.errorcode.get(exc.errno or 0, "io_error")}
+    return decode_chip(raw)
+
+
+def decode_chip(raw: bytes) -> dict[str, str | int]:
+    name, label, lines = struct.unpack("=32s32sI", raw)
+    return {
+        "name": name.partition(b"\0")[0].decode("utf8", "replace"),
+        "label": label.partition(b"\0")[0].decode("utf8", "replace"),
+        "lines": lines,
+    }
+
+
+def inventory(root: Path, *, host_only: bool = False, gpio_info: bool = False) -> dict[str, object]:
     model = read(root / "proc/device-tree/model")
     os_info = dict(
         line.split("=", 1) for line in read(root / "etc/os-release").splitlines() if "=" in line
@@ -37,7 +64,12 @@ def inventory(root: Path, *, host_only: bool = False) -> dict[str, object]:
     if (os_id, version) != ("ubuntu", "24.04"):
         problems.append("host_os")
 
-    gpio = sorted(p.name for p in (root / "dev").glob("gpiochip[0-9]*"))
+    gpio = sorted(
+        p.name for p in (root / "dev").glob("gpiochip*") if re.fullmatch(r"gpiochip[0-9]+", p.name)
+    )
+    chips = {name: chip_info(root / "dev" / name) for name in gpio} if gpio_info else {}
+    if any("error" in info for info in chips.values()):
+        problems.append("gpio_info_unavailable")
     if not gpio:
         problems.append("gpio_missing")
     devices: dict[str, list[Device]] = {"probe": [], "serial": []}
@@ -90,8 +122,11 @@ def inventory(root: Path, *, host_only: bool = False) -> dict[str, object]:
         "gpio": gpio,
         "usb_candidates": devices,
         "other_usb": other,
+        "gpio_info": chips,
         "gpio_labels": {
-            name: read(root / "sys/bus/gpio/devices" / name / "label") for name in gpio
+            name: (chips[name].get("label") if name in chips else None)
+            or read(root / "sys/bus/gpio/devices" / name / "label")
+            for name in gpio
         },
         "problems": problems,
         "admission": "requires_engineer",
@@ -101,7 +136,13 @@ def inventory(root: Path, *, host_only: bool = False) -> dict[str, object]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host-only", action="store_true", help="Check host without adapters")
-    result = inventory(Path("/"), host_only=parser.parse_args().host_only)
+    parser.add_argument(
+        "--gpio-info",
+        action="store_true",
+        help="Open GPIO chips read-only to query labels and line counts",
+    )
+    args = parser.parse_args()
+    result = inventory(Path("/"), host_only=args.host_only, gpio_info=args.gpio_info)
     print(json.dumps(result, indent=2))
     return 1 if result["problems"] else 0
 

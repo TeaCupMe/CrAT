@@ -1,6 +1,8 @@
+import struct
 from pathlib import Path
+from unittest.mock import patch
 
-from tools.bench_inventory import inventory
+from tools.bench_inventory import decode_chip, inventory
 
 
 def put(root: Path, path: str, text: str = "") -> None:
@@ -84,3 +86,20 @@ def test_other_usb_does_not_supply_admission_or_expose_serial(tmp_path: Path):
     ]
     assert "private" not in str(report)
     assert report["usb_candidates"] == {"probe": [], "serial": []}
+
+
+def test_optional_chip_info(tmp_path: Path):
+    put(tmp_path, "dev/gpiochip0")
+    put(tmp_path, "dev/gpiochip1")
+    data = struct.pack("=32s32sI", b"gpiochip0", b"controller\0padding", 54)
+    info = decode_chip(data)
+    assert info == {"name": "gpiochip0", "label": "controller", "lines": 54}
+    with patch("tools.bench_inventory.chip_info", side_effect=[info, {"error": "EACCES"}]) as read:
+        assert inventory(tmp_path)["gpio_info"] == {}
+        read.assert_not_called()
+        report = inventory(tmp_path, host_only=True, gpio_info=True)
+        assert read.call_count == 2
+    assert report["gpio_info"] == {"gpiochip0": info, "gpiochip1": {"error": "EACCES"}}
+    assert report["gpio_labels"] == {"gpiochip0": "controller", "gpiochip1": ""}
+    assert "gpio_info_unavailable" in str(report["problems"])
+    assert report["admission"] == "requires_engineer"
