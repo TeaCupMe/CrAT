@@ -1,6 +1,5 @@
-FROM ghcr.io/astral-sh/uv:0.12.23 AS uv
 FROM python:3.12-slim-bookworm
-COPY --from=uv /uv /usr/local/bin/uv
+RUN python -m pip install --no-cache-dir --only-binary=:all: --no-deps uv==0.12.23
 ENV UV_PYTHON_DOWNLOADS=never UV_NO_CACHE=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
