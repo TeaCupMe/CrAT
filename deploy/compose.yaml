@@ -1,6 +1,6 @@
 name: crat-home
 x-db: &db
-  image: postgres:17-bookworm
+  image: postgres:17-bookworm@sha256:d37cf83f425854e3332fe14def56d7f1562ee512fe7b7888b9754e3b62d32a85
   restart: unless-stopped
   healthcheck:
     test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
@@ -11,6 +11,7 @@ x-db: &db
 x-api: &api
   image: crat-home-api:local
   environment:
+    CRAT_CURSOR_KEY: ${CRAT_CURSOR_KEY:-}
     CRAT_DATABASE_URL: postgresql+psycopg://crat:${CRAT_PASSWORD:?missing}@crat-db:5432/crat
   networks: [crat]
 

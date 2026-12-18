@@ -1,4 +1,4 @@
-FROM composer:2 AS source
+FROM composer:2@sha256:d301f89c4b4af25be5c735b80cac42e3caaa06c638006b10fa81ab39c4d92646 AS source
 WORKDIR /app
 ARG MOODLE_COMMIT=07e0b772dd712500fb508b6c0515da33f323b1f6
 RUN curl -fsSL --retry 3 "https://codeload.github.com/moodle/moodle/tar.gz/${MOODLE_COMMIT}" -o /tmp/moodle.tar.gz \
@@ -7,7 +7,7 @@ RUN curl -fsSL --retry 3 "https://codeload.github.com/moodle/moodle/tar.gz/${MOO
     && rm /tmp/moodle.tar.gz
 RUN composer install --no-dev --no-scripts --no-plugins --no-interaction --prefer-dist --ignore-platform-req='ext-*'
 
-FROM php:8.4-apache-bookworm
+FROM php:8.4-apache-bookworm@sha256:72f974692444088364ed5a3e0ee089cfffa2fa710874ced3188a7719ca40c6bd
 WORKDIR /var/www/html
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libfreetype6-dev libicu-dev libjpeg62-turbo-dev libpng-dev libpq-dev libxml2-dev libzip-dev \
