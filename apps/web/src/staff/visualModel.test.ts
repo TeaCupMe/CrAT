@@ -1,3 +1,4 @@
+import control from "../../../../examples/scenarios/loop_control.yaml?raw";
 import { describe, it, expect } from "vitest";
 import sample from "../../../../examples/scenarios/uart_gpio_control.yaml?raw";
 import { parseSource, appendBlock, replaceField, choices } from "./visualModel";
@@ -33,4 +34,19 @@ describe("DSL 1.0", () => {
     for (const invalid of ["tests: [", sample + "\nkind: scenario", sample.replace("30s", "&time 30s"), sample.replace("uart.flush", "uart.unknown")])
       expect(() => parseSource(invalid)).toThrow();
   });
+});
+
+it("round-trips the runner's nested L1 scenario, including test conditions and comments", () => {
+  const text = control.replace("count: 2", "count: 2 # два запроса");
+  const { groups } = parseSource(text);
+  const loop = groups.find(g => g.title.startsWith("Состояние при включении"))!.blocks[0]!;
+  expect(loop.op).toBe("repeat");
+  const condition = loop.children[0]!.blocks[1]!;
+  expect(condition.children.map(c => c.title)).toEqual(["Если да", "Иначе"]);
+  const reason = condition.children[1]!.blocks[0]!.fields[0]!;
+  const updated = replaceField(text, reason, "Первый ответ неверен");
+  expect(updated).toBe(text.replace("Неверный ответ", '"Первый ответ неверен"'));
+  expect(parseSource(updated).data).toEqual(
+    parseSource(text.replace("Неверный ответ", "Первый ответ неверен")).data,
+  );
 });
