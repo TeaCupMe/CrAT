@@ -96,9 +96,6 @@
     border-top: 1px solid var(--line);
     margin: 22px 0;
   }
-  b,
-  strong {
-  }
   .between,
   .actions,
   .brand,
@@ -559,6 +556,9 @@
     margin: 20px 0;
   }
   @media (max-width: 1180px) {
+    .sidebar .crat-logo img {
+      height: 36px;
+    }
     .shell {
       grid-template-columns: 212px minmax(0, 1fr);
     }
