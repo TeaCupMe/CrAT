@@ -2,7 +2,8 @@ import { lazy, Suspense } from "react";
 import { useRef, useState } from "react";
 import { StaffError, type Schema } from "./client";
 import type { createStaffMock } from "./mock";
-import { key, Notice, useData, v, type ScreenProps } from "./ui";
+import { createDraftCommands, normalizeYaml } from "./draftCommands";
+import { Notice, useData, v, type ScreenProps } from "./ui";
 
 type Props = ScreenProps & {
   demo: Pick<ReturnType<typeof createStaffMock>, "sample" | "concurrentEdit" | "setEditable">;
@@ -31,25 +32,26 @@ export function Editor({ api, lab, demo }: Props) {
 const filename = "uart_gpio_control.yaml";
 function download(text: string) {
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([text], { type: "application/yaml;charset=utf-8" }));
+  link.href = URL.createObjectURL(new Blob([normalizeYaml(text)], { type: "application/yaml;charset=utf-8" }));
   link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
-  const [draft, update] = useState(initial);
-  const [text, type] = useState(initial.source_yaml);
-  const [message, set] = useState("");
-  const [stale, mark] = useState(false);
-  const [remote, compare] = useState<Draft>();
-  const [forbidden, deny] = useState(!initial.editable);
-  const [valid, allow] = useState(false);
-  const [comment, describe] = useState("");
-  const [diagnostics, show] = useState<Schema["Diagnostic"][]>([]);
-  const [busy, lock] = useState(false);
-  const [version, preview] = useState<Schema["PublishedContent"]>();
-  const [visual, mode] = useState(false);
+  const [draft, setDraft] = useState(initial);
+  const [command] = useState(() => createDraftCommands(api));
+  const [text, setText] = useState(initial.source_yaml);
+  const [message, setMessage] = useState("");
+  const [stale, setStale] = useState(false);
+  const [remote, setRemote] = useState<Draft>();
+  const [forbidden, setForbidden] = useState(!initial.editable);
+  const [valid, setValid] = useState(false);
+  const [comment, setComment] = useState("");
+  const [diagnostics, setDiagnostics] = useState<Schema["Diagnostic"][]>([]);
+  const [busy, setBusy] = useState(false);
+  const [version, setVersion] = useState<Schema["PublishedContent"]>();
+  const [visual, setVisual] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const path = { id: draft.item_id };
@@ -67,99 +69,95 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
   }, [draft.item_id, draft.published?.id]);
 
   function edit(s: string) {
-    type(s);
-    allow(false);
-    show([]);
-    set("");
+    setText(s);
+    setValid(false);
+    setDiagnostics([]);
+    setMessage("");
   }
   function resolve(current: Draft, keep: boolean) {
-    update(current);
+    setDraft(current);
     edit(keep ? text : current.source_yaml);
-    compare(undefined);
-    mark(false);
-    deny(!current.editable);
+    setRemote(undefined);
+    setStale(false);
+    setForbidden(!current.editable);
     if (keep)
-      set("Ваш текст в редакторе. Для записи поверх r" + current.revision + " сохраните его.");
+      setMessage("Ваш текст в редакторе. Для записи поверх r" + current.revision + " сохраните его.");
   }
   async function run(action: () => Promise<void>) {
-    lock(true);
-    set("");
+    setBusy(true);
+    setMessage("");
     try {
       await action();
     } catch (e) {
-      allow(false);
-      set((e as Error).message);
-      if (e instanceof StaffError && e.problem.code === "forbidden") deny(true);
+      setValid(false);
+      setMessage((e as Error).message);
+      if (e instanceof StaffError && e.problem.code === "forbidden") setForbidden(true);
       if (e instanceof StaffError && e.problem.code === "revision_conflict") {
-        mark(true);
-        compare(undefined);
+        setStale(true);
+        setRemote(undefined);
         try {
-          compare(await api("getDraft", { path }));
+          setRemote(await api("getDraft", { path }));
         } catch (readError) {
-          set((readError as Error).message);
+          setMessage((readError as Error).message);
         }
       }
     } finally {
-      lock(false);
+      setBusy(false);
     }
   }
   async function check() {
     const saved = dirty
-      ? await api("saveDraft", {
+      ? await command("saveDraft", {
           path,
-          key: key(),
           body: { schema_version: v, expected_revision: draft.revision, source_yaml: text },
         })
       : draft;
-    update(saved);
-    const result = await api("validateDraft", {
+    setDraft(saved);
+    const result = await command("validateDraft", {
       path,
-      key: key(),
       body: { schema_version: v, expected_revision: saved.revision },
     });
     if (result.revision !== saved.revision) throw new Error("Проверена другая ревизия черновика.");
-    show(result.diagnostics);
+    setDiagnostics(result.diagnostics);
     const ok = !result.diagnostics.some((item) => item.severity === "error");
-    allow(ok);
-    if (ok) set("Ошибок нет. Совместимых стендов — " + result.compatible_benches.length + ".");
+    setValid(ok);
+    if (ok) setMessage("Ошибок нет. Совместимых стендов — " + result.compatible_benches.length + ".");
   }
   async function publish() {
-    const published = await api("publishDraft", {
+    const published = await command("publishDraft", {
       path,
-      key: key(),
       body: { schema_version: v, expected_revision: draft.revision, comment },
     });
-    update({ ...draft, published: published.reference });
-    preview(published);
-    describe("");
-    allow(false);
-    set(
+    setDraft({ ...draft, published: published.reference });
+    setVersion(published);
+    setComment("");
+    setValid(false);
+    setMessage(
       "Опубликована версия " + published.reference.version + ". Привязка в Moodle не изменилась.",
     );
   }
   async function restore() {
     if (!version || dirty) return;
-    const restored = await api("restoreDraft", {
+    const restored = await command("restoreDraft", {
       path: { id: version.reference.id },
-      key: key(),
       body: { schema_version: v, expected_revision: draft.revision },
     });
     resolve(restored, false);
-    set(
+    setMessage(
       "В черновик r" + restored.revision + " загружена версия " + version.reference.version + ".",
     );
   }
-  function locate(diagnostic: Schema["Diagnostic"]) {
+  function locate(line: number, column?: number) {
     const area = editor.current;
     if (!area) return;
     const lines = area.value.split("\n");
-    const line = lines[diagnostic.line - 1] ?? "";
-    const offset = [...line].slice(0, diagnostic.column - 1).join("").length;
-    const pos = lines.slice(0, diagnostic.line - 1).reduce((a, l) => a + l.length + 1, 0) + offset;
-    const token = line.slice(offset).match(/^[\w.-]+/)?.[0];
+    const content = lines[line - 1] ?? "";
+    const offset = column ? [...content].slice(0, column - 1).join("").length : 0;
+    const start = lines.slice(0, line - 1).reduce((n, s) => n + s.length + 1, 0) + offset;
+    const length = column ? (content.slice(offset).match(/^[\w.-]+/)?.[0]?.length ?? 1) : content.length;
     area.focus();
-    area.setSelectionRange(pos, pos + (token?.length ?? 1));
-    area.scrollTop = Math.max(0, diagnostic.line - 4) * 22;
+    area.setSelectionRange(start, start + length);
+    area.scrollTop = Math.max(0, line - 4) * 22;
   }
   return (
     <>
@@ -176,23 +174,15 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
         </button>
       </div>
       <div className="actions">
-        <button aria-pressed={!visual} onClick={() => mode(false)}>YAML</button>
-        <button aria-pressed={visual} disabled={blocked} onClick={() => mode(true)}>Блоки</button>
+        <button aria-pressed={!visual} onClick={() => setVisual(false)}>YAML</button>
+        <button aria-pressed={visual} disabled={blocked} onClick={() => setVisual(true)}>Блоки</button>
         {visual && <button onClick={() => download(text)}>Экспорт YAML</button>}
       </div>
       {visual && !blocked ? (
         <Suspense fallback={<p>Загружаем редактор…</p>}>
           <VisualEditor source={text} edit={edit} jump={line => {
-            mode(false);
-            requestAnimationFrame(() => {
-              const area = editor.current;
-              if (!area) return;
-              const lines = area.value.split("\n");
-              const start = lines.slice(0, line - 1).reduce((n, s) => n + s.length + 1, 0);
-              area.focus();
-              area.setSelectionRange(start, start + (lines[line - 1]?.length ?? 0));
-              area.scrollTop = Math.max(0, line - 4) * 22;
-            });
+            setVisual(false);
+            requestAnimationFrame(() => locate(line));
           }} />
         </Suspense>
       ) : <div className="split">
@@ -207,7 +197,7 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
             spellCheck={false}
             value={text}
             readOnly={busy}
-            onChange={(e) => edit(text.includes("\r\n") ? e.target.value.replace(/\n/g, "\r\n") : e.target.value)}
+            onChange={(e) => edit(e.target.value)}
           />
           <div className="actions">
             <button className="primary" disabled={blocked} onClick={() => run(check)}>
@@ -226,8 +216,8 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
                 void run(async () => {
                   const bytes = await source.arrayBuffer();
                   const yaml = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-                  edit(yaml);
-                  set("Файл загружен в редактор. Сохраните его для проверки.");
+                  edit(normalizeYaml(yaml));
+                  setMessage("Файл загружен в редактор. Сохраните его для проверки.");
                 });
               }}
             />
@@ -253,7 +243,7 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
                 Строка {d.line} · Столбец {d.column}
               </b>
               <p>{d.message}</p>
-              <button onClick={() => locate(d)}>К месту ошибки</button>
+              <button onClick={() => locate(d.line, d.column)}>К месту ошибки</button>
             </div>
           ))}
           {forbidden && (
@@ -282,7 +272,7 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
               ) : (
                 <button
                   disabled={busy}
-                  onClick={() => run(async () => compare(await api("getDraft", { path })))}
+                  onClick={() => run(async () => setRemote(await api("getDraft", { path })))}
                 >
                   Повторить загрузку
                 </button>
@@ -296,7 +286,7 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
                 aria-label="Комментарий к публикации"
                 placeholder="Комментарий к публикации"
                 value={comment}
-                onChange={(e) => describe(e.target.value)}
+                onChange={(e) => setComment(e.target.value)}
               />
             </label>
           )}
@@ -317,8 +307,8 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
               value={version?.reference.id ?? ""}
               onChange={(e) => {
                 const id = e.target.value;
-                if (!id) return preview(undefined);
-                void run(async () => preview(await api("getVersion", { path: { id } })));
+                if (!id) return setVersion(undefined);
+                void run(async () => setVersion(await api("getVersion", { path: { id } })));
               }}
             >
               <option value="">Выберите версию</option>
@@ -349,7 +339,7 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
               disabled={blocked}
               onClick={() => {
                 demo.concurrentEdit();
-                set("Вторая вкладка сохранила изменения.");
+                setMessage("Вторая вкладка сохранила изменения.");
               }}
             >
               Изменить в другой вкладке
@@ -358,8 +348,8 @@ function DraftEditor({ api, demo, initial }: Props & { initial: Draft }) {
               disabled={busy || stale}
               onClick={() => {
                 demo.setEditable(forbidden);
-                if (forbidden) deny(false);
-                set(forbidden ? "Доступ восстановлен." : "Доступ изменён. Попробуйте сохранить.");
+                if (forbidden) setForbidden(false);
+                setMessage(forbidden ? "Доступ восстановлен." : "Доступ изменён. Попробуйте сохранить.");
               }}
             >
               {forbidden ? "Вернуть доступ" : "Отозвать доступ к записи"}

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createDraftCommands, normalizeYaml } from "./draftCommands";
 import { createStaffClient } from "./client";
 import { createStaffMock, schema as schema_version } from "./mock";
 
@@ -118,5 +119,59 @@ describe("D1 scenario workflow on K5", () => {
     expect(current.revision).toBe(draft.revision + 1);
     expect(current.source_yaml).toContain("Изменено в другой вкладке");
     expect((await api("listVersions", { path })).items).toEqual([draft.published]);
+  });
+});
+
+
+describe("Review regressions for the scenario editor", () => {
+  it("accepts a Windows copy of the reference and exports LF", async () => {
+    const { api, path, revision, draft } = await login();
+    const windows = draft.source_yaml.replace(/\n/g, "\r\n");
+    expect(normalizeYaml(windows)).toEqual(draft.source_yaml);
+    const command = createDraftCommands(api);
+    const saved = await command("saveDraft", { path, body: { ...revision, source_yaml: windows } });
+    const body = { schema_version, expected_revision: saved.revision };
+    expect((await command("validateDraft", { path, body })).diagnostics).toEqual([]);
+    expect((await command("publishDraft", { path, body: { ...body, comment: "LF" } })).reference).toBeDefined();
+  });
+
+  it("keeps a lost publication key across revalidation, then retires it", async () => {
+    const { mock, path, revision } = await login();
+    const keys: string[] = [];
+    const api = createStaffClient(async (url, init) => {
+      const response = await mock.send(url, init);
+      if (String(init?.body).includes("retry-test")) {
+        keys.push(new Headers(init?.headers).get("Idempotency-Key")!);
+        if (keys.length === 1) throw Error("lost reply");
+      }
+      return response;
+    });
+    await api("getSession", {});
+    const command = createDraftCommands(api);
+    const input = { path, body: { ...revision, comment: "retry-test" } };
+    const before = (await api("listVersions", { path })).items.length;
+    await expect(command("publishDraft", input)).rejects.toThrow("lost reply");
+    await command("validateDraft", { path, body: revision });
+    await command("publishDraft", input);
+    expect(keys[1]).toBe(keys[0]);
+    expect((await api("listVersions", { path })).items).toHaveLength(before + 1);
+    await command("publishDraft", input);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it.each([401, 403])("refreshes session after HTTP %i without replaying a write", async status => {
+    const { mock, path, revision } = await login();
+    const methods: string[] = [];
+    const api = createStaffClient(async (url, init) => {
+      methods.push(init!.method!);
+      if (methods.length === 2)
+        return Response.json({ code: status === 401 ? "unauthenticated" : "csrf_failed" }, { status });
+      return mock.send(url, init);
+    });
+    await api("getSession", {});
+    const command = createDraftCommands(api);
+    await expect(command("validateDraft", { path, body: revision })).rejects.toMatchObject({ status });
+    expect(methods).toEqual(["GET", "POST", "GET"]);
+    await command("validateDraft", { path, body: revision });
   });
 });

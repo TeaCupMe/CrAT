@@ -1,3 +1,4 @@
+import { normalizeYaml } from "./draftCommands";
 import sample from "../../../../examples/contracts/staff.json";
 import type { Schema } from "./client";
 import { staffRoutes } from "../generated/staffRoutes";
@@ -187,7 +188,7 @@ export function createStaffMock() {
             return failure(401, "unauthenticated", "Неверный демонстрационный логин");
           session.user = action === "loginStaff" ? actor : null;
           session.csrf_token = crypto.randomUUID();
-          receipts.clear();
+          // This demo has one actor. Like the API, keep receipts across session renewal.
           return ok(session);
         case "listLaboratories":
           return ok(page(labs));
@@ -293,7 +294,7 @@ export function createStaffMock() {
           // Controlled U1 example, full DSL diagnostics are provided by C4 in D1.
           const lines = draft.source_yaml.split("\n");
           const bad = lines.findIndex((l) => l.includes("PA99"));
-          const valid = draft.source_yaml.trimEnd() === fixture.draft.source_yaml.trimEnd();
+          const valid = normalizeYaml(draft.source_yaml).trimEnd() === normalizeYaml(fixture.draft.source_yaml).trimEnd();
           if (action === "validateDraft")
             return ok({
               schema_version: schema,
