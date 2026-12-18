@@ -61,6 +61,9 @@ export function createStaffClient(send: typeof fetch = fetch) {
       Accept: binary ? "application/octet-stream, application/json" : "application/json",
     });
     if (route.method !== "GET") {
+      // A refresh may itself have failed while offline. A new manual command
+      // can recover the session without retrying the previous write.
+      if (!csrf && epoch > 0 && input.key) await request("getSession", {});
       if (!csrf || !input.key) throw new Error("Сначала получите сеанс и ключ команды");
       headers.set("X-CSRF-Token", csrf);
       headers.set("Idempotency-Key", input.key);

@@ -180,6 +180,24 @@ describe("Review regressions for the scenario editor", () => {
     expect(saved.source_yaml).toBe("edited");
   });
 
+  it("recovers on manual save if the automatic session refresh was offline", async () => {
+    const { mock, path, revision } = await login();
+    const methods: string[] = [];
+    const api = createStaffClient(async (url, init) => {
+      methods.push(init!.method!);
+      if (methods.length === 2) return Response.json({ code: "unauthenticated" }, { status: 401 });
+      if (methods.length === 3) throw Error("offline");
+      return mock.send(url, init);
+    });
+    await api("getSession", {});
+    await expect(api("getDraft", { path })).rejects.toThrow("offline");
+    const saved = await createDraftCommands(api)("saveDraft", {
+      path, body: { ...revision, source_yaml: "local edits" },
+    });
+    expect(saved.source_yaml).toBe("local edits");
+    expect(methods).toEqual(["GET", "GET", "GET", "GET", "PUT"]);
+  });
+
   it.each([401, 403])("refreshes session after HTTP %i without replaying a write", async status => {
     const { mock, path, revision } = await login();
     const methods: string[] = [];
