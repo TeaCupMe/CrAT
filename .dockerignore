@@ -29,3 +29,9 @@
 !deploy/crat.conf
 **/__pycache__
 **/*.pyc
+**/node_modules
+**/dist
+**/.venv
+**/.cache
+**/.env
+**/.env.*
