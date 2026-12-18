@@ -97,6 +97,29 @@ export function StaffSession() {
                 <section className="card box" key={lab.id}>
                   <h2>{lab.name}</h2>
                   <p>{lab.roles.map((role) => roles[role]).join(" · ")}</p>
+                  {lab.permissions.includes("manage_members") && (
+                    <button
+                      aria-expanded={view.members?.lab === lab.id}
+                      onClick={() => view.members?.lab === lab.id
+                        ? show({ ...view, members: undefined })
+                        : load({ membersOf: lab.id })}
+                    >
+                      {view.members?.lab === lab.id ? "Скрыть участников" : "Показать участников"}
+                    </button>
+                  )}
+                  {view.members?.lab === lab.id && (
+                    <div className="lab-members">
+                      <h3>Участники · {view.members.items.length}</h3>
+                      <ul>
+                        {view.members.items.map((member) => (
+                          <li key={member.staff_id}>
+                            <strong>{member.name}</strong>
+                            <span>{member.roles.map((role) => roles[role]).join(" · ")}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </section>
               ))}
             </div>

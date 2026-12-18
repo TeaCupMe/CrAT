@@ -75,3 +75,52 @@ describe("S1 live session flow", () => {
     expect(result.warning).toContain("Сеанс изменился");
   });
 });
+
+describe("S1 laboratory directory", () => {
+  const first = { staff_id: crypto.randomUUID(), name: "Елена", roles: ["admin"] };
+  const second = { staff_id: crypto.randomUUID(), name: "Мария", roles: ["engineer", "teacher"] };
+
+  async function directory(last: () => Response) {
+    const mock = createStaffMock();
+    const requests: string[] = [];
+    const api = createStaffClient(async (url, init) => {
+      if (!String(url).includes("/members")) return mock.send(url, init);
+      requests.push(String(url));
+      expect(init?.method).toBe("GET");
+      return requests.length === 1
+        ? Response.json({ items: [first], next_cursor: "opaque/+" })
+        : last();
+    });
+    const { labs, members } = await readStaff(api, signal);
+    expect(members).toBeUndefined();
+    const admin = labs.find(l => l.permissions.includes("manage_members"))!;
+    const other = labs.find(l => !l.permissions.includes("manage_members"))!;
+    const denied = await readStaff(api, signal, { membersOf: other.id });
+    expect(denied.members).toBeUndefined();
+    expect(denied.warning).toContain("недоступен");
+    expect(requests).toEqual([]);
+    const result = await readStaff(api, signal, { membersOf: admin.id });
+    const path = staffRoutes.listMembers.path.replace("{lab}", admin.id);
+    expect(requests).toEqual([path, path + "?cursor=opaque%2F%2B"]);
+    return { result, admin };
+  }
+
+  it("loads all members only for the selected authorized laboratory", async () => {
+    const { result, admin } = await directory(() => Response.json({ items: [second], next_cursor: null }));
+    expect(result.members).toEqual({ lab: admin.id, items: [first, second] });
+    expect(result.warning).toBeUndefined();
+  });
+
+  it.each([401, 403, 404])("discards every member on HTTP %i between pages", async status => {
+    const { result } = await directory(() => Response.json({ code: "forbidden" }, { status }));
+    expect(result.members).toBeUndefined();
+    expect(result.warning).toBeTruthy();
+    if (status === 401) expect(result.labs).toEqual([]);
+  });
+
+  it("rejects repeated cursors instead of loading a page forever", async () => {
+    const { result } = await directory(() => Response.json({ items: [second], next_cursor: "opaque/+" }));
+    expect(result.members).toBeUndefined();
+    expect(result.warning).toContain("список участников");
+  });
+});
