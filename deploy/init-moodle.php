@@ -11,7 +11,8 @@ if (!$conn) {
 $state = pg_query($conn, "SELECT to_regclass('public.mdl_config') AS tbl");
 if (pg_fetch_assoc($state)['tbl'] !== null) {
     $installed = pg_query($conn, "SELECT 1 FROM mdl_config WHERE name = 'version'");
-    $admin = pg_query($conn, "SELECT 1 FROM mdl_user WHERE username='admin' AND deleted=0");
+    $admin = pg_query($conn, "SELECT 1 FROM mdl_user u JOIN mdl_config c ON c.name = 'siteadmins'
+        WHERE u.id::text = ANY(string_to_array(c.value, ',')) AND u.deleted = 0 AND u.suspended = 0");
     if (!$installed || !$admin || !pg_num_rows($installed) || !pg_num_rows($admin)) {
         fwrite(STDERR, "Incomplete Moodle database. Check logs before recovery.\n");
         exit(1);
