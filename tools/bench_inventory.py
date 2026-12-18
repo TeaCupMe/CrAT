@@ -99,23 +99,31 @@ def inventory(root: Path, *, host_only: bool = False, gpio_info: bool = False) -
     devices: dict[str, list[Device]] = {"probe": [], "serial": []}
     other: list[Device] = []
     bus = root / "sys/bus/usb/devices"
-    for usb in sorted(bus.glob("*")):
-        if ":" in usb.name or usb.name.startswith("usb"):
+    nodes = sorted(p for p in bus.glob("*") if ":" not in p.name and not p.name.startswith("usb"))
+    ttys: dict[Path, list[str]] = {p.resolve(): [] for p in nodes}
+    for tty in sorted((root / "sys/class/tty").glob("tty*")):
+        if not re.fullmatch(r"tty(?:USB|ACM)[0-9]+", tty.name):
             continue
+        if not (root / "dev" / tty.name).exists():
+            continue
+        # A hub is also an ancestor. Only the nearest USB device owns this tty.
+        for parent in tty.resolve().parents:
+            if parent in ttys:
+                ttys[parent].append(tty.name)
+                break
+    for usb in nodes:
         product = read(usb / "product")
-        if re.search(r"\bJ-Link\b", product, re.I):
+        vid = read(usb / "idVendor").lower()
+        pid = read(usb / "idProduct").lower()
+        if (vid, pid) == ("1366", "0105") or re.search(r"\bJ-Link\b", product, re.I):
             role = "probe"
         elif re.search(r"\bCP210[2x]\w*\b", product, re.I):
             role = "serial"
-        elif read(usb / "idVendor"):
+        elif vid:
             role = ""
         else:
             continue
-        ports = sorted(
-            node.name
-            for node in (root / "sys/class/tty").glob("ttyUSB*")
-            if usb.resolve() in node.resolve().parents and (root / "dev" / node.name).exists()
-        )
+        ports = ttys[usb.resolve()]
         interfaces = bus.glob(usb.name + ":*")
         drivers = sorted(
             {p.resolve().name for interface in interfaces if (p := interface / "driver").exists()}
@@ -126,8 +134,8 @@ def inventory(root: Path, *, host_only: bool = False, gpio_info: bool = False) -
                 "port": usb.name,
                 "product": product if role else "",
                 "drivers": drivers,
-                "vid": read(usb / "idVendor"),
-                "pid": read(usb / "idProduct"),
+                "vid": vid,
+                "pid": pid,
                 "tty": ports,
             }
         )

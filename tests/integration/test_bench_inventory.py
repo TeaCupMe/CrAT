@@ -129,3 +129,72 @@ def test_observed_pi_partial_access_is_only_accepted_for_host_inventory(tmp_path
         with patch("tools.bench_inventory.chip_info", side_effect=[first, second, denied]):
             report = inventory(tmp_path, gpio_info=True, host_only=True)
             assert error in str(report["problems"])
+
+
+def test_segger_exact_usb_id_even_without_product(tmp_path: Path):
+    put(tmp_path, "sys/bus/usb/devices/1-1.5/idVendor", "1366")
+    put(tmp_path, "sys/bus/usb/devices/1-1.5/idProduct", "0105")
+    put(tmp_path, "sys/bus/usb/devices/1-1.6/idVendor", "1366")
+    put(tmp_path, "sys/bus/usb/devices/1-1.6/idProduct", "ffff")
+    assert "probe_" not in str(inventory(tmp_path)["problems"])
+    put(tmp_path, "sys/bus/usb/devices/1-1.6/product", "J-Link")
+    assert "probe_ambiguous" in str(inventory(tmp_path)["problems"])
+
+
+def test_pi_usb_tree_uses_nearest_device(tmp_path: Path):
+    import pytest
+
+    put(tmp_path, "proc/device-tree/model", "Raspberry Pi 3 Model B Rev 1.2")
+    put(tmp_path, "etc/os-release", 'ID=ubuntu\nVERSION_ID="24.04"\n')
+    put(tmp_path, "dev/gpiochip0")
+    hub = "sys/bus/usb/devices/1-1"
+    put(tmp_path, hub + "/idVendor", "0424")
+    put(tmp_path, hub + "/idProduct", "9514")
+    for port, vid, pid, product, tty in [
+        ("1-1.4", "10c4", "ea60", "CP2102 USB to UART Bridge Controller", "ttyUSB0"),
+        ("1-1.5", "1366", "0105", "", "ttyACM0"),
+    ]:
+        base = hub + "/" + port
+        put(tmp_path, base + "/idVendor", vid)
+        put(tmp_path, base + "/idProduct", pid)
+        put(tmp_path, base + "/product", product)
+        put(tmp_path, "dev/" + tty)
+        node = tmp_path / base / "interface" / "tty" / tty
+        node.mkdir(parents=True)
+        link = tmp_path / "sys/class/tty" / tty
+        link.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            (tmp_path / "sys/bus/usb/devices" / port).symlink_to(
+                tmp_path / base, target_is_directory=True
+            )
+            link.symlink_to(node, target_is_directory=True)
+        except OSError:
+            pytest.skip("Cannot create symlinks")
+    result = inventory(tmp_path)
+    assert result["problems"] == []
+    assert result["admission"] == "requires_engineer"
+    assert result["usb_candidates"] == {
+        "probe": [
+            {
+                "port": "1-1.5",
+                "product": "",
+                "drivers": [],
+                "vid": "1366",
+                "pid": "0105",
+                "tty": ["ttyACM0"],
+            }
+        ],
+        "serial": [
+            {
+                "port": "1-1.4",
+                "product": "CP2102 USB to UART Bridge Controller",
+                "drivers": [],
+                "vid": "10c4",
+                "pid": "ea60",
+                "tty": ["ttyUSB0"],
+            }
+        ],
+    }
+    assert result["other_usb"] == [
+        {"port": "1-1", "product": "", "drivers": [], "vid": "0424", "pid": "9514", "tty": []}
+    ]
