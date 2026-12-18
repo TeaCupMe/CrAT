@@ -2,10 +2,7 @@
 # Exercise the VPN-facing upstreams directly without following redirects to public hosts.
 set -eu
 cd "$(dirname "$0")"
-ip=${HOME_VPN_IP:-$(sed -n 's/^HOME_VPN_IP=//p' .env)}
-case "$ip" in
-    ""|*[!0-9.]*) echo "Expected IPv4 in HOME_VPN_IP" >&2; exit 1 ;;
-esac
+ip=$(sh ./vpn-ip.sh)
 web=crat.crtech.space
 lms=moodle.crtech.space
 webport=9898

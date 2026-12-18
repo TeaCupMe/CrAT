@@ -2,6 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 umask 077
+ip=$(sh ./vpn-ip.sh)
 command -v openssl >/dev/null
 if [ -e .env ]; then
     echo 'Existing .env retained.'
@@ -9,7 +10,7 @@ if [ -e .env ]; then
 fi
 set -C
 {
-    printf 'HOME_VPN_IP=%s\n' "${HOME_VPN_IP:-10.8.0.12}"
+    printf 'HOME_VPN_IP=%s\n' "$ip"
     for key in CRAT_PASSWORD MOODLE_PASSWORD CRAT_PG_ROOT MOODLE_PG_ROOT CRAT_CURSOR_KEY; do
         printf '%s=%s\n' "$key" "$(openssl rand -hex 32)"
     done
