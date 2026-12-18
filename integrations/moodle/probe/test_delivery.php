@@ -5,7 +5,9 @@ if (PHP_SAPI !== 'cli') {
 }
 define('MOODLE_INTERNAL', true);
 require __DIR__ . '/local_cratprobe/classes/delivery.php';
+require __DIR__ . '/local_cratprobe/classes/outbox.php';
 use local_cratprobe\delivery;
+use local_cratprobe\outbox;
 
 function check_action(string $wanted, string $actual): void {
     if ($wanted !== $actual) {
@@ -15,6 +17,17 @@ function check_action(string $wanted, string $actual): void {
 $f = json_decode(file_get_contents(dirname(__DIR__, 3) . '/examples/contracts/moodle.json'),
     true, 512, JSON_THROW_ON_ERROR);
 $first = $f['attempts'][0];
+$meta = $f['submissions'][0]['metadata'];
+if (!outbox::matches($meta, $first)) {
+    throw new RuntimeException('Rejected a valid registration receipt');
+}
+foreach (['address' => $f['attempts'][1]['address'], 'id' => 'invalid',
+        'check_version_id' => $f['attempts'][1]['check_version_id'],
+        'schema_version' => '2.0', 'status' => 'UNKNOWN', 'grade' => null] as $key => $value) {
+    if (outbox::matches($meta, [$key => $value] + $first)) {
+        throw new RuntimeException("Accepted invalid registration field $key");
+    }
+}
 $a = $first['address'];
 $new = $f['corrected'];
 $last = $first['grade'];

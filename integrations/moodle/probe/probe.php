@@ -11,6 +11,7 @@ require_once $CFG->libdir . '/gradelib.php';
 
 use local_cratprobe\delivery;
 use local_cratprobe\observer;
+use local_cratprobe\outbox;
 use core\session\manager;
 
 function ensure_probe(bool $ok, string $message): void {
@@ -75,21 +76,63 @@ foreach ($fixture['submissions'] as $number => $input) {
     ], hex2bin($input['firmware_hex']));
     $notices = [];
     $assign->save_submission((object)['files_filemanager' => $draft], $notices);
-    ensure_probe(count(observer::$queue) === $number, 'Draft triggered submission');
+    ensure_probe(count(outbox::snapshots($module->id, $uid)) === $number, 'Draft triggered submission');
     $assign->submit_for_grading((object)[], $notices);
-    ensure_probe(count(observer::$queue) === $number + 1, 'Missing final submission');
+    ensure_probe(count(outbox::snapshots($module->id, $uid)) === $number + 1, 'Missing final submission');
     if (!$number) {
         $write(0, '-1', 1);
         $opened = $gradebook();
     }
 }
-$queue = array_values(observer::$queue);
-$responses = [];
-foreach ($queue as $n => $item) {
-    $response = $exchange(['action' => 'submit'] + $item);
-    ensure_probe($response === $exchange(['action' => 'submit'] + $item), 'Submission replay changed');
-    $responses[] = $response;
+$queue = outbox::snapshots($module->id, $uid);
+observer::$binding = null;
+$worker = proc_open([PHP_BINARY, __DIR__ . '/test_restart.php', $argv[1], $module->id, $uid],
+    [STDIN, ['pipe', 'w'], STDERR], $channels);
+$pending = stream_get_contents($channels[1]);
+fclose($channels[1]);
+ensure_probe(proc_close($worker) === 0 &&
+    trim($pending) === hash('sha256', json_encode($queue[0], JSON_THROW_ON_ERROR)), 'Lost offline snapshot');
+
+// Exercise different scales and blocking independently of the real Moodle gradebook below.
+foreach ($fixture['submissions'] as $n => $example) {
+    $meta = $example['metadata'];
+    $meta['assignment_id'] = (string)$module->id;
+    $meta['student_id'] = (string)$other->id;
+    $meta['scale']['maximum'] = $n === 0 ? '5' : '100';
+    outbox::enqueue($meta, hex2bin($example['firmware_hex']));
+    outbox::enqueue($meta, 'changed');
 }
+$isolated = outbox::snapshots($module->id, $other->id);
+ensure_probe(count($isolated) === 2 && $isolated[0]['metadata']['scale']['maximum'] === '5' &&
+    $isolated[1]['metadata']['scale']['maximum'] === '100' &&
+    $isolated[0]['firmware_hex'] === $fixture['submissions'][0]['firmware_hex'], 'Scale or image changed');
+ensure_probe(outbox::dispatch($module->id, $other->id,
+    static fn() => ['code' => 'submission_conflict']) === 'blocked', 'Conflict ignored');
+$unexpected = static fn() => throw new RuntimeException('Unexpected delivery');
+ensure_probe(outbox::dispatch($module->id, $other->id, $unexpected) === 'blocked', 'Conflict lost');
+
+$sent = [];
+$send = static function(array $item) use (&$sent, $exchange): array {
+    $reply = $exchange(['action' => 'submit'] + $item);
+    $sent[] = $reply;
+    if (count($sent) === 1) {
+        throw new RuntimeException('lost acknowledgement');
+    }
+    return $reply;
+};
+try {
+    outbox::dispatch($module->id, $uid, $send);
+    throw new RuntimeException('Expected lost reply');
+} catch (RuntimeException $error) {
+    ensure_probe($error->getMessage() === 'lost acknowledgement', 'Unexpected first delivery');
+}
+foreach ($queue as $n => $item) {
+    ensure_probe(outbox::dispatch($module->id, $uid, $send) === 'registered', 'Delivery failed');
+    ensure_probe(outbox::matches($item['metadata'], $sent[$n + 1]), 'Out-of-order submission');
+}
+ensure_probe($sent[0] === $sent[1], 'Submission replay changed');
+ensure_probe(outbox::dispatch($module->id, $uid, $unexpected) === 'empty', 'Unexpected pending work');
+$responses = array_slice($sent, 1);
 ensure_probe($responses[0]['id'] !== $responses[1]['id'], 'Attempts merged');
 $last = [];
 $actions = [];
@@ -130,4 +173,4 @@ fclose($pipes[0]);
 fclose($pipes[1]);
 ensure_probe(proc_close($peer) === 0, 'CrAT peer failed');
 echo 'CRAT_RESULT=' . json_encode(['release' => $CFG->release, 'cm' => $cm->id, 'queue' => $queue,
-    'opened' => $opened, 'actions' => $actions, 'grades' => $last], JSON_THROW_ON_ERROR) . PHP_EOL;
+    'deliveries' => array_column($sent, 'id'), 'opened' => $opened, 'actions' => $actions, 'grades' => $last], JSON_THROW_ON_ERROR) . PHP_EOL;
