@@ -1,3 +1,4 @@
+import blackPill from "../../../../examples/scenarios/uart_gpio_control_f411.yaml?raw";
 import control from "../../../../examples/scenarios/loop_control.yaml?raw";
 import { describe, it, expect } from "vitest";
 import sample from "../../../../examples/scenarios/uart_gpio_control.yaml?raw";
@@ -123,4 +124,14 @@ describe("multiline operation parameters", () => {
     expect(edited).toBe(source.replace(/LOW$/, "Новое\n                  значение"));
     expect(last(edited).value).toBe("Новое\nзначение");
   });
+});
+
+it("edits the BlackPill demo without changing the F411 target or the five tests", () => {
+  const { groups } = parseSource(blackPill);
+  expect(groups).toHaveLength(6);
+  const delay = groups[0]!.blocks[4]!.fields.find(f => f.key === "wait_until.offset")!;
+  const next = replaceField(blackPill, delay, "120ms");
+  expect(next).toBe(blackPill.replace("offset: 100ms}", 'offset: "120ms"}'));
+  expect(parseSource(next).data).toMatchObject({ target: { platform: "stm32f411ceu6" } });
+  expect(parseSource(next).groups.map(g => g.title)).toEqual(groups.map(g => g.title));
 });
