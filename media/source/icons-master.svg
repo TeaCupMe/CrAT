@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480">
+<title>CrAT interface icon master sheet</title>
+<g id="icon-lab" data-layer="lab" transform="translate(35 30)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6 M10 3v6l-4.6 8.1A2 2 0 0 0 7.1 20h9.8a2 2 0 0 0 1.7-2.9L14 9V3 M8 15h8"/></g>
+<text x="35" y="92" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">lab</text>
+<g id="icon-cap" data-layer="cap" transform="translate(225 30)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 9 12 4l9.5 5-9.5 5-9.5-5Z M6 11v4.2c3.7 2.8 8.3 2.8 12 0V11 M21.5 9v6"/></g>
+<text x="225" y="92" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">cap</text>
+<g id="icon-chip" data-layer="chip" transform="translate(415 30)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10H7z M9 2.5v4.5 M15 2.5v4.5 M9 17v4.5 M15 17v4.5 M2.5 9H7 M2.5 15H7 M17 9h4.5 M17 15h4.5"/></g>
+<text x="415" y="92" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">chip</text>
+<g id="icon-pulse" data-layer="pulse" transform="translate(605 30)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l2.2-6 4.1 12 2.4-7H22"/></g>
+<text x="605" y="92" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">pulse</text>
+<g id="icon-list" data-layer="list" transform="translate(795 30)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h12 M9 12h12 M9 18h12 M4 6h.01 M4 12h.01 M4 18h.01"/></g>
+<text x="795" y="92" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">list</text>
+<g id="icon-chart" data-layer="chart" transform="translate(985 30)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V11 M10 20V5 M16 20v-8 M22 20H2"/></g>
+<text x="985" y="92" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">chart</text>
+<g id="icon-file" data-layer="file" transform="translate(35 170)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z M14 3v4h4 M9 12h6 M9 16h6"/></g>
+<text x="35" y="232" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">file</text>
+<g id="icon-code" data-layer="code" transform="translate(225 170)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m8 8-4 4 4 4 M16 8l4 4-4 4 M14 5l-4 14"/></g>
+<text x="225" y="232" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">code</text>
+<g id="icon-arrow" data-layer="arrow" transform="translate(415 170)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17 M14 6l6 6-6 6"/></g>
+<text x="415" y="232" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">arrow</text>
+<g id="icon-right" data-layer="right" transform="translate(605 170)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></g>
+<text x="605" y="232" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">right</text>
+<g id="icon-down" data-layer="down" transform="translate(795 170)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 9 7 7 7-7"/></g>
+<text x="795" y="232" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">down</text>
+<g id="icon-up" data-layer="up" transform="translate(985 170)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 15 7-7 7 7"/></g>
+<text x="985" y="232" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">up</text>
+<g id="icon-search" data-layer="search" transform="translate(35 310)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.8 3.5a7.3 7.3 0 1 0 0 14.6 7.3 7.3 0 0 0 0-14.6Z M16.2 16.2 21 21"/></g>
+<text x="35" y="372" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">search</text>
+<g id="icon-eye" data-layer="eye" transform="translate(225 310)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z"/></g>
+<text x="225" y="372" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">eye</text>
+<g id="icon-clock" data-layer="clock" transform="translate(415 310)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z M12 6v6l4 2"/></g>
+<text x="415" y="372" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">clock</text>
+<g id="icon-check" data-layer="check" transform="translate(605 310)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.2 4.2L19 6.5"/></g>
+<text x="605" y="372" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">check</text>
+<g id="icon-cross" data-layer="cross" transform="translate(795 310)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12 M18 6 6 18"/></g>
+<text x="795" y="372" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">cross</text>
+<g id="icon-warn" data-layer="warn" transform="translate(985 310)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.45 5.1a1.75 1.75 0 0 1 3.1 0l7.15 12.75a1.75 1.75 0 0 1-1.55 2.6H4.85a1.75 1.75 0 0 1-1.55-2.6L10.45 5.1Z M12 9.2v4.4 M12 17.1h.01"/></g>
+<text x="985" y="372" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">warn</text>
+<g id="icon-sync" data-layer="sync" transform="translate(35 450)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8C8.5 3.5 15.5 3.5 18 8 M14.5 4.7 18 8l-3.5 3.3 M18 16c-2.5 4.5-9.5 4.5-12 0 M9.5 19.3 6 16l3.5-3.3"/></g>
+<text x="35" y="512" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">sync</text>
+<g id="icon-sun" data-layer="sun" transform="translate(225 450)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z M12 2v3 M12 19v3 M4.9 4.9 7 7 M17 17l2.1 2.1 M2 12h3 M19 12h3 M4.9 19.1 7 17 M17 7l2.1-2.1"/></g>
+<text x="225" y="512" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">sun</text>
+<g id="icon-moon" data-layer="moon" transform="translate(415 450)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5 8.5 8.5 0 1 0 20.5 14.2Z"/></g>
+<text x="415" y="512" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">moon</text>
+<g id="icon-exit" data-layer="exit" transform="translate(605 450)" fill="none" stroke="#3A3A3A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5 M15 16l5-4-5-4 M20 12H9"/></g>
+<text x="605" y="512" font-family="ISOCPEUR" font-size="13" fill="#3A3A3A">exit</text>
+</svg>
