@@ -1,0 +1,32 @@
+[Unit]
+Description=CrAT virtual runner (HTTPS)
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/var/lib/crat-runner/identity.json
+
+[Service]
+Type=exec
+User=crat-runner
+Group=crat-runner
+StateDirectory=crat-runner
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/crat-runner/current/venv/bin/crat-runner serve-virtual --state /var/lib/crat-runner
+Restart=on-failure
+RestartSec=15
+RestartPreventExitStatus=2
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
