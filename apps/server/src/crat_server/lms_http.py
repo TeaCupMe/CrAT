@@ -15,7 +15,7 @@ from crat_contracts.common import Text
 from crat_contracts.moodle import LmsAttempt
 from crat_contracts.rest import API_PREFIX, ErrorResponse
 
-from . import lms_catalog, lms_results
+from . import lms_catalog, lms_results, staff_grades
 from .artifacts import configured_files
 from .attempts import Attempts
 from .authorization import authorize
@@ -65,6 +65,20 @@ def link(request: Request, response: Response, body: m.TeacherCode) -> m.Teacher
 def catalog(request: Request, response: Response, body: m.CourseAccess) -> m.CheckCatalog:
     with _transaction(request, response) as (db, instance):
         return lms_catalog.catalog(db, instance, body)
+
+
+@router.post("/grade-approvals", operation_id="approveGrade")
+def approve(request: Request, response: Response, body: m.GradeApproval) -> m.AccessReceipt:
+    with _transaction(request, response) as (db, instance):
+        staff_grades.approve(db, instance, body)
+        return m.AccessReceipt(schema_version="1.0", action="approved")
+
+
+@router.post("/access-revocations", operation_id="revokeCourseAccess")
+def revoke(request: Request, response: Response, body: m.AccessRevocation) -> m.AccessReceipt:
+    with _transaction(request, response) as (db, instance):
+        staff_grades.revoke(db, instance, body)
+        return m.AccessReceipt(schema_version="1.0", action="revoked")
 
 
 @router.post("/bindings", operation_id="bindAssignment")

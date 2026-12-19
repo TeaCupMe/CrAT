@@ -5,6 +5,27 @@ defined('MOODLE_INTERNAL') || die();
 final class observer {
     public static ?array $binding = null;
 
+    /** Invalidate all decisions affected by a global role edit, or just the affected teacher. */
+    public static function access_changed(\core\event\base $event): void {
+        global $CFG, $DB;
+        if (empty($CFG->cratprobeorigin) || empty($CFG->cratprobetoken) || during_initial_install()) {
+            return;
+        }
+        $teacher = $event->relateduserid ?: null;
+        if ($teacher && !$DB->record_exists('user_preferences', [
+                'name' => 'local_cratprobe_link', 'userid' => $teacher])) {
+            return;
+        }
+        try {
+            lms_client::configured()->post('access-revocations', [
+                'schema_version' => '1.0', 'teacher_id' => $teacher ? (string)$teacher : null,
+            ]);
+        } catch (\Throwable $exception) {
+            // Never prevent a revocation in Moodle. Server-side expiry is independent of this notification.
+            debugging('CrAT access revocation could not be confirmed.', DEBUG_DEVELOPER);
+        }
+    }
+
     public static function submitted(\mod_assign\event\assessable_submitted $event): void {
         $row = $event->get_record_snapshot('assign_submission', $event->objectid);
         if ($row->status !== ASSIGN_SUBMISSION_STATUS_SUBMITTED || $event->other['submission_editable']) {

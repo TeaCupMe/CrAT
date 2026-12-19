@@ -82,7 +82,7 @@ final class lms_client {
     }
 
     public function post(string $route, #[\SensitiveParameter] array $data): array {
-        if (!in_array($route, ['teacher-links', 'check-catalog', 'bindings'], true) &&
+        if (!in_array($route, ['teacher-links', 'check-catalog', 'bindings', 'grade-approvals', 'access-revocations'], true) &&
                 !preg_match('~\Aattempts/[0-9a-f-]{36}/(conflicts|acknowledgements)\z~i', $route)) {
             throw new \InvalidArgumentException('Invalid CrAT route');
         }
@@ -108,7 +108,7 @@ final class lms_client {
         $ok = curl_setopt_array($ch, [
             CURLOPT_HTTPHEADER => $request,
             CURLOPT_CONNECTTIMEOUT => 5,
-            CURLOPT_TIMEOUT => 30,
+            CURLOPT_TIMEOUT => $route === 'access-revocations' ? 2 : 30,
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
