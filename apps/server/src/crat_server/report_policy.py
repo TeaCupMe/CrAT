@@ -12,7 +12,7 @@ from crat_scenario import parse_scenario
 from crat_scenario.values import REF
 
 from .authorization import Principal
-from .content import Content
+from .content import Content, Version
 from .documents import Proportional, Rubric, WeightedCheck
 from .pagination import Pagination, Position
 from .rest import ApiProblem
@@ -179,6 +179,16 @@ def save(
         },
     )
     return _card(row).model_copy(update={"revision": revision, "report_mode": body.mode})
+
+
+def unchanged(before: Version, after: Version) -> set[str]:
+    """An old public ID must not authorize a new criterion under the same name."""
+    old = Rubric.model_validate(before.document_jsonb)
+    new = Rubric.model_validate(after.document_jsonb)
+    if old.gate != new.gate:
+        return set()
+    criteria = {c.id: c for c in old.criteria}
+    return {c.id for c in new.criteria if c == criteria.get(c.id)}
 
 
 def freeze(db: Connection, attempt: UUID) -> None:

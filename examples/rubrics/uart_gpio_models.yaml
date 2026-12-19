@@ -1,0 +1,49 @@
+# Учебный пример для проверок UART/GPIO, движок 1.1.0.
+# Время от конца передачи до последнего байта CR LF измеряется в нс.
+schema_version: "1.0"
+kind: rubric
+metadata:
+  id: uart_gpio_models
+  name: Четыре способа начисления баллов за UART и GPIO
+
+gate:
+  any:
+    - "${metrics.first_on_gpio.rose}"
+    - "${metrics.first_off_gpio.fell}"
+
+criteria:
+  - id: start_low
+    name: Низкий уровень после включения
+    model: binary
+    condition: "${metrics.boot_gpio.unchanged_low}"
+    points: 20
+
+  - id: output
+    name: Устойчивые переходы PA5
+    model: proportional
+    checks:
+      - condition: "${metrics.first_on_gpio.rose_stable}"
+        weight: 2
+      - condition: "${metrics.first_off_gpio.fell_stable}"
+        weight: 1
+    points: 30
+
+  - id: boot_time
+    name: Время ответа при запуске
+    model: stepped
+    requires: {left: "${metrics.boot_reply}", operator: eq, right: "OFF\r\n"}
+    value: "${metrics.boot_reply.elapsed_ns}"
+    bands:
+      - {up_to: 10000000, points: 25}
+      - {up_to: 20000000, points: 10}
+    otherwise: 0
+    points: 25
+
+  - id: on_time
+    name: Время подтверждения команды ON
+    model: linear
+    requires: {left: "${metrics.first_on_reply}", operator: eq, right: "OK\r\n"}
+    value: "${metrics.first_on_reply.elapsed_ns}"
+    full_at: 10000000
+    zero_at: 50000000
+    points: 25

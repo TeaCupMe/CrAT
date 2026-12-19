@@ -3,7 +3,7 @@
 from collections import Counter
 from dataclasses import asdict
 from hashlib import sha256
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from crat_contracts import codec
@@ -22,6 +22,7 @@ from crat_contracts.hardware import CaptureNeed, HardwareProfile, UartMode
 from crat_contracts.measurements import (
     DigitalEdges,
     DigitalSamples,
+    Event,
     Reading,
     ResultManifest,
     Scalar,
@@ -153,6 +154,12 @@ def _samples(
     )
 
 
+class _EmptyTransmission(Observation):
+    """Only the journal replay can restore an empty TX from a validated timeout."""
+
+    data_hex: Literal[""] = ""
+
+
 def _observation(
     index: JournalIndex,
     step: JournalStep,
@@ -190,6 +197,9 @@ def _observation(
         end_ns=item.end_ns,
         quality=item.quality,
     )
+    if isinstance(item, Event):
+        codec.check_empty_tx(index, step, item)
+        return _EmptyTransmission(**base)
     if isinstance(item, Scalar):
         if (
             step.operation != "gpio.read"
@@ -329,7 +339,13 @@ def analyze_bundle(
     *,
     virtual_timing: bool = False,
 ) -> Analysis:
-    return analyze(
-        lab,
-        restore_report(bundle, assignment, receipt, lab, profile, virtual_timing=virtual_timing),
+    restored = restore_report(
+        bundle, assignment, receipt, lab, profile, virtual_timing=virtual_timing
     )
+    result = analyze(lab, restored)
+    if any(s["operation"] == "uart.send" and s["status"] == "timeout" for s in restored["steps"]):
+        # A truncated outbound command cannot prove a DUT failure, even for unrelated metrics.
+        return result.model_copy(
+            update={"status": "technical_error", "error": "incomplete_uart_send"}
+        )
+    return result

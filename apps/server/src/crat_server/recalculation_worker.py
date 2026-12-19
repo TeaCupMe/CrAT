@@ -16,10 +16,10 @@ from .attempts import load_attempt
 from .authorization import Principal
 from .content import Content, Version
 from .demo_worker import public_report
-from .documents import Rubric
-from .grading import Evaluation, evaluate
+from .grading import Evaluation, analysis_digest, evaluate
 from .jobs import Jobs
 from .lms_results import save_result
+from .report_policy import unchanged
 from .rest import ApiProblem
 
 
@@ -27,12 +27,20 @@ def _source(db: Connection, attempt: Attempt) -> tuple[UUID | None, Analysis, Ev
     sources = db.execute(
         text("""
         SELECT run_id,analysis,evaluation FROM evaluations
-        WHERE attempt_id=:id AND revision=1
-        UNION ALL
-        SELECT NULL,analysis,evaluation FROM virtual_runs WHERE attempt_id=:id
+        WHERE attempt_id=:id AND revision=1 FOR SHARE
     """),
         {"id": attempt.id},
     ).all()
+    sources = [
+        *sources,
+        *db.execute(
+            text("""
+        SELECT NULL::uuid AS run_id,analysis,evaluation FROM virtual_runs
+        WHERE attempt_id=:id FOR SHARE
+    """),
+            {"id": attempt.id},
+        ),
+    ]
     if len(sources) != 1:
         raise ValueError("Missing or ambiguous measurement set")
     source = sources[0]
@@ -42,6 +50,7 @@ def _source(db: Connection, attempt: Attempt) -> tuple[UUID | None, Analysis, Ev
     if (
         original.status != "COMPLETED"
         or original.inputs.check != check
+        or original.inputs.analysis_sha256 != analysis_digest(analysis)
         or attempt.submission.firmware.sha256 != analysis.image_sha256
         or check.scenario.sha256 != analysis.scenario_sha256
     ):
@@ -113,15 +122,6 @@ def _preview(db: Connection, op: RowMapping, rubric: Version) -> None:
         )
 
 
-def _unchanged(before: Version, after: Version) -> set[str]:
-    old = Rubric.model_validate(before.document_jsonb)
-    new = Rubric.model_validate(after.document_jsonb)
-    if old.gate != new.gate:
-        return set()
-    criteria = {c.id: c for c in old.criteria}
-    return {c.id for c in new.criteria if c == criteria.get(c.id)}
-
-
 def _confirm(db: Connection, actor: Principal, op: RowMapping, rubric: Version, lab: UUID) -> None:
     rows = rec.selection(db, op["preview_id"], tuple(op["selected"]))
     if tuple(r["attempt_id"] for r in rows) != tuple(op["attempt_ids"]):
@@ -142,14 +142,14 @@ def _confirm(db: Connection, actor: Principal, op: RowMapping, rubric: Version, 
         ):
             raise ApiProblem(409, "revision_conflict")
         check = content.check_version(attempt.submission.check_version_id)
-        unchanged = _unchanged(content.version(check.rubric.id), rubric)
+        allowed = unchanged(content.version(check.rubric.id), rubric)
         grade = GradeRevision(
             revision=proposal.expected_revision + 1,
             value=result.grade.value,
             scale=result.grade.scale,
         )
         report = public_report(
-            db, attempt, result, analysis, revision=grade.revision, unchanged=unchanged
+            db, attempt, result, analysis, revision=grade.revision, unchanged=allowed
         )
         save_result(db, attempt.id, grade, report, "Оценка пересчитана по сохранённым измерениям.")
         db.execute(

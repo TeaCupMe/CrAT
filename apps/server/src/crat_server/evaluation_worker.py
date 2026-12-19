@@ -24,7 +24,7 @@ from .attempts import load_attempt
 from .content import Content
 from .database import database
 from .demo_worker import public_report
-from .grading import ENGINE_VERSION, Evaluation, evaluate_submission
+from .grading import SUPPORTED_ENGINES, Evaluation, evaluate_submission
 from .jobs import Jobs, LeaseLost
 from .lms_results import save_result
 from .rest import ApiProblem
@@ -48,7 +48,7 @@ def _terminal(db: Connection, job: JobSnapshot) -> None:
 def _compute(
     engine: Engine, files: BlobStore, payload: PrimaryEvaluation
 ) -> tuple[Attempt, Analysis, Evaluation]:
-    if payload.engine_version != ENGINE_VERSION:
+    if payload.engine_version not in SUPPORTED_ENGINES:
         raise ValueError("This worker cannot process the pinned engine version")
     receipt = payload.receipt
     with engine.connect() as db:
@@ -84,7 +84,7 @@ def _compute(
         bundle, assignment, receipt, parse_scenario(source), profile.source_yaml.encode()
     )
     with engine.connect() as db:
-        result = evaluate_submission(Content(db), attempt.submission, analysis)
+        result = evaluate_submission(Content(db), attempt.submission, analysis,engine_version=payload.engine_version)
     return attempt, analysis, result
 
 

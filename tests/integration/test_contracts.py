@@ -210,7 +210,13 @@ def test_staff_routes() -> None:
         if "/staff/" in path
         for op in methods.values()
     }
-    assert len(ops) == 39
+    assert len(ops) == 40
+    policies = paths["/api/v1/staff/assignments/{id}/report-policy"]
+    assert policies["get"]["operationId"] == "getReportPolicy"
+    assert policies["get"]["security"] == [{"staff": []}]
+    assert policies["put"]["operationId"] == "setReportPolicy"
+    assert policies["put"]["security"] == [{"staff": [], "csrf": []}]
+    assert policies["put"]["x-staff-errors"]["revision_conflict"] == 409
     publish = paths["/api/v1/staff/versions/{id}/moodle"]["post"]
     assert publish["operationId"] == "publishMoodleCheck"
     assert publish["security"] == [{"staff": [], "csrf": []}]

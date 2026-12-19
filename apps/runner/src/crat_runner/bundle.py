@@ -18,7 +18,7 @@ from crat_contracts.bundle import (
     uart_mode,
 )
 from crat_contracts.common import Artifact
-from crat_contracts.measurements import Measurement, ResultManifest
+from crat_contracts.measurements import Event, Measurement, ResultManifest
 
 from .instruments import Level, Reception, Samples, Trace, Transmission
 from .report import Reading, RunReport
@@ -62,6 +62,10 @@ def _measurement(
         end_ns=item.end_ns,
         quality=item.quality,
     )
+    if isinstance(item, Transmission) and not item.data:
+        event = Event.model_validate({**data, "kind": "event", "name": codec.EMPTY_TX})
+        codec.check_empty_tx(index, step, event)
+        return Measurement(root=event)
     if isinstance(item, Level):
         return Measurement.model_validate({**data, "kind": "scalar", "value": item.value})
     key = uuid5(index.run_id, f"crat/steps/{position}/{'late' if late else 'reading'}")
