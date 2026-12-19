@@ -12,12 +12,13 @@ from sqlalchemy import Connection, text
 
 from crat_contracts import api, staff
 from crat_contracts.attempts import VersionRef
-from crat_contracts.common import Contract
+from crat_contracts.common import Contract, Document
 from crat_contracts.hardware import HardwareProfile, HardwareRequirements
 from crat_contracts.rest import API_PREFIX, ErrorResponse, PageQuery
 from crat_scenario import ScenarioError, parse_scenario
 from crat_scenario.hardware import HardwareError, check_hardware
 
+from . import lms_catalog
 from . import staff_access as access
 from .authorization import Principal
 from .content import Content, Draft, RevisionConflict, Version
@@ -364,6 +365,41 @@ class Library:
             compatible_benches=tuple(benches),
         )
 
+    def publish_moodle(self, id: UUID) -> staff.PublishedContent:
+        item = self.item(id, version=True, edit=True)
+        if item.kind != "check" or item.visibility == "PRIVATE":
+            raise ApiProblem(403, "forbidden")
+        # The author must still be a linked teacher when retrying a command.
+        lms_catalog.require_linked_teacher(self.db, self.actor.id, item.lab)
+
+        def apply() -> staff.PublishedContent:
+            version = self.content.version(id)
+            try:
+                self._requirements(item, version.source_yaml)
+                lms_catalog.publish_check(self.db, item.lab, id, item.name)
+            except ValueError:
+                raise ApiProblem(422, "validation_error") from None
+            access.audit(
+                self.db,
+                self.actor,
+                item.lab,
+                "publishMoodleCheck",
+                id,
+                f"check {item.id} version {version.version_number}",
+            )
+            return _published(version)
+
+        return execute_once(
+            self.db,
+            self.actor,
+            "publishMoodleCheck",
+            command_key(self.request),
+            id,
+            Document(schema_version="1.0"),
+            staff.PublishedContent,
+            apply,
+        )
+
     def publish(self, item: Item, body: staff.PublishDraft) -> staff.PublishedContent:
         _source(body.comment)
         try:
@@ -443,6 +479,12 @@ def version(request: Request, id: UUID) -> staff.PublishedContent:
     with library(request) as store:
         store.item(id, version=True)
         return _published(store.content.version(id))
+
+
+@router.post("/versions/{id}/moodle", operation_id="publishMoodleCheck")
+def publish_moodle(request: Request, id: UUID) -> staff.PublishedContent:
+    with library(request) as store:
+        return store.publish_moodle(id)
 
 
 @router.post("/versions/{id}/restore", operation_id="restoreDraft")
