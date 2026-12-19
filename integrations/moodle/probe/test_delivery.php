@@ -185,3 +185,7 @@ try {
 } catch (InvalidArgumentException $e) {
     echo "Moodle delivery contract passed\n";
 }
+
+if (extension_loaded('pdo_sqlite')) {
+    require __DIR__ . '/test_sync_queue.php';
+}
