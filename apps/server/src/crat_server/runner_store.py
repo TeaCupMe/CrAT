@@ -145,13 +145,23 @@ def expire_runs(db: Connection) -> int:
         text(f"""
         SELECT r.id,r.status FROM runner_runs r JOIN runner_benches b USING(bench_id)
         WHERE {ACTIVE} AND expires_at<=clock_timestamp()
-        ORDER BY expires_at LIMIT 100 FOR UPDATE OF b,r SKIP LOCKED
+        ORDER BY expires_at LIMIT 100 FOR UPDATE OF b SKIP LOCKED
     """)
     ).all()
+    expired = 0
     for row in rows:
-        db.execute(text("UPDATE runner_runs SET status='EXPIRED' WHERE id=:id"), {"id": row.id})
-        _release(db, row.id, row.status not in ("ASSIGNED", "PREPARING"))
-    return len(rows)
+        # A renewal or completion may have committed while this sweep was
+        # acquiring bench locks. Recheck the deadline after taking the lock.
+        if db.scalar(
+            text(f"""
+            UPDATE runner_runs SET status='EXPIRED'
+            WHERE id=:id AND {ACTIVE} AND expires_at<=clock_timestamp() RETURNING id
+        """),
+            {"id": row.id},
+        ):
+            _release(db, row.id, row.status not in ("ASSIGNED", "PREPARING"))
+            expired += 1
+    return expired
 
 
 class Runner:

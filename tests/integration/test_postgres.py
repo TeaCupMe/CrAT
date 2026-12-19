@@ -1679,3 +1679,114 @@ def test_live_runner(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyP
         with engine.begin() as db:
             runner_store.revoke(db, assignment.run.bench_id)
         assert client.get(run, headers=auth).status_code == 401
+
+
+def test_live_runner_expiry_and_retries(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from crat_contracts.api import Registration
+    from crat_runner.demo import samples
+    from crat_scenario.hardware import validate_profile
+    from crat_server import runner_http, runner_store
+    from crat_server.main import app
+    from crat_server.sessions import DEFAULT_LAB
+
+    instance = uuid4()
+    _, deliveries = _deliveries(engine, instance, lab=DEFAULT_LAB)
+    meta, _ = deliveries[0]
+    path = EXAMPLES / "profiles/bluepill_basic.yaml"
+    image = samples(validate_profile(read_document(path, HardwareProfile)))[Firmware.REFERENCE]
+    firmware = meta.firmware.model_copy(
+        update={"size_bytes": len(image), "sha256": hashlib.sha256(image).hexdigest()}
+    )
+    attempt = Attempts(engine, LocalFiles(tmp_path)).submit(
+        instance, meta.model_copy(update={"firmware": firmware}), image
+    )
+    bench = uuid4()
+    with engine.begin() as db:
+        content = Content(db)
+        profile = content.publish(
+            content.create("hardware_profile", path.read_text("utf8")).item_id, expected_revision=1
+        )
+
+    def provision() -> dict[str, str]:
+        with engine.begin() as db:
+            invitation = runner_store.issue_invitation(db, bench, DEFAULT_LAB, profile.id)
+            creds = runner_store.register(
+                db,
+                Registration(
+                    schema_version="1.0",
+                    runner_version="0.1.0",
+                    supported_schemas=("1.0",),
+                    supported_protocols=("1.0",),
+                    token=invitation,
+                ),
+            )
+        return {"Authorization": "Bearer " + creds.token, "X-Runner-Protocol": "1.0"}
+
+    monkeypatch.setattr(runner_http, "staff_engine", lambda: engine)
+    example = json.loads((EXAMPLES / "contracts/runner.json").read_bytes())
+    heartbeat = example["heartbeat"] | {"profile": profile.reference().model_dump(mode="json")}
+    base = "/api/v1/runner"
+    with TestClient(app, base_url="https://testserver") as client:
+        auth = provision()
+
+        def poll(number: int) -> tuple[str, dict[str, str]]:
+            assert client.post(base + "/heartbeats", headers=auth, json=heartbeat).is_success
+            claim = example["claim"] | {"request_id": str(uuid4())}
+            assigned = Assignment.model_validate(
+                client.post(base + "/claims", headers=auth, json=claim).json()
+            )
+            assert assigned.run.number == number
+            return base + "/runs/" + str(assigned.run.id), {
+                "schema_version": "1.0",
+                "lease_id": str(assigned.lease.lease_id),
+            }
+
+        original, lease = poll(1)
+        with engine.begin() as db:
+            db.execute(text("UPDATE runner_runs SET expires_at=clock_timestamp()"))
+        expired = client.post(
+            original + "/renewals", headers=auth, json=lease | {"request_id": str(uuid4())}
+        )
+        assert expired.status_code == 409 and expired.json()["code"] == "lease_expired"
+        assert client.get(original, headers=auth).json()["run"]["status"] == "EXPIRED"
+        with engine.begin() as db:
+            assert runner_store.expire_runs(db) == 0
+            assert load_attempt(db, attempt.id).status == "QUEUED"
+            assert db.scalar(text("SELECT assignment_losses FROM attempts")) == 1
+            db.execute(text("UPDATE attempts SET available_at=clock_timestamp()"))
+        busy, lease = poll(2)
+        with engine.begin() as db:
+            runner_store.revoke(db, bench)
+        assert client.get(busy, headers=auth).status_code == 401
+        auth = provision()
+        assert client.get(busy, headers=auth).status_code == 404
+        assert client.post(base + "/heartbeats", headers=auth, json=heartbeat).is_success
+        assert (
+            client.post(base + "/claims", headers=auth, json=example["claim"]).json()["code"]
+            == "bench_busy"
+        )
+        with engine.begin() as db:
+            db.execute(text("UPDATE runner_runs SET expires_at=clock_timestamp()"))
+            assert runner_store.expire_runs(db) == 1
+            db.execute(text("UPDATE attempts SET available_at=clock_timestamp()"))
+        for number in range(3, 6):
+            run, lease = poll(number)
+            progress = lease | {"sequence": 1, "status": "PREPARING"}
+            assert client.put(run + "/progress", headers=auth, json=progress).is_success
+            fail = lease | {"stage": "PREPARING", "code": "INVALID_FILE"}
+            for _ in range(2):
+                assert (
+                    client.post(run + "/failures", headers=auth, json=fail).json()["run"]["status"]
+                    == "FAILED"
+                )
+            with engine.begin() as db:
+                assert db.scalar(text("SELECT assignment_losses FROM attempts")) == number
+                db.execute(text("UPDATE attempts SET available_at=clock_timestamp()"))
+        with engine.begin() as db:
+            assert load_attempt(db, attempt.id).status == "TECHNICAL_ERROR"
+            assert db.scalar(text("SELECT flash_count FROM attempts")) == 0
+            assert db.scalar(text("SELECT count(*) FROM background_jobs")) == 0
