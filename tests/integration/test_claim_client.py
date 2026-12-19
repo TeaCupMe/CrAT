@@ -577,7 +577,18 @@ def test_refused_renewal_keeps_run_until_terminal_snapshot(reason: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "drop", ["part", "complete", "unknown", "flashing", "one_missing", "expired", "corrupt"]
+    "drop",
+    [
+        "part",
+        "complete",
+        "unknown",
+        "flashing",
+        "one_missing",
+        "expired",
+        "corrupt",
+        "test_part",
+        "test_unknown",
+    ],
 )
 def test_live_virtual_cli(
     peer: Peer,
@@ -588,6 +599,7 @@ def test_live_virtual_cli(
 ) -> None:
     from io import StringIO
 
+    from crat_contracts.runs import TestOrigin
     from crat_runner.cli import main
     from crat_runner.demo import samples
     from crat_runner.simulation import Firmware
@@ -596,6 +608,11 @@ def test_live_virtual_cli(
     from crat_server.analysis.bundle import analyze_bundle
 
     root = Path(__file__).resolve().parents[2] / "examples"
+    source = JOB.run
+    if drop.startswith("test_"):
+        drop = drop.removeprefix("test_")
+        origin = TestOrigin(type="TEST", request_id=JOB.run.id)
+        source = source.model_copy(update={"origin": origin})
     image = samples(get_platform("stm32f103c8t6"))[Firmware.PARTIAL]
     if drop == "unknown":
         image += b"x"
@@ -635,7 +652,9 @@ def test_live_virtual_cli(
         if operation == "claims":
             assert not runs
             claim = api.Claim.model_validate_json(body)
-            job = JOB.model_copy(update={"request_id": claim.request_id, "firmware": firmware})
+            job = JOB.model_copy(
+                update={"request_id": claim.request_id, "firmware": firmware, "run": source}
+            )
             runs.append(RunProtocol(CREDENTIALS.runner_id, claim, job, block_size=8192))
             return Reply(200, job.model_dump_json().encode())
         run = runs[0]
@@ -699,6 +718,10 @@ def test_live_virtual_cli(
         return
     assert main(launch) == 2
     journal = (folder / "controller.sqlite").read_bytes()
+    if drop != "flashing":
+        with closing(sqlite3.connect(folder / "controller.sqlite")) as db:
+            wire = db.execute("SELECT job FROM uploads").fetchone()[0]
+            assert json.loads(wire)["run"]["origin"] == source.origin.model_dump(mode="json")
     assert (
         str(JOB.lease.lease_id).encode() not in journal
         and CREDENTIALS.token.encode() not in journal
