@@ -2,6 +2,11 @@
 
 from struct import Struct
 
+from .bundle import JournalIndex, JournalStep, uart_mode
+from .measurements import Event
+
+EMPTY_TX = "uart.send.timeout.empty"
+
 _HEADER = Struct("<4sBBI")
 _PAIR = Struct("<QB")
 _TX, _RX, _GPIO, _SAMPLES = 1, 2, 3, 4
@@ -105,3 +110,38 @@ def decode_samples(data: bytes, channels: int) -> bytes:
     raw = bytes(_body(data, _SAMPLES))
     _check_samples(raw, channels)
     return raw
+
+
+def check_empty_tx(index: JournalIndex, step: JournalStep, event: Event) -> None:
+    """A deadline before the first full frame is an event, never a zero-byte TX object."""
+    if (
+        event.name != EMPTY_TX
+        or step.operation != "uart.send"
+        or step.status != "timeout"
+        or step.measurement != step.path
+        or step.detail not in ("continue", "skip_iteration", "skip_test", "abort_scenario")
+        or not step.endpoint
+        or step.reading is None
+        or step.reading.status is not None
+        or step.reading.first_loss_ns is not None
+        or event.start_ns != event.end_ns
+        or event.start_ns != step.start_ns
+        or event.clock_id != index.clock_id
+        or not event.quality.complete
+        or event.quality.timing_uncertainty_ns != 0
+        or not any(
+            route.capability == "uart"
+            and route.endpoint == step.endpoint
+            and route.instrument == event.source.instrument
+            and route.channel == event.source.channel
+            for route in index.bindings
+        )
+    ):
+        raise ValueError("Invalid empty UART transmission event")
+    mode = uart_mode(index.requirements, step.endpoint)
+    halves = (
+        2 * (1 + mode.data_bits + int(mode.parity != "none"))
+        + {"1": 2, "1.5": 3, "2": 4}[mode.stop_bits]
+    )
+    if not 0 < (step.end_ns - step.start_ns) * mode.baudrate < halves * 500_000_000:
+        raise ValueError("Impossible empty UART prefix")

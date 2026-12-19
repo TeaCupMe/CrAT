@@ -437,3 +437,96 @@ def test_rehashed_invalid_samples(fault: str, reason: str) -> None:
     accepted, receipt = transfer(altered, job)
     with pytest.raises(ValueError, match=reason):
         analyze_bundle(accepted, job, receipt, lab, profile, virtual_timing=True)
+
+
+def timed_send(deadline: int = 86_805) -> tuple[api.Assignment, ParsedScenario, RunReport]:
+    source = """
+schema_version: "1.0"
+kind: scenario
+metadata: {id: send, name: TX}
+target: {platform: stm32f103c8t6}
+limits: {timeout: 3s, max_operations: 10}
+interfaces:
+  USART1: {baudrate: 115200, data_bits: 8, parity: none, stop_bits: 1}
+variables: {deadline: DURATION}
+tests:
+  - id: tx
+    name: TX
+    steps:
+      - uart.receive.start: {interface: USART1, length: 4, handle: rx}
+      - uart.send: {interface: USART1, data: "ON", timeout: "${scenario.deadline}"}
+        id: command
+        on_timeout: skip_iteration
+      - uart.receive.wait: {handle: rx, deadline: {after: command.end, offset: 5ms}, save_as: reply}
+metrics:
+  - id: reply_ok
+    source: {test: tx, measurement: reply}
+    function: bytes_equal
+    args: {expected: {hex: "4F 4B 0D 0A"}}
+""".replace("DURATION", f"{deadline}ns")
+    lab = parse_scenario(source)
+    bench = VirtualBench(parse_document(PROFILE.decode(), HardwareProfile), lab.requirements)
+    report = execute(lab, bench, bytes.fromhex(EXAMPLE["firmware_hex"]), sha256=JOB.firmware.sha256)
+    job = JOB.model_copy(
+        update={"scenario": JOB.scenario.model_copy(update={"sha256": report.scenario_sha256})}
+    )
+    return job, lab, report
+
+
+@pytest.mark.parametrize(
+    ("deadline", "prefix"), [(1, ""), (86_805, ""), (86_806, "4f"), (173_612, "4f4e")]
+)
+def test_uart_send_timeout_is_never_a_student_grade(deadline: int, prefix: str) -> None:
+    job, lab, report = timed_send(deadline)
+    bundle, receipt = transfer(pack_report(report, job), job)
+    item = json.loads(bundle.manifest)["measurements"][0]
+    if not prefix:
+        assert item["kind"] == "event" and item["name"] == "uart.send.timeout.empty"
+        assert set(bundle.objects) == {KEY}
+    else:
+        assert item["kind"] == "uart_stream" and len(bundle.objects) >= 2
+    restored = restore_report(bundle, job, receipt, lab, PROFILE)
+    assert restored == json.loads(json.dumps(report.to_dict()))
+    assert restored["steps"][1]["reading"]["data_hex"] == prefix
+    if prefix != "4f4e":
+        outcome = analyze_bundle(bundle, job, receipt, lab, PROFILE)
+        assert outcome.status == "technical_error" and outcome.error == "incomplete_uart_send"
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["name", "route", "completed", "time", "duration", "operation", "loss", "extra_payload"],
+)
+def test_empty_uart_event_rejects_wrong_context(fault: str) -> None:
+    job, lab, report = timed_send()
+    bundle = pack_report(report, job)
+    manifest = json.loads(bundle.manifest)
+    record = manifest["measurements"][0]
+    index = json.loads(bundle.objects[KEY])
+    step = index["steps"][1]
+    if fault == "name":
+        record["name"] = "other"
+    elif fault == "route":
+        record["source"]["channel"] = "USART2"
+    elif fault == "completed":
+        step["status"] = "completed"
+    elif fault == "time":
+        record["end_ns"] += 1
+    elif fault == "duration":
+        step["end_ns"] += 1
+        index["end_ns"] += 1
+    elif fault == "operation":
+        step["operation"] = "uart.flush"
+    elif fault == "loss":
+        record["quality"]["complete"] = False
+    elif fault == "extra_payload":
+        key = uuid4()
+        manifest["objects"].append({"object_id": str(key)})
+        bundle.objects[key] = bytes.fromhex("43524154 01 01 01000000 4F")
+    bundle.objects[KEY] = json.dumps(index).encode()
+    for obj in manifest["objects"]:
+        raw = bundle.objects[UUID(obj["object_id"])]
+        obj.update(size_bytes=len(raw), sha256=sha256(raw).hexdigest())
+    altered, receipt = transfer(Bundle(json.dumps(manifest).encode(), bundle.objects), job)
+    with pytest.raises(ValueError, match="empty UART|recording source|Unreferenced data"):
+        restore_report(altered, job, receipt, lab, PROFILE)
