@@ -73,7 +73,7 @@ class _Result(_Run):
     objects: dict[UUID, str]
 
 
-def _put(path: Path, message: Contract, *, once: bool = False) -> None:
+def _put(path: Path, message: Contract, *, once: bool = False, before: int = 0) -> None:
     # Each endpoint writes only its own setgid directory. Files are never edited in place.
     new = NamedTemporaryFile(dir=path.parent, delete=False)
     tmp = Path(new.name)
@@ -84,6 +84,8 @@ def _put(path: Path, message: Contract, *, once: bool = False) -> None:
             os.fsync(new.fileno())
             if os.name == "posix":
                 os.fchmod(new.fileno(), 0o640)
+        if before and monotonic_ns() >= before:
+            raise ExchangeError("Authorization interrupted")
         if once:
             os.link(tmp, path)
         else:
@@ -164,7 +166,6 @@ class Worker:
         self._run: _Run | None = None
         self._executing = False
         self._stopped = False
-        self._last = 0
 
     def receive(self, ready: Callable[[], bool], timeout_seconds: int = 180) -> PhysicalJob:
         if self._run or self._stopped or (self._out / "started.json").exists():
@@ -187,7 +188,11 @@ class Worker:
                 if job:
                     run = _Run(**hello.model_dump(), run_id=job.run_id)
                     _match(run, job)
-                    if len(job.image_hex) != SIZE * 2 or job.profile.sha256 != PROFILE:
+                    if (
+                        len(job.image_hex) != SIZE * 2
+                        or job.profile.sha256 != PROFILE
+                        or job.profile.version != 1
+                    ):
                         raise ExchangeError("Invalid image")
                     image = bytes.fromhex(job.image_hex)
                     if (
@@ -212,9 +217,8 @@ class Worker:
                 raise ExchangeError("Missing lease")
             _match(self._run, lease)
             now = monotonic_ns()
-            if not now < lease.until_ns <= now + _VALID or self._last and now >= self._last:
+            if not now < lease.until_ns <= now + _VALID:
                 raise ExchangeError("Authorization expired")
-            self._last = lease.until_ns
         except BaseException:
             self._stopped = True
             raise
@@ -295,8 +299,18 @@ class Client:
         self._used = True
         run = _Run(**self._hello.model_dump(), run_id=job.run_id)
 
+        # Only the sender can verify continuous renewal. The isolated worker
+        # can spend several seconds in a diagnostic without polling the mailbox.
+        last = 0
+
         def pulse(until: int) -> None:
-            _put(self._in / "lease.json", _Lease(**run.model_dump(), until_ns=until))
+            nonlocal last
+            _put(
+                self._in / "lease.json",
+                _Lease(**run.model_dump(), until_ns=until),
+                before=last if until else 0,
+            )
+            last = until
 
         async def wait() -> Bundle:
             acknowledged = False

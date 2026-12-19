@@ -34,7 +34,11 @@ type Execute = Callable[[PhysicalJob, LeaseCheck, Callable[[], Awaitable[None]]]
 
 
 def _auth(auth: api.RunnerCredentials) -> None:
-    if auth.protocol_version != "1.1" or auth.profile.sha256 != PROFILE:
+    if (
+        auth.protocol_version != "1.1"
+        or auth.profile.sha256 != PROFILE
+        or auth.profile.version != 1
+    ):
         raise ClaimError("Expected a PA1 registration using protocol 1.1")
 
 
