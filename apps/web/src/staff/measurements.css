@@ -1,0 +1,49 @@
+.panel .staff-session .measurements {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+  margin-top: 22px;
+  min-width: 0;
+  .actions { margin: 10px 0; }
+  h3 { margin: 20px 0 8px; }
+  small { margin-top: 4px; }
+  button { min-height: 34px; padding: 7px 10px; }
+  summary { cursor: pointer; padding: 10px 0; color: var(--link); }
+  .scope-fields {
+    display: grid;
+    gap: 12px;
+    grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  }
+  label { display: grid; gap: 6px; min-width: 0; }
+  select, input { width: 100%; margin: 0; text-overflow: ellipsis; }
+  .scope-scroll { overflow-x: auto; max-width: 100%; }
+  table { width: 100%; border-collapse: collapse; text-align: left; margin: 10px 0; }
+  th, td { padding: 9px; border-bottom: 1px solid var(--line); min-width: 100px; }
+  code { white-space: pre-wrap; }
+  .scope-cursor {
+    display: grid;
+    grid-template-columns: auto minmax(0,1fr);
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .mark-A { border-left: 5px solid var(--link); }
+  .mark-B { border-left: 5px solid var(--red); }
+  .scope-plot {
+    width: 100%;
+    min-width: 600px;
+    display: block;
+    background: var(--bg);
+    border-radius: 10px;
+    cursor: crosshair;
+    font: 12px var(--font);
+    user-select: none;
+    text { fill: var(--fg); }
+    line, path { stroke-width: 2px; fill: none; vector-effect: non-scaling-stroke; }
+    .scope-band { fill: var(--green); opacity: 0.09; }
+    .scope-grid { stroke: var(--line); stroke-width: 1px; }
+    .scope-limit { stroke: var(--green); stroke-dasharray: 2 4; }
+    .signal, .cursor-A { stroke: var(--link); }
+    .cursor-A, .cursor-B { stroke-dasharray: 5 3; }
+    .cursor-B { stroke: var(--red); }
+    .second { stroke: var(--warning); stroke-dasharray: 5 4; }
+  }
+}

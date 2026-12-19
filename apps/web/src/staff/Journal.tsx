@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import GradeDecision from "./GradeDecisionForm";
 import { readAttempt, type RecordView } from "./journalData";
 import type { Schema, StaffClient } from "./client";
 import { Badge, Icon, status, type Row, type ScreenProps } from "./ui";
+
+const MeasurementViewer = lazy(() => import("./MeasurementViewer"));
 
 const receipt = {
   pending: "Ожидается запись в Moodle",
@@ -16,7 +18,8 @@ const reasons: Record<string, string> = {
 };
 const score = (g: Schema["GradeRevision"]) => g.value + " / " + g.scale.maximum;
 
-function Detail({ api, row, onSaved }: { api: StaffClient; row: Row; onSaved: () => void }) {
+function Detail({ api, row, peers, onSaved }: { api: StaffClient; row: Row; peers: Row[]; onSaved: () => void }) {
+  const [criterion, measure] = useState<string>();
   const [record, set] = useState<RecordView>();
   const [failed, fail] = useState(false);
   useEffect(() => {
@@ -57,11 +60,21 @@ function Detail({ api, row, onSaved }: { api: StaffClient; row: Row; onSaved: ()
                 {criterion.name}
                 <small>{reasons[criterion.explanation] ?? criterion.explanation} · {criterion.visible ? "В отчёте студента" : "Для преподавателя"}</small>
               </div>
-              <strong>{criterion.earned} / {criterion.maximum}</strong>
+              <div>
+                <strong>{criterion.earned} / {criterion.maximum}</strong>
+                <button onClick={() => measure(criterion.id)}>К измерениям</button>
+              </div>
             </div>
           ))}
         </>
       )}
+      {report && <button onClick={() => measure("")}>Все измерения</button>}
+      {report && criterion !== undefined && <Suspense fallback={<p role="status">Открываем измерения…</p>}>
+        <MeasurementViewer key={row.id + criterion} api={api} source={{ kind: "attempt", id: row.id }}
+          alternatives={peers.filter((r) => r.id !== row.id && r.assignment_id === row.assignment_id && !!r.grade)
+            .map((r) => ({ id: r.id, label: r.student + " · №" + (r.attempt_number + 1) }))}
+          report={report} criterion={criterion} close={() => measure(undefined)} />
+      </Suspense>}
     </div>
   );
 }
@@ -145,7 +158,7 @@ export function Journal({ api, lab, initialAssignment }: ScreenProps & { initial
           </button>
           {selected === row.id && (
             <>
-              <Detail api={api} row={row} onSaved={() => load({ ...filter })} />
+              <Detail api={api} row={row} peers={page.items} onSaved={() => load({ ...filter })} />
               {!filter.assignment_id && <button onClick={() => load({ ...filter, assignment_id: row.assignment_id, cursor: undefined })}>Сдачи по этой привязке</button>}
             </>
           )}
