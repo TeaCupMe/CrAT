@@ -41,6 +41,14 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="Подавить ответ на команду с указанным номером (с 1)",
     )
+    pi = commands.add_parser("diagnose-pi", help="Проверить Raspberry Pi без подключения к DUT")
+    pi.add_argument("scenario", type=Path)
+    pi.add_argument("--profile", type=Path, required=True)
+    pi.add_argument("--map", dest="mapping", type=Path, required=True)
+    pi.add_argument("--timeout", type=int, default=10, help="Общий срок проверки в секундах, 1–60")
+    pi.add_argument(
+        "--verify-jlink", action="store_true", help="Сверить дескриптор USB через sysfs"
+    )
     registration = commands.add_parser(
         "register-virtual", help="Регистрация виртуального стенда K2"
     )
@@ -61,6 +69,18 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--state", required=True, type=Path)
         command.add_argument("--ca-file")
     args = parser.parse_args(argv)
+    if args.command == "diagnose-pi":
+        from .pi_diagnostics import diagnose as diagnose_pi
+
+        result = diagnose_pi(
+            args.scenario,
+            args.profile,
+            args.mapping,
+            verify_jlink=args.verify_jlink,
+            timeout=args.timeout,
+        )
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return 0 if result["ok"] else 1
     if args.command == "register-virtual":
         return register(args.state, args.origin, args.ca_file)
     if args.command == "serve-virtual":
