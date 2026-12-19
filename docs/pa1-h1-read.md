@@ -82,7 +82,7 @@ sudo -u crat-runner -- /opt/crat-runner/current/venv/bin/crat-runner check-pa1-h
 Проверка использует актуальную [диагностику Pi](network-runner.md#пассивная-диагностика-raspberry-pi-без-dut)
 с проверкой дескриптора J-Link через sysfs. Для этого варианта допуска
 поддерживается Raspberry Pi 3 Model B Rev 1.2, Ubuntu 24.04 arm64.
-На каждый диагностический опрос отводится одна секунда. Читаются только
+Первичная диагностика ограничена 10 секундами. Читаются только
 метаданные. Команда не запускает Commander, не открывает UART и не запрашивает
 линии GPIO. Прежний снимок диагностики подставить нельзя.
 
@@ -91,6 +91,9 @@ sudo -u crat-runner -- /opt/crat-runner/current/venv/bin/crat-runner check-pa1-h
 проверьте отдельный отчёт `diagnose-pi --verify-jlink` с теми же файлами.
 В любом результате `dut_access`, `write_authorized` и `jobs_authorized`
 равны `false`. Результат CLI нельзя предъявить как пропуск.
+
+Отдельная [команда чтения H2](pa1-h2-capture.md) повторно проверяет
+решение перед сеансом, в ходе ожидания и после завершения.
 
 ## Отзыв
 

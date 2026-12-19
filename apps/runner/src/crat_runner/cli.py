@@ -59,10 +59,20 @@ def main(argv: list[str] | None = None) -> int:
     h1 = commands.add_parser(
         "check-pa1-h1", help="Сверить локальное решение H1 без подключения к DUT"
     )
-    h1.add_argument("scenario", type=Path)
-    h1.add_argument("--profile", type=Path, required=True)
-    h1.add_argument("--map", dest="mapping", type=Path, required=True)
-    h1.add_argument("--kit-id", type=UUID, required=True)
+    h2 = commands.add_parser(
+        "capture-pa1-h2", help="Локальное диагностическое чтение DUT через J-Link после H1"
+    )
+    for local in (h1, h2):
+        local.add_argument("scenario", type=Path)
+        local.add_argument("--profile", type=Path, required=True)
+        local.add_argument("--map", dest="mapping", type=Path, required=True)
+        local.add_argument("--kit-id", type=UUID, required=True)
+    target = h2.add_mutually_exclusive_group(required=True)
+    target.add_argument("--identity-only", action="store_true")
+    target.add_argument("--image", choices=("reference", "partial"))
+    h2.add_argument("--build", type=Path)
+    h2.add_argument("--pa1-brr136", action="store_true")
+    h2.add_argument("--readbacks", type=Path, help="Закрытый каталог проверенных копий")
     register_monitor = commands.add_parser(
         "register-monitor-pi", help="Отдельная регистрация пассивного монитора Raspberry Pi"
     )
@@ -92,6 +102,23 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--state", required=True, type=Path)
         command.add_argument("--ca-file")
     args = parser.parse_args(argv)
+    if args.command == "capture-pa1-h2":
+        from .pa1_h1 import Readiness
+        from .pa1_h2 import capture
+
+        if args.identity_only and (args.build or args.readbacks or args.pa1_brr136):
+            h2.error("--identity-only допускает только сверку регистров без сохранения")
+        if args.image and not args.build:
+            h2.error("Для --image укажите --build")
+        entry = capture(
+            Readiness(args.scenario, args.profile, args.mapping, args.kit_id),
+            image=args.image,
+            build=args.build,
+            pa1_brr136=args.pa1_brr136,
+            records=args.readbacks,
+        )
+        print(json.dumps(entry, indent=2))
+        return 0 if entry["ok"] else 1
     if args.command == "check-pa1-h1":
         from .pa1_h1 import Readiness
 

@@ -7,12 +7,13 @@ import signal
 import stat
 import struct
 import sys
+from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
 from crat_contracts.hardware import HardwareProfile
-from crat_scenario import ScenarioError, parse_scenario
+from crat_scenario import ParsedScenario, ScenarioError, parse_scenario
 from crat_scenario.check_hardware import parse_document
 from crat_scenario.hardware import HardwareError
 from crat_scenario.source import MAX_BYTES
@@ -95,6 +96,20 @@ def _dependencies(root: Path) -> dict[str, str]:
     }
 
 
+# Parse only when document bytes change. Never cache a hardware report,
+# permissions, identity, an authorization result or a file by pathname.
+@lru_cache(maxsize=1)
+def _lab(source: str) -> ParsedScenario:
+    lab = parse_scenario(source)
+    lab.check_execution()
+    return lab
+
+
+@lru_cache(maxsize=1)
+def _profile(source: str) -> HardwareProfile:
+    return parse_document(source, HardwareProfile)
+
+
 def _check(
     report: dict[str, Any],
     scenario: Path,
@@ -111,10 +126,9 @@ def _check(
         return
     stage = "profile"
     try:
-        hardware = parse_document(_input(profile), HardwareProfile)
+        hardware = _profile(_input(profile))
         stage = "scenario"
-        lab = parse_scenario(_input(scenario))
-        lab.check_execution()
+        lab = _lab(_input(scenario))
         stage = "map"
         selectors = read_map(mapping)
         if ports:

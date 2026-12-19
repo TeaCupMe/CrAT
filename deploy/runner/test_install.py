@@ -20,6 +20,16 @@ else:
 INSTALLED = False
 
 
+class ReleaseInputs(unittest.TestCase):
+    def test_both_manifest_files_affect_release_id(self) -> None:
+        self.assertEqual(set(install.H2_MANIFESTS), {"SHA256SUMS", "pa1-brr136/SHA256SUMS"})
+        current = install.revision()
+        for key in tuple(install.H2_MANIFESTS):
+            with patch.dict(install.H2_MANIFESTS):
+                del install.H2_MANIFESTS[key]
+                self.assertNotEqual(install.revision(), current)
+
+
 class StagedInstall(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(self.enterContext(TemporaryDirectory()))
@@ -113,6 +123,11 @@ class StagedInstall(unittest.TestCase):
         self.assertEqual(self.builds, 2)
         self.assertEqual((self.app / "current").resolve(), self.app / "releases/second")
         self.assertTrue((self.app / "releases/first/ready").is_file())
+        for source, name in install.H2_MANIFESTS.items():
+            self.assertEqual(
+                (self.app / "current" / name).read_bytes(),
+                (install.REPO / "firmware/f411" / source).read_bytes(),
+            )
         for name in install.PI_EXAMPLES:
             self.assertEqual(
                 (self.app / "current" / Path(name).name).read_bytes(),

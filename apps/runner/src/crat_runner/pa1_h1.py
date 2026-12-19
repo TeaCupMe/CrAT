@@ -7,6 +7,7 @@ import stat
 import sys
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 from time import monotonic
@@ -192,6 +193,13 @@ def _read(path: Path, *, private_group: int | None = None) -> bytes:
     return data
 
 
+def trusted_manifest(path: Path) -> bytes:
+    data = _read(path)
+    if len(data) > 4096:
+        raise _Denied("manifest_too_large")
+    return data
+
+
 def _protocol(group: int) -> tuple[_Protocol, bytes]:
     try:
         data = _read(_DECISION, private_group=group)
@@ -292,11 +300,14 @@ class Readiness:
         return Commander(serial=guard.binding[0], speed_khz=1000, authorize=guard.authorize)
 
 
-def _diagnose(source: Readiness, permit: _Protocol) -> tuple[str, Inventory]:
+@lru_cache(maxsize=1)
+def _approved_profile(raw: bytes) -> HardwareProfile:
+    return parse_document(raw.decode("utf-8-sig"), HardwareProfile)
+
+
+def _diagnose(source: Readiness, permit: _Protocol, *, initial: bool) -> tuple[str, Inventory]:
     _bound_file(source.scenario, permit.scenario_sha256)
-    hardware = parse_document(
-        _bound_file(source.profile, permit.profile_sha256).decode("utf-8-sig"), HardwareProfile
-    )
+    hardware = _approved_profile(_bound_file(source.profile, permit.profile_sha256))
     selectors = BenchMap.model_validate(
         json.loads(
             _bound_file(source.mapping, permit.map_sha256).decode("utf-8-sig"),
@@ -304,7 +315,13 @@ def _diagnose(source: Readiness, permit: _Protocol) -> tuple[str, Inventory]:
         )
     )
     _bindings(hardware, selectors)
-    result = diagnose(source.scenario, source.profile, source.mapping, verify_jlink=True, timeout=1)
+    result = diagnose(
+        source.scenario,
+        source.profile,
+        source.mapping,
+        verify_jlink=True,
+        timeout=10 if initial else 1,
+    )
     if (
         result.get("ok") is not True
         or result.get("snapshot_matches") is not True
@@ -354,7 +371,7 @@ class _Guard:
                 self.deadline = tick + (end - now).total_seconds()
             if tick >= self.deadline:
                 raise _Denied("outside_validity")
-            binding = _diagnose(self.source, permit)
+            binding = _diagnose(self.source, permit, initial=self.binding is None)
             if self.binding is not None and self.binding != binding:
                 raise _Denied("binding_changed")
             if _read(_DECISION, private_group=group) != raw:
