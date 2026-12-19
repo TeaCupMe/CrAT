@@ -56,6 +56,10 @@ def main(argv: list[str] | None = None) -> int:
     pi.add_argument(
         "--verify-jlink", action="store_true", help="Сверить дескриптор USB через sysfs"
     )
+    local_trial = commands.add_parser(
+        "trial-pa1", help="Один разрешённый локальный запуск BlackPill через OpenOCD"
+    )
+    local_trial.add_argument("--request-id", type=UUID, required=True)
     h1 = commands.add_parser(
         "check-pa1-h1", help="Сверить локальное решение H1 без подключения к DUT"
     )
@@ -102,6 +106,18 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--state", required=True, type=Path)
         command.add_argument("--ca-file")
     args = parser.parse_args(argv)
+    if args.command == "trial-pa1":
+        from .instruments import DriverError
+        from .pa1_trial import run_local
+
+        try:
+            print(json.dumps(run_local(args.request_id), indent=2))
+            return 0
+        except DriverError as exc:
+            print(json.dumps({"status": "technical_error", "problem": exc.reason}))
+        except (OSError, ValueError, RuntimeError):
+            print(json.dumps({"status": "refused", "problem": "check_grant_and_bench"}))
+        return 1
     if args.command == "capture-pa1-h2":
         from .pa1_h1 import Readiness
         from .pa1_h2 import capture

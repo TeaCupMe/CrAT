@@ -371,6 +371,16 @@ class _PhysicalProgrammer(jp.TrialProgrammer):
         "probe", "linux.openocd_jlink", "0.12.0", frozenset({"flash", "reset"}), False
     )
 
+    def flash(self, image: bytes, *, address: int, sha256: str) -> None:
+        super().flash(image, address=address, sha256=sha256)
+        self.verify(image, address=address)
+
+    def reset(self) -> None:
+        self.reset_run()
+
+    def hold_reset(self) -> None:
+        self.reset_halt()
+
     def __init__(
         self,
         settings: Bench,

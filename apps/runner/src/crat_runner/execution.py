@@ -231,6 +231,10 @@ def execute(
             bench.programmer.flash(image, address=address, sha256=sha256)
             if observer:
                 observer.executing()
+            # Flash erase and verified readback have a separate driver deadline.
+            # The physical journal starts when the verified image is ready for the DSL.
+            if not any(device.virtual for device in report.devices):
+                report.start_ns = bench.clock.now_ns
             _Execution(doc, bench, report, observer).run()
     except TimeoutError as error:
         report.status = "limit_exceeded"

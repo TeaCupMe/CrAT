@@ -104,7 +104,7 @@ def bench(kit: Kit, rig: Rig, monkeypatch: pytest.MonkeyPatch) -> Bench:
     monkeypatch.setattr(offline, "TRIAL", release / "f411-pa1-brr136.sha256")
     monkeypatch.setattr(h2, "_RELEASES", release.parent)
     monkeypatch.setattr(h2, "sys", SimpleNamespace(prefix=str(release / "venv"), platform="linux"))
-    monkeypatch.setattr(h2, "_session", nullcontext)
+    monkeypatch.setattr(h2, "exclusive_session", nullcontext)
     monkeypatch.setattr(link, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.setattr(link, "os", SimpleNamespace(geteuid=lambda: 1155))
     kit.fake_process.TimeoutExpired = subprocess.TimeoutExpired
@@ -270,7 +270,7 @@ def test_service_lock(kit: Kit, rig: Rig, monkeypatch: pytest.MonkeyPatch) -> No
 
     state = rig.root / "state"
     state.mkdir(mode=0o700)
-    monkeypatch.setattr(h2, "_STATE", state)
+    monkeypatch.setattr(h2, "STATE", state)
     fd = os.open(state, os.O_RDONLY | os.O_DIRECTORY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

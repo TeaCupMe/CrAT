@@ -79,7 +79,7 @@ def kit(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> Kit:
     }
     probe = Mock()
     monkeypatch.setattr(jlink_capture, "subprocess", probe)
-    monkeypatch.setattr(h1, "_account", lambda: 1234)
+    monkeypatch.setattr(h1, "service_group", lambda: 1234)
     monkeypatch.setattr(h1, "check_ownership", Mock())
     installation = rig.root / "opt/SEGGER/JLink"
     monkeypatch.setattr(h1, "_COMMANDER", installation / "JLinkExe")

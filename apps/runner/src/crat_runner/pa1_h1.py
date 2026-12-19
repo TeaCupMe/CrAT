@@ -45,7 +45,13 @@ class _Denied(ValueError):
     pass
 
 
-class _Protocol(Contract):
+class HostBinding(Contract):
+    host_sha256: Sha256
+    jlink_sha256: Sha256
+    cp2102_sha256: Sha256
+
+
+class _Protocol(HostBinding):
     format_id: Literal["crat.blackpill.pa1.h1/1"] = Field(alias="schema")
     decision: Literal["ALLOW_H2_READ_ONLY"]
     kit_id: str
@@ -75,9 +81,6 @@ class _Protocol(Contract):
     profile_sha256: Sha256
     scenario_sha256: Sha256
     map_sha256: Sha256
-    host_sha256: Sha256
-    jlink_sha256: Sha256
-    cp2102_sha256: Sha256
 
     @field_validator("engineer", "pcb_revision", "schematic", "power_source", "clock_source")
     @classmethod
@@ -125,14 +128,14 @@ class _Protocol(Contract):
             raise _Denied("unconfirmed_safety_checks")
 
 
-def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+def unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
     data = dict(pairs)
     if len(data) != len(pairs):
         raise _Denied("duplicate_key")
     return data
 
 
-def _utc(value: str) -> datetime:
+def utc_time(value: str) -> datetime:
     if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", value):
         raise _Denied("invalid_period")
     return datetime.fromisoformat(value)
@@ -142,7 +145,7 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _account() -> int:
+def service_group() -> int:
     if sys.platform != "linux" or not os.geteuid():
         raise _Denied("unsupported_account")
     import grp
@@ -167,7 +170,7 @@ def check_ownership(
         raise _Denied("untrusted_decision")
 
 
-def _owned_path(path: Path) -> Path:
+def owned_path(path: Path) -> Path:
     for directory in reversed(path.absolute().parents):
         info = directory.lstat()
         if stat.S_ISLNK(info.st_mode) and info.st_uid == 0:
@@ -179,13 +182,13 @@ def _owned_path(path: Path) -> Path:
     return resolved
 
 
-def _read(path: Path, *, private_group: int | None = None) -> bytes:
+def read_owned(path: Path, *, private_group: int | None = None) -> bytes:
     # Resolve the installer-managed current release directory once per read.
     if path.is_symlink():
         raise _Denied("untrusted_file")
     if private_group is not None and path.parent.is_symlink():
         raise _Denied("untrusted_decision")
-    path = _owned_path(path)
+    path = owned_path(path)
     limit = 16384 if private_group is not None else MAX_BYTES
     with pinned(path) as selected:
         info = selected.stat()
@@ -200,7 +203,7 @@ def _read(path: Path, *, private_group: int | None = None) -> bytes:
 
 
 def trusted_manifest(path: Path) -> bytes:
-    data = _read(path)
+    data = read_owned(path)
     if len(data) > 4096:
         raise _Denied("manifest_too_large")
     return data
@@ -208,8 +211,8 @@ def trusted_manifest(path: Path) -> bytes:
 
 def _protocol(group: int) -> tuple[_Protocol, bytes]:
     try:
-        data = _read(_DECISION, private_group=group)
-        raw = json.loads(data.decode("utf-8"), object_pairs_hook=_unique)
+        data = read_owned(_DECISION, private_group=group)
+        raw = json.loads(data.decode("utf-8"), object_pairs_hook=unique_fields)
         if (
             not isinstance(raw, dict)
             or cast(dict[str, object], raw).get("decision") != "ALLOW_H2_READ_ONLY"
@@ -222,14 +225,14 @@ def _protocol(group: int) -> tuple[_Protocol, bytes]:
         raise _Denied("invalid_or_missing_decision") from exc
 
 
-def _bound_file(path: Path, digest: str) -> bytes:
-    data = _read(path)
+def bound_file(path: Path, digest: str) -> bytes:
+    data = read_owned(path)
     if sha256(data).hexdigest() != digest:
         raise _Denied("document_changed")
     return data
 
 
-def _bindings(profile: HardwareProfile, mapping: BenchMap) -> None:
+def check_wiring(profile: HardwareProfile, mapping: BenchMap) -> None:
     gpio, serial, probe = (
         mapping.gpio.instrument,
         mapping.serial.instrument,
@@ -256,7 +259,7 @@ def _bindings(profile: HardwareProfile, mapping: BenchMap) -> None:
         raise _Denied("unsupported_wiring")
 
 
-def _identity(permit: _Protocol, mapping: BenchMap) -> str:
+def probe_identity(permit: HostBinding, mapping: BenchMap) -> str:
     # Local only. Serial numbers are never included in a report or in the map.
     host = text(_MACHINE)
     if (
@@ -307,26 +310,26 @@ class Readiness:
 
 
 @lru_cache(maxsize=1)
-def _approved_profile(raw: bytes) -> HardwareProfile:
+def approved_profile(raw: bytes) -> HardwareProfile:
     return parse_document(raw.decode("utf-8-sig"), HardwareProfile)
 
 
-def _stamp(info: os.stat_result) -> tuple[int, ...]:
+def file_stamp(info: os.stat_result) -> tuple[int, ...]:
     return info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns, info.st_mtime_ns
 
 
 @lru_cache(maxsize=2)
-def _tool_digest(path: Path, stamp: tuple[int, ...]) -> str:
+def tool_digest(path: Path, stamp: tuple[int, ...]) -> str:
     # Hash once per unchanged root-owned inode. Re-reading the whole library
     # on every poll would delay revocation on a Pi with slow storage.
     with pinned(path) as selected:
         info = selected.stat()
         check_ownership(info)
-        if _stamp(info) != stamp:
+        if file_stamp(info) != stamp:
             raise _Denied("jlink_installation_changed")
         with selected.open("rb") as stream:
             value = file_digest(stream, "sha256").hexdigest()
-        if _stamp(selected.stat()) != stamp:
+        if file_stamp(selected.stat()) != stamp:
             raise _Denied("jlink_installation_changed")
     return value
 
@@ -336,23 +339,23 @@ def _check_tools(permit: _Protocol) -> None:
         (_COMMANDER, permit.commander_sha256),
         (_COMMANDER.with_name("libjlinkarm.so"), permit.libjlinkarm_sha256),
     ):
-        target = _owned_path(path)
+        target = owned_path(path)
         info = target.stat()
         check_ownership(info)
-        if _tool_digest(target, _stamp(info)) != expected:
+        if tool_digest(target, file_stamp(info)) != expected:
             raise _Denied("jlink_installation_changed")
 
 
 def _diagnose(source: Readiness, permit: _Protocol, *, initial: bool) -> tuple[str, Inventory]:
-    _bound_file(source.scenario, permit.scenario_sha256)
-    hardware = _approved_profile(_bound_file(source.profile, permit.profile_sha256))
+    bound_file(source.scenario, permit.scenario_sha256)
+    hardware = approved_profile(bound_file(source.profile, permit.profile_sha256))
     selectors = BenchMap.model_validate(
         json.loads(
-            _bound_file(source.mapping, permit.map_sha256).decode("utf-8-sig"),
-            object_pairs_hook=_unique,
+            bound_file(source.mapping, permit.map_sha256).decode("utf-8-sig"),
+            object_pairs_hook=unique_fields,
         )
     )
-    _bindings(hardware, selectors)
+    check_wiring(hardware, selectors)
     result = diagnose(
         source.scenario,
         source.profile,
@@ -374,11 +377,11 @@ def _diagnose(source: Readiness, permit: _Protocol, *, initial: bool) -> tuple[s
         raise _Denied("diagnostics_failed")
     _check_tools(permit)
     inventory = Inventory.model_validate(result["inventory"])
-    serial = _identity(permit, selectors)
+    serial = probe_identity(permit, selectors)
     # A current-release switch or map change during the diagnostic must fail closed.
-    _bound_file(source.scenario, permit.scenario_sha256)
-    _bound_file(source.profile, permit.profile_sha256)
-    _bound_file(source.mapping, permit.map_sha256)
+    bound_file(source.scenario, permit.scenario_sha256)
+    bound_file(source.profile, permit.profile_sha256)
+    bound_file(source.mapping, permit.map_sha256)
     return serial, inventory
 
 
@@ -395,12 +398,12 @@ class _Guard:
         if self.problem is not None:
             return False
         try:
-            group = _account()
+            group = service_group()
             permit, raw = _protocol(group)
             permit.check(self.source.kit_id)
             if self.decision is not None and self.decision != raw:
                 raise _Denied("decision_changed")
-            start, end = _utc(permit.valid_from), _utc(permit.valid_until)
+            start, end = utc_time(permit.valid_from), utc_time(permit.valid_until)
             tick = monotonic()
             now = _now()
             if not start <= now < end:
@@ -412,7 +415,7 @@ class _Guard:
             binding = _diagnose(self.source, permit, initial=self.binding is None)
             if self.binding is not None and self.binding != binding:
                 raise _Denied("binding_changed")
-            if _read(_DECISION, private_group=group) != raw:
+            if read_owned(_DECISION, private_group=group) != raw:
                 raise _Denied("decision_changed")
             if not start <= _now() < end or monotonic() >= self.deadline:
                 raise _Denied("outside_validity")

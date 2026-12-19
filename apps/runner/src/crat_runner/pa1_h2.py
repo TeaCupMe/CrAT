@@ -17,7 +17,7 @@ from .jlink_capture import Capture, Commander
 from .pa1_h1 import Readiness, trusted_manifest
 from .pi_inventory import pinned
 
-_STATE = Path("/var/lib/crat-runner")
+STATE = Path("/var/lib/crat-runner")
 _RELEASES = Path("/opt/crat-runner/releases")
 _SUFFIXES = ("idcode.bin", "flash-kib.bin", "readback.bin")
 
@@ -39,14 +39,14 @@ def _private(directory: Path) -> None:
 
 
 @contextmanager
-def _session() -> Generator[None]:
+def exclusive_session() -> Generator[None]:
     if sys.platform != "linux" or not os.geteuid():
         raise CheckError("unsupported_account")
     import fcntl
 
     # The fixed service directory is shared by all H2 invocations regardless
     # of their kit ID, release, output path or image choice.
-    fd = os.open(_STATE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    fd = os.open(STATE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
         _private(Path(f"/proc/self/fd/{fd}"))
         try:
@@ -128,7 +128,10 @@ def capture(
         elif image not in PAIR or build is None:
             raise CheckError("invalid_selection")
         stage = "session"
-        with _session(), pinned(records) if records is not None else nullcontext() as output:
+        with (
+            exclusive_session(),
+            pinned(records) if records is not None else nullcontext() as output,
+        ):
             prior = None
             expected = b""
             if image is not None and build is not None:
