@@ -10,6 +10,9 @@
       select { width: 100%; text-overflow: ellipsis; }
     }
     article { margin-block: 12px; padding: 14px; border-radius: 10px; background: var(--bg); }
+    article > button, article form { margin-top: 12px; }
+    article form label { display: grid; gap: 6px; }
+    article input { min-width: 0; width: 100%; }
     article.WARNING { border-left: 4px solid var(--warning); }
     article.CRITICAL { border-left: 4px solid var(--red); }
     small { margin-block: 6px; }

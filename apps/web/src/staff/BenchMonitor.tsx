@@ -6,11 +6,12 @@ import {
   readIncidents, reasons, stages, type DeviceScope, type QueueFilter, type NoticeFilter,
 } from "./queueFeed";
 import { Icon, type ScreenProps } from "./ui";
+import MaintenancePlan, { type DrainRequest } from "./MaintenancePlan";
 import "./monitor.css";
 
 export type Target = { pane: "benches"; bench?: string; instrument?: string } | { pane: "queue"; work?: string } | { pane: "notices"; device?: DeviceScope };
 type Props = ScreenProps & {
-  benches: Bench[]; target: Target; jump: (target: Target) => void; locked: boolean;
+  benches: Bench[]; schedule?: DrainRequest; target: Target; jump: (target: Target) => void; locked: boolean;
 };
 type Notice = Schema["StaffNotification"];
 type Feed<T> = { page?: T; error?: string };
@@ -46,13 +47,14 @@ function Pager({ cursor, next, go }: { cursor?: string; next?: string | null; go
   </div>;
 }
 
-function Queue({ api, lab, initial, benches, jump }: Pick<Props, "api" | "lab" | "benches" | "jump"> & { initial?: string }) {
+function Queue({ api, lab, initial, benches, jump, schedule }: Pick<Props, "api" | "lab" | "benches" | "jump" | "schedule"> & { initial?: string }) {
   const [filter, change] = useState<QueueFilter>({ work_id: initial });
   const { page, error, refresh } = useFeed(useCallback((signal) =>
     readQueue(api, lab, filter, signal), [api, lab, filter]));
   function update(next: Partial<QueueFilter>) {
     change({ ...filter, cursor: undefined, ...next });
   }
+  const equipment = new Map(benches.map((bench) => [bench.id, bench]));
   const bindings = new Set(page?.binding_ids);
   if (filter.binding_id) bindings.add(filter.binding_id);
   return <section className="monitor card box" aria-label="Очередь испытаний">
@@ -87,8 +89,9 @@ function Queue({ api, lab, initial, benches, jump }: Pick<Props, "api" | "lab" |
     {error ? <p role="alert">{error}</p> : !page ? <p role="status">Загружаем очередь…</p> : <>
       <p>Снимок · {time(page.observed_at)} · Обновление каждые 30 с</p>
       {!page.items.length && <p>По этому запросу работ нет.</p>}
-      {page.items.map((item) => (
-        <article key={item.state + item.id}>
+      {page.items.map((item) => {
+        const bench = item.bench_id && equipment.get(item.bench_id);
+        return <article key={item.state + item.id}>
           <div className="heading">
             <strong>{item.origin === "TEST" ? "Тестовый запуск" : "Сдача"} · {stateNames[item.state]}</strong>
             <span>{time(item.since)}{item.state === "QUEUED" && " · Ожидание " + elapsed(item.since, page.observed_at)}</span>
@@ -99,18 +102,23 @@ function Queue({ api, lab, initial, benches, jump }: Pick<Props, "api" | "lab" |
           {item.reason && <p>{reasons[item.reason]} Совместимо · {item.compatible} · Доступно сейчас · {item.available}</p>}
           <div className="actions">
             {item.bench_id && <button onClick={() => jump({ pane: "benches", bench: item.bench_id! })}>
-              Стенд · {benches.find((b) => b.id === item.bench_id)?.name ?? item.bench_id}
+              Стенд · {bench ? bench.name : item.bench_id}
             </button>}
             {!filter.work_id && <button onClick={() => change({ work_id: item.work_id })}>История работы</button>}
           </div>
-        </article>
-      ))}
+          {bench && item.state === "ACTIVE" && lab.roles.includes("admin") && (
+            bench.state === "BUSY" ? <MaintenancePlan key={bench.id + ":" + bench.revision}
+              api={api} lab={lab} bench={bench} run={item} schedule={schedule} />
+              : <small>Обновите список стендов перед планированием обслуживания.</small>
+          )}
+        </article>;
+      })}
     </>}
     <Pager cursor={filter.cursor} next={page?.next_cursor} go={(cursor) => update({ cursor })} />
   </section>;
 }
 
-export default function BenchMonitor({ api, lab, benches, target, jump, locked }: Props) {
+export default function BenchMonitor({ api, lab, benches, target, jump, locked, schedule }: Props) {
   const [filter, change] = useState<NoticeFilter>({});
   const [busy, mark] = useState("");
   const [message, notify] = useState("");
@@ -149,7 +157,7 @@ export default function BenchMonitor({ api, lab, benches, target, jump, locked }
         <Icon name="warn" />Уведомления{page && " · " + page.unread_count}
       </button>
     </nav>
-    {target.pane === "queue" && <Queue key={target.work} api={api} lab={lab} benches={benches} jump={jump} initial={target.work} />}
+    {target.pane === "queue" && <Queue key={target.work} api={api} lab={lab} benches={benches} jump={jump} initial={target.work} schedule={schedule} />}
     {active && <section className="monitor card box" aria-label="Уведомления лаборатории">
       <div className="heading">
         <h2>Уведомления лаборатории</h2>

@@ -40,7 +40,7 @@ export function connections(profile: Hardware) {
   return lines;
 }
 
-export async function readDiagram(api: StaffClient, lab: Lab, bench: Bench, signal: AbortSignal) {
+export async function readBenchProfile(api: StaffClient, lab: Lab, bench: Bench, signal: AbortSignal) {
   if (!mayManage(lab)) throw Error("Нет доступа");
   const data = await api("getBenchProfile", { path: { id: bench.id }, signal });
   signal.throwIfAborted();
@@ -48,5 +48,10 @@ export async function readDiagram(api: StaffClient, lab: Lab, bench: Bench, sign
   if (data.bench_id !== bench.id || ref.id !== bench.profile.id || ref.version !== bench.profile.version ||
     ref.sha256 !== bench.profile.sha256 || data.profile.kind !== "hardware_profile")
     throw Error("Версия профиля изменилась");
+  return data;
+}
+
+export async function readDiagram(api: StaffClient, lab: Lab, bench: Bench, signal: AbortSignal) {
+  const data = await readBenchProfile(api, lab, bench, signal);
   return { profile: data.profile, lines: connections(data.profile) };
 }

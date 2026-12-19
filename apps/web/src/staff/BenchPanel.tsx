@@ -5,6 +5,7 @@ import {
   type Bench, type Command, type Profile,
 } from "./benchControl";
 import { Icon, type ScreenProps } from "./ui";
+import { prepareDrain } from "./benchDrain";
 import BenchMonitor, { type Target } from "./BenchMonitor";
 import PiDiagnostics from "./PiDiagnostics";
 import BenchHealth from "./BenchHealth";
@@ -14,7 +15,8 @@ import "./benches.css";
 
 type Directory = Awaited<ReturnType<typeof readBenches>>;
 type Invitation = Awaited<ReturnType<typeof invite>> & { bench: string };
-type Pending = { bench: string; action: Command; id: string };
+type Pending = { bench: string; action: Command | "drain"; id: string };
+const actionTitles = { ...commands, drain: "Обслуживание после запуска" };
 const profileName = (profile: Profile) => profile.name + " · v" + profile.published.version;
 
 function Settings({ profiles, bench, submit, cancel, busy }: {
@@ -108,6 +110,7 @@ export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { ac
   const [waiting, setWaiting] = useState<Pending>();
   const [ticket, setTicket] = useState<Invitation>();
   const [save] = useState(() => configureBenches(api));
+  const [drain] = useState(() => prepareDrain(api));
   const manage = mayManage(lab);
 
   const reload = useCallback(() => {
@@ -140,7 +143,7 @@ export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { ac
           timer = setTimeout(poll, 3000);
           return;
         }
-        if (result.status === "SUCCEEDED") notify("Выполнено · " + commands[waiting.action]);
+        if (result.status === "SUCCEEDED") notify("Выполнено · " + actionTitles[waiting.action]);
         else fail(result.errors?.[0]?.message ?? "Стенд не подтвердил выполнение.");
       } catch (error) {
         if (controller.signal.aborted) return;
@@ -209,13 +212,22 @@ export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { ac
 
       {error && <p className="note error" role="alert">{error}</p>}
       {message && <p className="note" role="status">{message}</p>}
-      {waiting && <p className="note" role="status">{commands[waiting.action]} · Ждём подтверждения от раннера
+      {waiting && <p className="note" role="status">{actionTitles[waiting.action]} · {waiting.action === "drain"
+        ? "Ждём завершения текущего запуска. Прекращение отслеживания не отменит обслуживание."
+        : "Ждём подтверждения от раннера"}
         {" "}<button onClick={() => { setWaiting(undefined); reload(); }}>Прекратить отслеживание</button>
       </p>}
       {!directory ? !error && <p role="status">Загружаем стенды…</p> : (
         <>
           {manage && <BenchMonitor key={target.pane === "notices" && target.device
             ? JSON.stringify(target.device) : "all"} target={target} jump={jump} api={api} lab={lab} benches={directory.items}
+            schedule={manage && lab.roles.includes("admin") && !busy && !waiting ? (bench, run, reason) => {
+              void perform(async () => {
+                const operation = await drain(lab, bench, run, reason, AbortSignal.timeout(15000));
+                setWaiting({ id: operation.id, action: "drain", bench: bench.id });
+                reload();
+              });
+            } : undefined}
             locked={busy || !!config || !!ticket} />}
           {(!manage || target.pane === "benches") && <>
           {manage && <PiDiagnostics />}
