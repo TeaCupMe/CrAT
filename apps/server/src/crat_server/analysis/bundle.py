@@ -156,7 +156,7 @@ def _samples(
     )
 
 
-class _EmptyTransmission(Observation):
+class EmptyTransmission(Observation):
     """Only the journal replay can restore an empty TX from a validated timeout."""
 
     data_hex: Literal[""] = ""
@@ -201,7 +201,7 @@ def _observation(
     )
     if isinstance(item, Event):
         codec.check_empty_tx(index, step, item)
-        return _EmptyTransmission(**base)
+        return EmptyTransmission(**base)
     if isinstance(item, Scalar):
         if (
             step.operation != "gpio.read"

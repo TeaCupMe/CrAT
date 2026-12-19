@@ -194,9 +194,9 @@ def expire_runs(db: Connection) -> int:
 @dataclass
 class _Pool:
     hardware: HardwareProfile
-    registered: int = 0
-    ready: list[dict[str, tuple[str, ...]]] = field(
-        default_factory=list[dict[str, tuple[str, ...]]]
+    registered: set[UUID] = field(default_factory=set[UUID])
+    ready: dict[UUID, dict[str, tuple[str, ...]]] = field(
+        default_factory=dict[UUID, dict[str, tuple[str, ...]]]
     )
 
 
@@ -209,7 +209,7 @@ class Capacity:
             return
         rows = db.execute(
             text(f"""
-            SELECT b.lab_id,b.profile_id,b.protocol_version,b.queue_tags,b.faults,
+            SELECT b.bench_id,b.lab_id,b.profile_id,b.protocol_version,b.queue_tags,b.faults,
                    p.version_number,p.sha256,p.document_jsonb,
                 CASE WHEN NOT b.maintenance AND b.heartbeat_at + :ttl > statement_timestamp()
                 AND NOT EXISTS (
@@ -234,7 +234,7 @@ class Capacity:
             if key not in profiles:
                 profiles[key] = _Pool(HardwareProfile.model_validate(row.document_jsonb))
             pool = profiles[key]
-            pool.registered += 1
+            pool.registered.add(row.bench_id)
             if row.health:
                 health = api.Heartbeat.model_validate(row.health)
                 if health.profile == VersionRef(
@@ -245,7 +245,7 @@ class Capacity:
                     )
                     channels = available_channels(pool.hardware, effective)
                     if channels:
-                        pool.ready.append(channels)
+                        pool.ready[row.bench_id] = channels
 
     def counts(
         self,
@@ -255,7 +255,45 @@ class Capacity:
         phase_journal: bool = False,
         required_tags: frozenset[str] = frozenset(),
     ) -> tuple[int, int]:
-        compatible = available = 0
+        compatible, available = self.match(
+            lab, requirements, phase_journal=phase_journal, required_tags=required_tags
+        )
+        return len(compatible), available
+
+    def trial(
+        self,
+        lab: UUID,
+        profile: UUID,
+        bench: UUID | None,
+        channels: dict[str, list[str]],
+        phases: bool,
+    ) -> tuple[set[UUID], int]:
+        compatible: set[UUID] = set()
+        available = 0
+        for (target, protocol, _), pool in self.pools.get(lab, {}).items():
+            if profile != target or (phases and protocol != "1.1"):
+                continue
+            compatible.update(pool.registered & {bench} if bench else pool.registered)
+            available += sum(
+                all(
+                    set(required) <= set(current.get(name, ()))
+                    for name, required in channels.items()
+                )
+                for key, current in pool.ready.items()
+                if not bench or key == bench
+            )
+        return compatible, available
+
+    def match(
+        self,
+        lab: UUID,
+        requirements: HardwareRequirements,
+        *,
+        phase_journal: bool,
+        required_tags: frozenset[str],
+    ) -> tuple[set[UUID], int]:
+        compatible: set[UUID] = set()
+        available = 0
         for (_, protocol, tags), pool in self.pools.get(lab, {}).items():
             if not required_tags <= tags:
                 continue
@@ -265,10 +303,10 @@ class Capacity:
                 bindings = check_hardware(pool.hardware, requirements)
             except HardwareError:
                 continue
-            compatible += pool.registered
+            compatible.update(pool.registered)
             available += sum(
                 all(b.channel in channels.get(b.instrument, ()) for b in bindings)
-                for channels in pool.ready
+                for channels in pool.ready.values()
             )
         return compatible, available
 

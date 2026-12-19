@@ -9,6 +9,10 @@ depends_on = None
 
 
 def upgrade() -> None:
+    op.execute("""
+        CREATE INDEX queue_predecessors ON submission_inputs
+            (instance_id,assignment_id,student_id,submitted_at,registration,attempt_id)
+    """)
     # Arrival in CrAT can be much later than the Moodle submission time.
     op.execute("ALTER TABLE attempts ADD COLUMN queued_at timestamptz NOT NULL DEFAULT now()")
     op.execute("""
@@ -50,6 +54,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("DROP INDEX queue_predecessors")
     op.execute("DROP TABLE notification_reads")
     op.execute("DROP TABLE queue_notifications")
     op.execute("DROP TABLE queue_incidents")
