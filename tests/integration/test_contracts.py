@@ -210,7 +210,7 @@ def test_staff_routes() -> None:
         if "/staff/" in path
         for op in methods.values()
     }
-    assert len(ops) == 57
+    assert len(ops) == 61
     for operation, resource in (
         ("getBenchHealth", "BenchHealth"),
         ("getRunBudget", "RunBudget"),
@@ -218,6 +218,8 @@ def test_staff_routes() -> None:
         ("listQueue", "QueuePage"),
         ("listNotifications", "NotificationPage"),
         ("listMonitors", "BenchMonitorPage"),
+        ("getAttemptRetention", "RetentionView"),
+        ("getTestRetention", "RetentionView"),
     ):
         assert ops[operation]["security"] == [{"staff": []}]
         response = ops[operation]["responses"]["200"]["content"]["application/json"]["schema"]
@@ -229,6 +231,8 @@ def test_staff_routes() -> None:
         ("issueMonitorRegistrationToken", "200", "RegistrationToken"),
         ("markNotificationRead", "200", "StaffNotification"),
         ("scheduleMaintenance", "202", "Operation"),
+        ("setAttemptRetention", "200", "RetentionView"),
+        ("setTestRetention", "200", "RetentionView"),
     ):
         op = ops[name]
         assert op["security"] == [{"staff": [], "csrf": []}]
@@ -236,6 +240,14 @@ def test_staff_routes() -> None:
         assert op["x-idempotency"] == expected
         response = op["responses"][status]["content"]["application/json"]["schema"]
         assert response["$ref"].endswith("/" + resource)
+    for origin, name in (("attempts", "Attempt"), ("test-runs", "Test")):
+        routes = paths[f"/api/v1/staff/{origin}/{{id}}/retention"]
+        assert routes["get"]["operationId"] == f"get{name}Retention"
+        update = routes["put"]
+        assert update["operationId"] == f"set{name}Retention"
+        assert update["x-staff-errors"]["revision_conflict"] == 409
+        schema = update["requestBody"]["content"]["application/json"]["schema"]
+        assert schema["$ref"].endswith("/RetentionChange")
     for origin, index_name, page_name in (
         ("attempts", "getAttemptMeasurements", "getMeasurementFragment"),
         ("test-runs", "getTestMeasurements", "getTestMeasurementFragment"),

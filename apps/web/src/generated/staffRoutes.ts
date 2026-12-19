@@ -44,6 +44,14 @@ export const staffRoutes = {
     "method": "GET",
     "path": "/api/v1/staff/attempts/{id}/report"
   },
+  "getAttemptRetention": {
+    "method": "GET",
+    "path": "/api/v1/staff/attempts/{id}/retention"
+  },
+  "setAttemptRetention": {
+    "method": "PUT",
+    "path": "/api/v1/staff/attempts/{id}/retention"
+  },
   "getRunBudget": {
     "method": "GET",
     "path": "/api/v1/staff/attempts/{id}/run-budget"
@@ -211,6 +219,14 @@ export const staffRoutes = {
   "getTestMeasurementFragment": {
     "method": "GET",
     "path": "/api/v1/staff/test-runs/{id}/measurements/{fragment}"
+  },
+  "getTestRetention": {
+    "method": "GET",
+    "path": "/api/v1/staff/test-runs/{id}/retention"
+  },
+  "setTestRetention": {
+    "method": "PUT",
+    "path": "/api/v1/staff/test-runs/{id}/retention"
   },
   "getTestScore": {
     "method": "GET",
