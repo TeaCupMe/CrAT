@@ -3,13 +3,15 @@
 import json
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
+from shutil import copyfile
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, text
+from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import IntegrityError
 from tests.integration.test_postgres import EXAMPLES
 from tests.integration.test_postgres import engine as engine
@@ -22,11 +24,11 @@ from crat_runner.simulation import Firmware
 from crat_scenario.hardware import get_platform
 from crat_server import (
     evaluation_worker,
-    lms_catalog,
     lms_http,
     lms_keys,
     pa1,
     pa1_admin,
+    queue_view,
     runner_http,
     runner_store,
     sessions,
@@ -59,10 +61,30 @@ class Control:
         login = staff.Login(schema_version="1.0", username="operator", password="temporary")
         with self.engine.begin() as db:
             self.actor = sessions.create_user(db, login, "Operator", bootstrap=True)
-            self.check = pa1_admin.provision(db, self.actor, EXAMPLES)
-            assert pa1_admin.provision(db, self.actor, EXAMPLES) == self.check
+            examples = path / "app" / "examples"
+            for name in (
+                "profiles/blackpill_basic.yaml",
+                "scenarios/uart_gpio_control_f411.yaml",
+                "rubrics/pa1_functional.yaml",
+            ):
+                destination = examples / name
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                copyfile(EXAMPLES / name, destination)
+            self.check = pa1_admin.provision(db, self.actor, examples)
+            assert pa1_admin.provision(db, self.actor, examples) == self.check
+            assert db.scalar(
+                text("SELECT roles FROM lab_members WHERE lab_id=:lab AND staff_id=:id"),
+                {"lab": pa1.LAB, "id": self.actor},
+            ) == ["admin", "engineer"]
             key = lms_keys.issue(db, self.instance)
-            code = lms_catalog.issue_code(db, self.instance, self.actor)
+            private = path / "demo"
+            self.teacher, username = pa1_admin.teacher(db, self.actor, self.instance, private)
+            code = (private / "code").read_text("ascii")
+            login = staff.Login(
+                schema_version="1.0",
+                username=username,
+                password=(private / "password").read_text("ascii"),
+            )
         csrf = user.get(K5 + "/session").json()["csrf_token"]
         assert user.post(
             K5 + "/session",
@@ -130,6 +152,9 @@ class Control:
     def register(self) -> None:
         with self.engine.begin() as db:
             self.bench, token = pa1_admin.invite(db, self.actor, self.attempt, "Synthetic PA1 test")
+            assert db.scalar(text("SELECT expires_at-issued_at FROM pa1_permits")) == timedelta(
+                minutes=15
+            )
         registration = VERSION | {
             "token": token,
             "runner_version": "0.1.0",
@@ -398,10 +423,9 @@ def test_pa1_control_cannot_cross_labs_or_revive_expired_permit(control: Control
         ).status_code
         == 401
     )
-    pending = control.user.get(K5 + f"/laboratories/{pa1.LAB}/queue")
-    assert pending.is_success, pending.text
-    assert pending.json()["items"][0]["reason"] == "READY"
     with control.engine.begin() as db:
+        pending = list(queue_view.entries(db, pa1.LAB, queue_view.QueueQuery()))
+        assert pending[0].reason == "READY"
         db.execute(
             text("""
             UPDATE pa1_permits SET issued_at=issued_at-interval '16 minutes',
@@ -426,3 +450,42 @@ def test_pa1_control_cannot_cross_labs_or_revive_expired_permit(control: Control
         control.client.post(K2 + "/claims", headers=control.auth, json=EXAMPLE["claim"]).status_code
         == 401
     )
+
+
+def test_pa1_control_long_flash_and_distinct_attempt(
+    control: Control, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = control.submit(control.image, "QUEUED")
+    with control.engine.connect() as db:
+        assert not db.scalar(text("SELECT 1 FROM pa1_permits"))
+        assert not db.scalar(text("SELECT 1 FROM runner_benches"))
+    job = control.prepare()
+    assert job.run.origin.type == "STUDENT" and job.run.origin.attempt_id != other
+    with control.engine.begin() as db:
+        with pytest.raises(ValueError):
+            pa1_admin.invite(db, control.actor, other, "Already in use")
+    first = control.client.post(control.run + "/flashing", headers=control.auth, json=control.lease)
+    assert first.is_success
+    start = api.Lease.model_validate(first.json()).server_time
+    # Model elapsed time in the K2 issuer only. PostgreSQL uses an isolated real transaction.
+    stamp = start
+
+    def clock(_db: Connection) -> datetime:
+        return stamp
+
+    monkeypatch.setattr(runner_store, "now", clock)
+    for elapsed in range(15, 91, 15):
+        stamp = start + timedelta(seconds=elapsed)
+        response = control.client.post(
+            control.run + "/renewals",
+            headers=control.auth,
+            json=control.lease | {"request_id": str(uuid4())},
+        )
+        assert response.is_success, response.text
+        assert api.Lease.model_validate(response.json()).expires_at == stamp + timedelta(seconds=60)
+    control.progress("EXECUTING", 2)
+    with control.engine.connect() as db:
+        assert db.execute(
+            text("SELECT status,flash_count FROM attempts WHERE id=:id"), {"id": other}
+        ).one() == ("QUEUED", 0)
+        assert db.scalar(text("SELECT count(*) FROM runner_runs")) == 1

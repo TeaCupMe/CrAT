@@ -54,7 +54,7 @@ def provision(db: Connection, staff: UUID, examples: Path) -> UUID:
     db.execute(
         text("""
         INSERT INTO lab_members(lab_id,staff_id,roles)
-        VALUES (:lab,:staff,ARRAY['admin','teacher','engineer'])
+        VALUES (:lab,:staff,ARRAY['admin','engineer'])
     """),
         params,
     )
@@ -184,8 +184,9 @@ def invite(db: Connection, staff: UUID, attempt: UUID, reason: str) -> tuple[UUI
     token = issue_invitation(db, bench, pa1.LAB, profile, mode="physical")
     db.execute(
         text("""
-        INSERT INTO pa1_permits(attempt_id,bench_id,actor_id,expires_at)
-        VALUES (:attempt,:bench,:staff,clock_timestamp()+interval '15 minutes')
+        INSERT INTO pa1_permits(attempt_id,bench_id,actor_id,issued_at,expires_at)
+        VALUES (:attempt,:bench,:staff,statement_timestamp(),
+                statement_timestamp()+interval '15 minutes')
     """),
         {"attempt": attempt, "bench": bench, "staff": staff},
     )
