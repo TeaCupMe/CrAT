@@ -67,11 +67,11 @@ export function StaffSession() {
     const identity = view.user.id;
     const refresh = async () => {
       const members = view.members;
-      if (!editing && !assignments && !members) return load();
+      if (!editing && !assignments && !members && !active) return load();
       try {
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
-        if (members && !editing && !assignments) {
-          const current = await readStaff(api, signal, { membersOf: members.lab });
+        if ((members || active) && !editing && !assignments) {
+          const current = await readStaff(api, signal, members ? { membersOf: members.lab } : undefined);
           if (!controller.signal.aborted) {
             if (current.user?.id !== identity) return load();
             show(current);
@@ -94,7 +94,7 @@ export function StaffSession() {
       clearTimeout(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [api, editing, assignments, load, view]);
+  }, [api, editing, assignments, active, load, view]);
 
   const [theme, setTheme] = useState(preferredTheme);
   return (
