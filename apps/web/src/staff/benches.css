@@ -125,3 +125,16 @@
   padding-inline: 10px;
   border-radius: 8px;
 }
+
+.panel .bench-screen .pi-steps {
+  margin-top: 14px;
+  summary { cursor: pointer; color: var(--link); }
+  > code {
+    display: block;
+    padding: 12px;
+    background: var(--bg);
+    border-radius: 8px;
+    user-select: all;
+    overflow-wrap: anywhere;
+  }
+}

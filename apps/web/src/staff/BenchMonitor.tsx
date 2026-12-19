@@ -9,7 +9,7 @@ import { Icon, type ScreenProps } from "./ui";
 import MaintenancePlan, { type DrainRequest } from "./MaintenancePlan";
 import "./monitor.css";
 
-export type Target = { pane: "benches"; bench?: string; instrument?: string } | { pane: "queue"; work?: string } | { pane: "notices"; device?: DeviceScope };
+export type Target = { pane: "pi" } | { pane: "benches"; bench?: string; instrument?: string } | { pane: "queue"; work?: string } | { pane: "notices"; device?: DeviceScope };
 type Props = ScreenProps & {
   benches: Bench[]; schedule?: DrainRequest; target: Target; jump: (target: Target) => void; locked: boolean;
 };
@@ -18,7 +18,7 @@ type Feed<T> = { page?: T; error?: string };
 const time = (date: string) => new Date(date).toLocaleString("ru");
 const stateNames = { QUEUED: "Ожидает", ACTIVE: "В работе", HISTORY: "История" };
 
-function useFeed<T>(read: (signal: AbortSignal) => Promise<T>) {
+export function useFeed<T>(read: (signal: AbortSignal) => Promise<T>) {
   const [state, show] = useState<Feed<T>>({});
   const [sequence, reload] = useState(0);
   useEffect(() => {
@@ -149,6 +149,9 @@ export default function BenchMonitor({ api, lab, benches, target, jump, locked, 
     <nav className="actions bench-tabs" aria-label="Наблюдение за стендами">
       <button aria-pressed={target.pane === "benches"} disabled={locked || !!busy} onClick={() => jump({ pane: "benches" })}>
         <Icon name="chip" />Оборудование
+      </button>
+      <button aria-pressed={target.pane === "pi"} disabled={locked || !!busy} onClick={() => jump({ pane: "pi" })}>
+        <Icon name="chip" />Raspberry Pi
       </button>
       <button aria-pressed={target.pane === "queue"} disabled={locked || !!busy} onClick={() => jump({ pane: "queue" })}>
         <Icon name="list" />Очередь
