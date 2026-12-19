@@ -1,4 +1,4 @@
-"""Executable K2 reference for one preselected job. No I/O, queue or live routes."""
+"""K2 transitions for one assignment, shared by the reference model and HTTP service."""
 
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -63,7 +63,7 @@ def check_digest(data: bytes, digest: str) -> None:
 
 
 class Upload:
-    """In-memory fixture for small examples. Real storage and quota checks belong to S5."""
+    """One upload plan. S5 persists bytes and applies quotas in runner_results."""
 
     def __init__(self, manifest: ResultManifest, data: bytes, block_size: int):
         self.manifest = data
