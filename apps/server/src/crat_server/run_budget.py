@@ -98,7 +98,8 @@ class Budget:
         )
         db.execute(
             text("""
-            UPDATE attempts SET status='QUEUED',available_at=clock_timestamp(),feedback=NULL
+            UPDATE attempts SET status='QUEUED',available_at=clock_timestamp(),feedback=NULL,
+            queued_at=clock_timestamp()
             WHERE id=:id
         """),
             {"id": self.attempt_id},
