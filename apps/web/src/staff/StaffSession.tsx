@@ -132,7 +132,7 @@ export function StaffSession() {
                   <div className="actions">
                   {lab.permissions.includes("edit_scenarios") && (
                     <button onClick={() => setEditor(lab.id)}>
-                      <Icon name="code" />Сценарии
+                      <Icon name="code" />Сценарии и материалы
                     </button>
                   )}
                   {lab.permissions.includes("read_attempts") && (
