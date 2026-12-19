@@ -1,0 +1,26 @@
+{
+  "schema": "crat.bench.inventory/1",
+  "scope": "bench",
+  "host": "Raspberry Pi 3 Model B",
+  "os": ["ubuntu", "24.04"],
+  "gpio": ["gpiochip7"],
+  "gpio_info": {"gpiochip7": {"name": "gpiochip7", "label": "pinctrl-bcm2835", "lines": 54}},
+  "gpio_labels": {"gpiochip7": "pinctrl-bcm2835"},
+  "gpio_candidates": ["gpiochip7"],
+  "usb_candidates": {
+    "probe": [
+      {"port": "2-2.1", "vid": "1366", "pid": "0105", "product": "", "drivers": ["cdc_acm"], "tty": ["ttyACM7"]}
+    ],
+    "serial": [
+      {"port": "2-2.2", "vid": "10c4", "pid": "ea60", "product": "CP2102", "drivers": ["cp210x"], "tty": ["ttyUSB8"]}
+    ]
+  },
+  "usb_access": {
+    "probe": {"path": "/dev/bus/usb/002/058", "status": "rw"},
+    "serial": {"path": "/dev/ttyUSB8", "status": "rw"}
+  },
+  "other_usb": [],
+  "problems": [],
+  "warnings": [],
+  "admission": "requires_engineer"
+}
