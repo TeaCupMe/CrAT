@@ -62,13 +62,21 @@ def _measurement(
         end_ns=item.end_ns,
         quality=item.quality,
     )
-    if isinstance(item, Samples):
-        raise ValueError("Uniform sampling requires a dedicated K3 codec")
     if isinstance(item, Level):
         return Measurement.model_validate({**data, "kind": "scalar", "value": item.value})
     key = uuid5(index.run_id, f"crat/steps/{position}/{'late' if late else 'reading'}")
     data["object_id"] = key
-    if isinstance(item, Trace):
+    if isinstance(item, Samples):
+        if not item.sample_count or len(item.data) != item.sample_count:
+            raise ValueError("Wrong sample count")
+        data.update(
+            kind="digital_samples",
+            channels=item.channels,
+            sample_rate_hz=item.sample_rate_hz,
+            sample_count=item.sample_count,
+        )
+        objects[key] = codec.encode_samples(item.data, len(item.channels))
+    elif isinstance(item, Trace):
         data.update(kind="digital_edges", channels=[step.endpoint], initial_levels=[item.initial])
         objects[key] = codec.encode_edges(tuple((e.at_ns, e.level) for e in item.edges))
     else:

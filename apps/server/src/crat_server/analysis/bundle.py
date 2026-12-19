@@ -1,5 +1,6 @@
 """Restore a verified K3 upload from server-side bytes and immutable assignment inputs."""
 
+from collections import Counter
 from dataclasses import asdict
 from hashlib import sha256
 from typing import Any
@@ -17,14 +18,23 @@ from crat_contracts.bundle import (
     report_digest,
     uart_mode,
 )
-from crat_contracts.hardware import HardwareProfile, UartMode
-from crat_contracts.measurements import DigitalEdges, Reading, ResultManifest, Scalar, UartStream
+from crat_contracts.hardware import CaptureNeed, HardwareProfile, UartMode
+from crat_contracts.measurements import (
+    DigitalEdges,
+    DigitalSamples,
+    Reading,
+    ResultManifest,
+    Scalar,
+    UartStream,
+)
 from crat_scenario import ParsedScenario
 from crat_scenario.check_hardware import parse_document
+from crat_scenario.virtual_timing import DEFAULT_RATE, MAX_RECORDS, timed_bindings
 
 from . import Analysis, analyze
 from .journal import Journal, Records
 from .observations import Observation, Reception, Sample, Trace, Transmission
+from .signals import Samples
 
 
 def _verify(
@@ -57,7 +67,12 @@ def _verify(
 
 
 def _check_context(
-    index: JournalIndex, assignment: Assignment, lab: ParsedScenario, profile: bytes
+    index: JournalIndex,
+    assignment: Assignment,
+    lab: ParsedScenario,
+    profile: bytes,
+    *,
+    virtual_timing: bool,
 ) -> None:
     if (
         index.scenario != lab.model.metadata.id
@@ -67,7 +82,14 @@ def _check_context(
     ):
         raise ValueError("Wrong scenario, requirements or hardware profile")
     hardware = parse_document(profile.decode(), HardwareProfile)
-    expected = lab.check_profile(hardware)
+    if virtual_timing:
+        if index.clock_id != "virtual.monotonic" or any(
+            not d.virtual or not d.driver.startswith("virtual.") for d in index.devices
+        ):
+            raise ValueError("Virtual timing requires a virtual bench")
+        expected = timed_bindings(hardware, lab.requirements)
+    else:
+        expected = lab.check_profile(hardware)
     if hardware.version != assignment.profile.version or (
         [asdict(binding) for binding in expected]
         != [binding.model_dump() for binding in index.bindings]
@@ -83,6 +105,52 @@ _CAPABILITIES = {
     "uart.receive.wait": "uart",
     "uart.send": "uart",
 }
+
+
+def _samples(
+    index: JournalIndex,
+    step: JournalStep,
+    ref: RecordRef,
+    item: DigitalSamples,
+    raw: bytes,
+) -> Samples:
+    if (
+        step.operation != "gpio.capture.stop"
+        or step.status != ("completed" if item.quality.complete else "failed")
+        or step.endpoint != item.channels[0]
+        or item.source.channel is not None
+        or ref.status is not None
+        or ref.first_loss_ns is not None
+        or item.end_ns != step.start_ns
+        or not any(
+            isinstance(need, CaptureNeed)
+            and need.pins == item.channels
+            and (need.min_sample_rate_hz or DEFAULT_RATE) == item.sample_rate_hz
+            for need in index.requirements.requirements
+        )
+    ):
+        raise ValueError("Invalid sample metadata")
+    routes = {
+        b.endpoint: b.channel
+        for b in index.bindings
+        if b.capability == "logic_capture" and b.instrument == item.source.instrument
+    }
+    if not set(item.channels) <= routes.keys() or len(
+        {routes[pin] for pin in item.channels}
+    ) != len(item.channels):
+        raise ValueError("Invalid synchronous sample routes")
+    values = codec.decode_samples(raw, len(item.channels))
+    return Samples(
+        source=item.source,
+        clock_id=item.clock_id,
+        start_ns=item.start_ns,
+        end_ns=item.end_ns,
+        quality=item.quality,
+        channels=item.channels,
+        sample_rate_hz=item.sample_rate_hz,
+        sample_count=item.sample_count,
+        data_hex=values.hex(),
+    )
 
 
 def _observation(
@@ -102,6 +170,11 @@ def _observation(
         or not index.start_ns <= item.start_ns <= item.end_ns <= index.end_ns
     ):
         raise ValueError("Wrong recording clock, interval or endpoint")
+    if isinstance(item, DigitalSamples):
+        if item.object_id in used:
+            raise ValueError("Reused sample object")
+        used.add(item.object_id)
+        return _samples(index, step, ref, item, objects[item.object_id])
     if not any(
         b.capability == _CAPABILITIES.get(step.operation)
         and b.endpoint == endpoint
@@ -187,17 +260,33 @@ def _observation(
 
 
 def restore_report(
-    bundle: Bundle, assignment: Assignment, receipt: Receipt, lab: ParsedScenario, profile: bytes
+    bundle: Bundle,
+    assignment: Assignment,
+    receipt: Receipt,
+    lab: ParsedScenario,
+    profile: bytes,
+    *,
+    virtual_timing: bool = False,
 ) -> dict[str, Any]:
     """Return the original JSON value, including diagnostics and skipped calls, or fail closed."""
     manifest, index = _verify(bundle, assignment, receipt)
-    _check_context(index, assignment, lab, profile)
+    _check_context(index, assignment, lab, profile, virtual_timing=virtual_timing)
+    sample_counts: Counter[str] = Counter()
+    for measurement in manifest.measurements:
+        item = measurement.root
+        if isinstance(item, DigitalSamples):
+            sample_counts[item.source.instrument] += item.sample_count
+            if not virtual_timing or sample_counts[item.source.instrument] > MAX_RECORDS:
+                raise ValueError("Unexpected samples or sample limit exceeded")
     result = index.model_dump(
         mode="json", exclude={"schema_version", "kind", "run_id", "report_sha256"}
     )
     used = {journal_id(index.run_id)}
     count = 0
+    starts: dict[str, int] = {}
     for pos, step in enumerate(index.steps):
+        if step.operation == "gpio.capture.start" and step.endpoint and step.status == "completed":
+            starts[step.endpoint] = step.start_ns
         for field, ref in (("reading", step.reading), ("late", step.late)):
             if ref is None:
                 continue
@@ -211,8 +300,17 @@ def restore_report(
                 or item.measurement != record_name(step, pos, late)
             ):
                 raise ValueError("Wrong measurement address")
+            if (
+                isinstance(item, DigitalSamples)
+                and starts.pop(step.endpoint or "", None) != item.start_ns
+            ):
+                raise ValueError("Invalid sample start")
             observation = _observation(index, step, ref, item, bundle.objects, used, late)
-            result["steps"][pos][field] = observation.model_dump(mode="json")
+            # Samples record loss counters in Quality without per-edge loss timestamps.
+            exclude = (
+                {"first_loss_ns", "last_loss_ns"} if isinstance(observation, Samples) else None
+            )
+            result["steps"][pos][field] = observation.model_dump(mode="json", exclude=exclude)
             count += 1
     if used != set(bundle.objects) or count != len(manifest.measurements):
         raise ValueError("Unreferenced data in bundle")
@@ -223,6 +321,15 @@ def restore_report(
 
 
 def analyze_bundle(
-    bundle: Bundle, assignment: Assignment, receipt: Receipt, lab: ParsedScenario, profile: bytes
+    bundle: Bundle,
+    assignment: Assignment,
+    receipt: Receipt,
+    lab: ParsedScenario,
+    profile: bytes,
+    *,
+    virtual_timing: bool = False,
 ) -> Analysis:
-    return analyze(lab, restore_report(bundle, assignment, receipt, lab, profile))
+    return analyze(
+        lab,
+        restore_report(bundle, assignment, receipt, lab, profile, virtual_timing=virtual_timing),
+    )

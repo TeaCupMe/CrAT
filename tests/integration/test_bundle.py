@@ -20,7 +20,7 @@ from crat_runner.bundle import pack_report
 from crat_runner.execution import execute
 from crat_runner.report import RunReport
 from crat_runner.simulation import Firmware, Simulation
-from crat_scenario import load_scenario, parse_scenario
+from crat_scenario import ParsedScenario, load_scenario, parse_scenario
 from crat_scenario.check_hardware import parse_document
 from crat_server.analysis import analyze
 from crat_server.analysis.bundle import analyze_bundle, restore_report
@@ -308,3 +308,132 @@ def test_uart_configure_bundle_keeps_original_measurements() -> None:
     restored = restore_report(bundle, assignment, receipt, lab, PROFILE)
     assert restored == json.loads(json.dumps(report.to_dict()))
     assert len(analyze_bundle(bundle, assignment, receipt, lab, PROFILE).metrics) == 28
+
+
+def signal_case(
+    name: str, platform: str = "stm32f103c8t6", *, lost: bool = False
+) -> tuple[api.Assignment, ParsedScenario, bytes, RunReport]:
+    source = (ROOT / "proposals" / f"{name}.yaml").read_text("utf8")
+    lab = parse_scenario(source.replace("stm32f103c8t6", platform))
+    profile = (
+        (ROOT.parent / "apps/runner/tests/signals.yaml")
+        .read_bytes()
+        .replace(b"stm32f103c8t6", platform.encode())
+    )
+    model = Simulation(
+        firmware=Firmware.SIGNALS, lost_edges=frozenset({1}) if lost else frozenset()
+    )
+    bench = VirtualBench(
+        parse_document(profile.decode(), HardwareProfile),
+        lab.requirements,
+        model,
+        virtual_timing=True,
+    )
+    report = execute(lab, bench, bytes.fromhex(EXAMPLE["firmware_hex"]), sha256=JOB.firmware.sha256)
+    job = JOB.model_copy(
+        update={
+            "profile": JOB.profile.model_copy(
+                update={"id": uuid4(), "sha256": sha256(profile).hexdigest()}
+            ),
+            "scenario": JOB.scenario.model_copy(
+                update={"id": uuid4(), "sha256": report.scenario_sha256}
+            ),
+        }
+    )
+    return job, lab, profile, report
+
+
+@pytest.mark.parametrize("platform", ["stm32f103c8t6", "stm32f411ceu6"])
+@pytest.mark.parametrize("name", ["input_response", "paired_outputs", "pwm_output", "uart_packet"])
+def test_signal_bundle_round_trip(name: str, platform: str) -> None:
+    job, lab, profile, report = signal_case(name, platform)
+    before = analyze(lab, report.to_dict())
+    assert before.status == "ok" and before.metrics[0].status == "ok"
+    packed = pack_report(report, job)
+    bundle, receipt = transfer(packed, job)
+    assert bundle == packed
+    timing = name != "uart_packet"
+    if timing:
+        with pytest.raises(ValueError):
+            restore_report(bundle, job, receipt, lab, profile)
+    restored = restore_report(bundle, job, receipt, lab, profile, virtual_timing=timing)
+    assert restored == json.loads(json.dumps(report.to_dict()))
+    assert analyze_bundle(bundle, job, receipt, lab, profile, virtual_timing=timing) == before
+
+
+def test_sample_loss_survives_bundle_round_trip() -> None:
+    job, lab, profile, report = signal_case("input_response", lost=True)
+    packed, receipt = transfer(pack_report(report, job), job)
+    restored = restore_report(packed, job, receipt, lab, profile, virtual_timing=True)
+    assert restored == json.loads(json.dumps(report.to_dict()))
+    assert analyze(lab, restored).status == "technical_error"
+
+
+@pytest.mark.parametrize(
+    ("fault", "reason"),
+    [
+        ("unrouted", "metadata"),
+        ("permuted", "metadata"),
+        ("foreign_channel", "metadata"),
+        ("instrument", "routes"),
+        ("rate", "metadata"),
+        ("count", "invalid_samples"),
+        ("oversize", "limit"),
+        ("unused_bits", "unused sample bits"),
+        ("kind", "format"),
+        ("fake_hardware", "virtual bench"),
+        ("wrong_clock", "clock"),
+        ("loss_location", "metadata"),
+        ("stop", "metadata"),
+        ("start", "sample start"),
+        ("skipped_capture", "sample start"),
+        ("quality", "metadata"),
+    ],
+)
+def test_rehashed_invalid_samples(fault: str, reason: str) -> None:
+    job, lab, profile, report = signal_case("paired_outputs")
+    bundle = pack_report(report, job)
+    manifest = json.loads(bundle.manifest)
+    index = json.loads(bundle.objects[KEY])
+    record = manifest["measurements"][0]
+    key = UUID(record["object_id"])
+    if fault == "unrouted":
+        record["channels"][1] = "PA7"
+    elif fault == "permuted":
+        record["channels"].reverse()
+    elif fault == "foreign_channel":
+        record["source"]["channel"] = "BCM17"
+    elif fault == "instrument":
+        record["source"]["instrument"] = "probe"
+    elif fault == "rate":
+        record["sample_rate_hz"] -= 1
+    elif fault == "count":
+        record["sample_count"] -= 1
+    elif fault == "oversize":
+        record["sample_count"] = 1_000_001
+    elif fault == "unused_bits":
+        bundle.objects[key] = bundle.objects[key][:-1] + b"\x04"
+    elif fault == "kind":
+        bundle.objects[key] = bundle.objects[key][:5] + b"\x01" + bundle.objects[key][6:]
+    elif fault == "fake_hardware":
+        index["devices"][0]["virtual"] = False
+    elif fault == "wrong_clock":
+        record["clock_id"] = "fake.clock"
+    elif fault == "loss_location":
+        index["steps"][-1]["reading"].update(first_loss_ns=0, last_loss_ns=1)
+    elif fault == "stop":
+        record["end_ns"] -= 1
+    elif fault == "start":
+        record["start_ns"] += 1
+    elif fault == "skipped_capture":
+        index["steps"][0]["status"] = "skipped"
+    elif fault == "quality":
+        record["quality"]["complete"] = False
+    bundle.objects[KEY] = json.dumps(index).encode()
+    for obj in manifest["objects"]:
+        raw = bundle.objects[UUID(obj["object_id"])]
+        obj.update(size_bytes=len(raw), sha256=sha256(raw).hexdigest())
+    altered = Bundle(json.dumps(manifest).encode(), bundle.objects)
+    accepted, receipt = transfer(altered, job)
+    with pytest.raises(ValueError, match=reason):
+        analyze_bundle(accepted, job, receipt, lab, profile, virtual_timing=True)
