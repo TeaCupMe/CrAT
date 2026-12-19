@@ -9,13 +9,13 @@ set(warnings -std=c11 -Wall -Wextra -Werror)
 # Let each native tool resolve its own DLLs when multiple GCC distributions coexist.
 get_filename_component(host_bin "${HOSTCC}" DIRECTORY)
 set(variants reference partial fake empty selftest)
-foreach(name IN LISTS variants)
-  string(TOUPPER "${name}" mode)
+function(add_firmware variant name out)
+  string(TOUPPER "${variant}" mode)
   add_custom_command(
     OUTPUT "${out}/${name}.bin" "${out}/${name}.elf"
     BYPRODUCTS "${out}/${name}.map"
     COMMAND "${ARMCC}" ${warnings} -mcpu=cortex-m4 -mthumb -mfloat-abi=soft
-      -ffreestanding -nostdlib -Os -ffunction-sections -fdata-sections -DVARIANT=${mode}
+      -ffreestanding -nostdlib -Os -ffunction-sections -fdata-sections -DVARIANT=${mode} ${ARGN}
       -T stm32f411.ld -Wl,--gc-sections,--build-id=none "-Wl,-Map=${out}/${name}.map"
       startup.S main.c protocol.c -o "${out}/${name}.elf"
     COMMAND "${OBJCOPY}" -O binary "${out}/${name}.elf" "${out}/${name}.bin"
@@ -25,7 +25,7 @@ foreach(name IN LISTS variants)
   add_custom_command(
     OUTPUT "${out}/test-${name}.exe"
     COMMAND "${CMAKE_COMMAND}" -E env --modify "PATH=path_list_prepend:${host_bin}"
-      "${HOSTCC}" ${warnings} -DVARIANT=${mode} test_protocol.c protocol.c
+      "${HOSTCC}" ${warnings} -DVARIANT=${mode} ${ARGN} test_protocol.c protocol.c
       -o "${out}/test-${name}.exe"
     WORKING_DIRECTORY "${source}"
     DEPENDS test_protocol.c protocol.h protocol.c
@@ -35,8 +35,28 @@ foreach(name IN LISTS variants)
       "${out}/test-${name}.exe"
     DEPENDS "${out}/test-${name}.exe" "${out}/${name}.bin"
     VERBATIM)
+endfunction()
+
+# Explicitly requested only. Keep both the file names and the manifest
+# distinct from stock images used by the H2 baseline verifier.
+set(trial "pa1-brr136")
+set(trial_dir "${out}/${trial}")
+foreach(name IN LISTS variants)
+  add_firmware("${name}" "${name}" "${out}")
   list(APPEND checks check-${name})
+  add_firmware("${name}" "${trial}-${name}" "${trial_dir}" -DPA1_BRR136=1)
+  list(APPEND trial_checks check-${trial}-${name})
+  list(APPEND trial_variants "${trial}-${name}")
 endforeach()
+
+add_custom_target(check-${trial}
+  COMMAND "${CMAKE_COMMAND}" "-Dvariants=${trial_variants}" -P "${source}/verify.cmake"
+  WORKING_DIRECTORY "${trial_dir}"
+  DEPENDS ${trial_checks} VERBATIM)
+add_custom_target(verify-${trial}
+  COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol
+    "${trial_dir}/SHA256SUMS" "${source}/${trial}/SHA256SUMS"
+  DEPENDS check-${trial} VERBATIM)
 
 add_custom_target(check ALL
   COMMAND "${CMAKE_COMMAND}" "-Dvariants=${variants}" -P "${source}/verify.cmake"

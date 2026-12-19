@@ -19,7 +19,25 @@ static void check(const char *request, const char *response, unsigned pa1) {
 
 int main(void) {
     assert(!outputs(&dut, 0));
-    if (VARIANT == SELFTEST) {
+    if (VARIANT == SELFTEST && PA1_BRR136) {
+        const unsigned high = 1u << 1;
+        check("PING\r\n", "SELFTEST\r\n", 0);
+        check("ON\r\n", "ERROR\r\n", 0);
+        check("MIRROR\r\n", "ERROR\r\n", 0);
+        check("HIGH\r", NULL, 0);
+        check("\n", "OK\r\n", high);
+        check("HIGH\r\n", "OK\r\n", high);
+        check("PING\r\n", "SELFTEST\r\n", high);
+        check("MIRROR\r\n", "ERROR\r\n", high);
+        for (unsigned i = 0; i < 16; ++i)
+            assert(!dut.mirror && outputs(&dut, i) == high);
+        check("LOW\r\n", "OK\r\n", 0);
+        reject_line(&dut);
+        check("HIGH\r\n", "ERROR\r\n", 0);
+        check("HIGH\r\n", "OK\r\n", high);
+        check("STOP\r\n", "OK\r\n", 0);
+        check("STOP\r\n", "OK\r\n", 0);
+    } else if (VARIANT == SELFTEST) {
         check("ON\r\n", "ERROR\r\n", 0);
         check("PING\r\n", "SELFTEST\r\n", 0);
         assert(!dut.mirror && !outputs(&dut, 15));

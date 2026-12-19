@@ -18,6 +18,13 @@ static const char *dispatch(struct device *state) {
     if (VARIANT == SELFTEST) {
         if (matches(state, "PING"))
             return "SELFTEST\r\n";
+        if (PA1_BRR136) {
+            if (matches(state, "HIGH") || matches(state, "LOW") || matches(state, "STOP")) {
+                state->on = matches(state, "HIGH");
+                return "OK\r\n";
+            }
+            return "ERROR\r\n";
+        }
         if (matches(state, "MIRROR") || matches(state, "STOP")) {
             state->mirror = matches(state, "MIRROR");
             return "OK\r\n";
