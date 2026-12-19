@@ -1549,10 +1549,12 @@ def test_network_runner_exchange(
     import httpx2
     import uvicorn
 
+    from crat_contracts.moodle import GradeAcknowledgement, StudentReport
     from crat_runner.cli import main
     from crat_runner.demo import samples
     from crat_scenario.hardware import get_platform
     from crat_server import lms_http, lms_keys, runner_http, runner_store
+    from crat_server.evaluation_worker import process_one
     from crat_server.main import app
     from crat_server.sessions import DEFAULT_LAB
 
@@ -1628,6 +1630,45 @@ def test_network_runner_exchange(
                         == 1
                     )
                     assert db.scalar(text("SELECT count(*) FROM background_jobs")) == 1
+                files = LocalFiles(tmp_path / "artifacts")
+                job = process_one(engine, files)
+                assert job and job.status == "SUCCEEDED"
+                assert process_one(engine, files) is None
+                url = path + "/" + str(attempt.id)
+                address = {
+                    "course_id": metadata.course_id,
+                    "assignment_id": metadata.assignment_id,
+                    "student_id": metadata.student_id,
+                }
+                approved = LmsAttempt.model_validate(client.get(url, params=address).json())
+                assert approved.status == "COMPLETED" and approved.grade
+                assert approved.grade.value == "85.00" and approved.grade.revision == 1
+                report = StudentReport.model_validate(
+                    client.get(url + "/report", params=address).json()
+                )
+                assert report.mode == "minimal" and not report.criteria and not report.details
+                receipt = GradeAcknowledgement(
+                    schema_version="1.0", address=approved.address, grade=approved.grade
+                ).model_dump(mode="json")
+                for _ in range(2):
+                    ack = client.post(url + "/acknowledgements", json=receipt)
+                    assert ack.json()["acknowledged_revision"] == 1
+                with engine.begin() as db:
+                    assert db.scalar(text("SELECT count(*) FROM evaluations")) == 1
+                    assert (
+                        db.scalar(
+                            text("SELECT jsonb_array_length(analysis->'metrics') FROM evaluations")
+                        )
+                        == 28
+                    )
+                    assert (
+                        db.scalar(
+                            text(
+                                "SELECT count(*) FROM lms_results WHERE acknowledged_at IS NOT NULL"
+                            )
+                        )
+                        == 1
+                    )
         finally:
             server.should_exit = True
             thread.join(timeout=10)
