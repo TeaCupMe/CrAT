@@ -216,7 +216,7 @@ class Runner:
             raise ApiProblem(409, "bench_not_ready")
         heartbeat = api.Heartbeat.model_validate(self.bench["heartbeat"])
         candidate = select_attempt(
-            self.db, self.bench["lab_id"], self.profile, heartbeat, body, enforce_order=True
+            self.db, self.bench["lab_id"], self.profile, heartbeat, body, virtual_queue=True
         )
         assignment = None
         if candidate:

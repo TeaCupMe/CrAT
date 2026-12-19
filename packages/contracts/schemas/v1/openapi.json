@@ -10619,7 +10619,6 @@
           "runner"
         ],
         "x-idempotency": "request_id",
-        "x-implementation-status": "planned",
         "x-runner-errors": {
           "bench_busy": 409,
           "bench_not_ready": 409,
@@ -10749,7 +10748,6 @@
           "runner"
         ],
         "x-idempotency": "state-snapshot",
-        "x-implementation-status": "planned",
         "x-runner-errors": {
           "incompatible_version": 409
         }
@@ -10887,7 +10885,6 @@
           "runner"
         ],
         "x-idempotency": "safe",
-        "x-implementation-status": "planned",
         "x-runner-errors": {
           "incompatible_version": 409
         }
@@ -10995,7 +10992,6 @@
           "runner"
         ],
         "x-idempotency": "single-use",
-        "x-implementation-status": "planned",
         "x-runner-errors": {
           "incompatible_version": 409,
           "unauthenticated": 401
@@ -11119,7 +11115,6 @@
           "runner"
         ],
         "x-idempotency": "safe",
-        "x-implementation-status": "planned",
         "x-runner-errors": {
           "incompatible_version": 409
         }
@@ -11252,7 +11247,6 @@
           "runner"
         ],
         "x-idempotency": "run-manifest",
-        "x-implementation-status": "planned",
         "x-runner-errors": {
           "checksum_mismatch": 422,
           "incompatible_version": 409,
@@ -11391,7 +11385,6 @@
           "runner"
         ],
         "x-idempotency": "run-failure",
-        "x-implementation-status": "planned",
         "x-runner-errors": {
           "incompatible_version": 409,
           "invalid_transition": 409,
@@ -11554,7 +11547,6 @@
           "runner"
         ],
         "x-idempotency": "safe",
-        "x-implementation-status": "planned",
         "x-runner-errors": {
           "incompatible_version": 409,
           "invalid_transition": 409,
@@ -11690,7 +11682,6 @@
           "runner"
         ],
         "x-idempotency": "run-lease",
-        "x-implementation-status": "planned",
         "x-runner-errors": {
           "incompatible_version": 409,
           "invalid_transition": 409,
@@ -11844,7 +11835,6 @@
           "runner"
         ],
         "x-idempotency": "run-manifest",
-        "x-implementation-status": "planned",
         "x-runner-errors": {
           "checksum_mismatch": 422,
           "incompatible_version": 409,
@@ -12012,7 +12002,6 @@
           "runner"
         ],
         "x-idempotency": "run-object-index",
-        "x-implementation-status": "planned",
         "x-runner-errors": {
           "block_conflict": 409,
           "checksum_mismatch": 422,
@@ -12144,7 +12133,6 @@
           "runner"
         ],
         "x-idempotency": "run-sequence",
-        "x-implementation-status": "planned",
         "x-runner-errors": {
           "incompatible_version": 409,
           "invalid_transition": 409,
@@ -12281,7 +12269,6 @@
           "runner"
         ],
         "x-idempotency": "lease-request_id",
-        "x-implementation-status": "planned",
         "x-runner-errors": {
           "incompatible_version": 409,
           "invalid_transition": 409,
