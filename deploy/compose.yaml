@@ -88,6 +88,21 @@ services:
     depends_on:
       api: { condition: service_healthy }
 
+  worker:
+    <<: *api
+    volumes: [crat-artifacts:/var/lib/crat/artifacts:ro]
+    restart: unless-stopped
+    command: ["python", "-m", "crat_server.evaluation_worker", "worker"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  scheduler:
+    <<: *api
+    restart: unless-stopped
+    command: ["python", "-m", "crat_server.evaluation_worker", "scheduler"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
   demo-worker:
     <<: *api
     profiles: [demo]
