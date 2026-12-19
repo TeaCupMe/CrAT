@@ -344,6 +344,9 @@ ENDPOINTS = (
     ),
     Endpoint("get", "staff/attempts/{id}/report", "getStaffReport", None, staff.StaffReport),
     Endpoint(
+        "get", "staff/attempts/{id}/evidence", "getAttemptEvidence", None, staff.AttemptEvidence
+    ),
+    Endpoint(
         "get",
         "staff/attempts/{id}/measurements",
         "getAttemptMeasurements",
