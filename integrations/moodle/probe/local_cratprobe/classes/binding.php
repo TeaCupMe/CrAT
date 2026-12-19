@@ -12,6 +12,9 @@ final class binding {
         $context = \context_module::instance($cm->id);
         require_capability('moodle/course:manageactivities', $context);
         require_capability('mod/assign:grade', $context);
+        if (!is_siteadmin($USER) && !is_enrolled($context, $USER, '', true)) {
+            throw new \RuntimeException('Active enrollment required');
+        }
         if ($cm->modname !== 'assign') {
             throw new \InvalidArgumentException('Expected an assignment');
         }
@@ -55,6 +58,46 @@ final class binding {
             throw new \UnexpectedValueException('Invalid catalog');
         }
         return $catalog;
+    }
+
+    /** Only surface the current manually disputed grade for submissions on this assignment. */
+    public static function conflicts($cm): array {
+        global $DB;
+        self::request($cm);
+        $rows = $DB->get_records_sql("SELECT q.submissionid,q.attemptuuid,q.userid,q.syncstate,q.attemptnumber
+            FROM {local_cratprobe_queue} q JOIN {assign_submission} s
+              ON s.id=q.submissionid AND s.userid=q.userid AND s.assignment=q.assignmentid
+             AND s.attemptnumber=q.attemptnumber
+           WHERE q.assignmentid=? AND s.status='submitted' AND q.syncstate IS NOT NULL", [$cm->instance]);
+        $items = [];
+        foreach ($rows as $row) {
+            $state = json_decode($row->syncstate, true, 32, JSON_THROW_ON_ERROR);
+            $block = $state['block'] ?? null;
+            $grade = $block['proposal'] ?? $state['last'] ?? null;
+            if (!$block || !$grade || isset($state['pending']) || $block['reason'] !== 'manual_change') {
+                continue;
+            }
+            $items[$row->submissionid] = [
+                'id' => $block['id'], 'attempt' => $row->attemptuuid, 'number' => (int)$row->attemptnumber,
+                'student' => $row->userid, 'observed' => $block['observed'], 'proposal' => $grade,
+            ];
+        }
+        return $items;
+    }
+
+    public static function approve($cm, int $submission, string $conflict, string $value): void {
+        $item = self::conflicts($cm)[$submission] ?? null;
+        if (!$item || $item['id'] !== $conflict) {
+            throw new \InvalidArgumentException('Conflict has changed');
+        }
+        $reply = lms_client::configured()->post('grade-approvals', [
+            'schema_version' => '1.0', 'access' => self::request($cm), 'attempt_id' => $item['attempt'],
+            'expected_revision' => $item['proposal']['revision'], 'conflict_id' => $item['id'],
+            'grade' => ['value' => delivery::decimal(trim($value)), 'scale' => $item['proposal']['scale']],
+        ]);
+        if (($reply['action'] ?? null) !== 'approved') {
+            throw new \UnexpectedValueException('Approval not confirmed');
+        }
     }
 
     public static function current(int $assignment): ?array {

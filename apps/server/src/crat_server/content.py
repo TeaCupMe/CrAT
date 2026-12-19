@@ -132,7 +132,7 @@ class Content:
             raise ValueError("Неверный тип версии в конфигурации проверки")
         return scenario, rubric, requirements
 
-    def _validate_check(self, check: Check) -> None:
+    def validate_check(self, check: Check) -> None:
         scenario, rubric, requirements = self._dependencies(check)
         parsed = parse_scenario(scenario.source_yaml)
         actual = HardwareRequirements.model_validate(requirements.document_jsonb)
@@ -188,7 +188,7 @@ class Content:
             return Version.model_validate(previous)
         doc = validate_document(draft.kind, draft.source_yaml)
         if isinstance(doc, Check):
-            self._validate_check(doc)
+            self.validate_check(doc)
         row = (
             self.db.execute(
                 text("""

@@ -247,7 +247,9 @@ def test_lms_scopes_and_multipart() -> None:
         if "/lms/" in path
         for op in methods.values()
     }
-    assert len(ops) == 8
+    assert len(ops) == 10
+    assert ops["approveGrade"]["x-idempotency"] == "single-use"
+    assert ops["revokeCourseAccess"]["security"] == [{"lms": []}]
     for name in ("getLmsAttempt", "getStudentReport"):
         query = {p["name"] for p in ops[name]["parameters"] if p["in"] == "query" and p["required"]}
         assert query == {"course_id", "assignment_id", "student_id"}

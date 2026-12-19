@@ -138,6 +138,7 @@ $confirmed = delivery::confirmed($id, $pending, ['conflict_id' => $id] + $f['del
 check_action('manual_change', $confirmed['block']['reason']);
 check_action($id, $confirmed['block']['id']);
 check_action('77', $confirmed['block']['observed']);
+check_action($pending['pending']['grade']['value'], $confirmed['block']['proposal']['value']);
 $a = $first['address'];
 $new = $f['corrected'];
 $last = $first['grade'];

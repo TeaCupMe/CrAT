@@ -11,9 +11,10 @@ from sqlalchemy import Connection, text
 
 from crat_contracts import api, staff
 from crat_contracts.api import DIGEST_HEADER
+from crat_contracts.attempts import GradeRevision
 from crat_contracts.rest import API_PREFIX, ErrorResponse, PageQuery
 
-from . import staff_journal
+from . import staff_grades, staff_journal
 from .artifacts import Artifacts, IntegrityError, configured_files
 from .attempts import load_attempt
 from .authorization import Principal
@@ -24,13 +25,13 @@ from .rest import ApiProblem
 from .sessions import authenticate, current, staff_engine, transition
 
 
-def _private(response: Response) -> None:
+def private_response(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
 
 
 router = APIRouter(
     prefix=API_PREFIX + "/staff",
-    dependencies=[Depends(_private)],
+    dependencies=[Depends(private_response)],
     responses={422: {"model": ErrorResponse}},
 )
 
@@ -95,7 +96,7 @@ def require(db: Connection, actor: Principal, lab: UUID, permission: staff.Permi
 
 
 @cache
-def _cursor_secret() -> bytes:
+def cursor_secret() -> bytes:
     # Local single-process development. Deployments can share a stable private key.
     key = os.getenv("CRAT_CURSOR_KEY")
     if not key:
@@ -108,7 +109,7 @@ def _cursor_secret() -> bytes:
 def _page(
     actor: Principal, query: PageQuery, lab: UUID | None
 ) -> tuple[Pagination, dict[str, object]]:
-    key = _cursor_secret()
+    key = cursor_secret()
     page = Pagination(key, actor, "listMembers" if lab else "listLaboratories", {"lab": str(lab)})
     after = page.after(query)
     return page, {
@@ -252,7 +253,7 @@ def list_attempts(
     with staff_engine().begin() as db:
         actor = _teacher(request, db)
         require(db, actor, lab, "read_attempts")
-        return staff_journal.attempts(db, actor, lab, query, _cursor_secret())
+        return staff_journal.attempts(db, actor, lab, query, cursor_secret())
 
 
 @router.get("/attempts/{id}", operation_id="getStaffAttempt")
@@ -269,6 +270,23 @@ def staff_report(request: Request, id: UUID) -> staff.StaffReport:
         actor = _teacher(request, db)
         require(db, actor, staff_journal.scope(db, actor, id), "read_attempts")
         return staff_journal.report(db, id)
+
+
+@router.post("/attempts/{id}/manual-grades", operation_id="setManualGrade")
+def manual_grade(request: Request, id: UUID, body: api.ManualGrade) -> GradeRevision:
+    with staff_engine().begin() as db:
+        actor = _teacher(request, db)
+        lab = staff_journal.scope(db, actor, id)
+        require(db, actor, lab, "grade")
+
+        def action() -> GradeRevision:
+            result = staff_grades.resolve(db, actor, id, body)
+            audit(db, actor, lab, "setManualGrade", id, body.reason)
+            return result
+
+        return execute_once(
+            db, actor, "setManualGrade", command_key(request), id, body, GradeRevision, action
+        )
 
 
 @router.get("/attempts/{id}/firmware", operation_id="downloadFirmware")
@@ -304,7 +322,7 @@ def download_firmware(request: Request, id: UUID) -> Response:
             raise ApiProblem(503, "unavailable") from None
         audit(db, actor, lab, "downloadFirmware", id, str(file.object_id))
 
-    # Commit the audit before returning any bytes. A raw Response bypasses _private.
+    # Commit the audit before returning any bytes. A raw Response bypasses private_response.
     return Response(
         data,
         media_type="application/octet-stream",
