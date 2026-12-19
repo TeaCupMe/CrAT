@@ -100,21 +100,34 @@ print(token)
     compose("up", "-d", "--no-build", "--no-deps", "virtual-runner")
 
 
-def resolve_grade(login: dict, course: dict, attempt: str) -> None:
+class Staff:
     """Exercise the direct loopback nginx upstream of this test project only."""
-    session = SimpleCookie()
-    headers = {"Host": "crat.crtech.space", "X-Forwarded-Proto": "https"}
 
-    def request(path: str, body: dict | None = None, status: int = 200) -> dict:
+    def __init__(self, login: dict):
+        self.session = SimpleCookie()
+        self.headers = {"Host": "crat.crtech.space", "X-Forwarded-Proto": "https"}
+        self.headers["X-CSRF-Token"] = self.request("session")["csrf_token"]
+        self.headers["X-CSRF-Token"] = self.request("session", login)["csrf_token"]
+
+    def request(
+        self,
+        path: str,
+        body: dict | None = None,
+        status: int = 200,
+        *,
+        method: str = "POST",
+        key: str | None = None,
+    ) -> dict:
         conn = HTTPConnection("127.0.0.1", 9898, timeout=15)
         try:
-            meta = headers.copy()
-            if session:
-                meta["Cookie"] = session.output(header="", sep=";").strip()
+            meta = self.headers.copy()
+            if self.session:
+                meta["Cookie"] = self.session.output(header="", sep=";").strip()
             if body is not None:
                 meta["Content-Type"] = "application/json"
+                meta["Idempotency-Key"] = key or str(uuid4())
             conn.request(
-                "GET" if body is None else "POST",
+                "GET" if body is None else method,
                 "/api/v1/staff/" + path,
                 None if body is None else json.dumps(body),
                 headers=meta,
@@ -123,14 +136,31 @@ def resolve_grade(login: dict, course: dict, attempt: str) -> None:
             if reply.status != status:
                 raise RuntimeError(f"{path}: expected {status}, got {reply.status}")
             if cookie := reply.getheader("Set-Cookie"):
-                session.load(cookie)
+                self.session.load(cookie)
             return json.loads(reply.read())
         finally:
             conn.close()
 
-    headers["X-CSRF-Token"] = request("session")["csrf_token"]
-    headers["Idempotency-Key"] = str(uuid4())
-    headers["X-CSRF-Token"] = request("session", login)["csrf_token"]
+    def policy(self, binding: str, *, extended: bool) -> None:
+        path = f"assignments/{UUID(binding)}/report-policy"
+        old = self.request(path)["policy"]
+        changed = old | {
+            "mode": "extended" if extended else "minimal",
+            "visible_criteria": ["initialization"] if extended else [],
+            "visible_details": ["boot_reply"] if extended else [],
+        }
+        card = self.request(path, changed, method="PUT")
+        active = self.request(path)
+        if (
+            card["revision"] != old["expected_revision"] + 1
+            or active["policy"] != changed | {"expected_revision": card["revision"]}
+            or not active["effective_from"]
+        ):
+            raise RuntimeError("Report policy was not saved")
+
+
+def resolve_grade(login: dict, course: dict, attempt: str) -> None:
+    request = Staff(login).request
     path = "attempts/" + attempt
     if moodle("refresh", **course) != {"authorized": True}:
         raise RuntimeError("Teacher could not refresh course access")
@@ -143,14 +173,14 @@ def resolve_grade(login: dict, course: dict, attempt: str) -> None:
         "scale": {"maximum": "100"},
         "reason": "Teacher confirmed the observed Moodle grade",
     }
-    headers["Idempotency-Key"] = str(uuid4())
     request(path + "/manual-grades", command, status=403)
     if moodle("approve", **course) != {"approved": attempt}:
         raise RuntimeError("Approval for the wrong attempt")
-    result = request(path + "/manual-grades", command)
+    key = str(uuid4())
+    result = request(path + "/manual-grades", command, key=key)
     if result["revision"] != 2 or Decimal(result["value"]) != 72:
         raise RuntimeError("Unexpected revision")
-    if request(path + "/manual-grades", command) != result:
+    if request(path + "/manual-grades", command, key=key) != result:
         raise RuntimeError("Replay created another grade")
     if moodle("resolved", **course) != {"ack": 2}:
         raise RuntimeError("Missing Moodle acknowledgement")
@@ -162,6 +192,7 @@ def resolve_grade(login: dict, course: dict, attempt: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--network", action="store_true", help="Require K2/K3 and S6")
+    parser.add_argument("--policies", action="store_true", help="Change report visibility offline")
     parser.add_argument(
         "--resolve", action="store_true", help="Confirm a manual grade through K4 and K5"
     )
@@ -188,7 +219,19 @@ def main() -> None:
     print("K4 teacher linked, catalog read, assignment configured", flush=True)
     compose("stop", "crat-exchange")
     try:
-        if moodle("submit", **course, images=images) != {"queued": 2}:
+        if options.policies:
+            staff = Staff(login)
+            if moodle("submit", **course, images=images[:1]) != {"queued": 1}:
+                raise RuntimeError("Missing first submission")
+            staff.policy(course["binding"], extended=True)
+            # Moodle records submission times in whole seconds.
+            time.sleep(1.1)
+            if moodle("submit", **course, images=images[1:], offset=1) != {"queued": 2}:
+                raise RuntimeError("Missing second submission")
+            staff.policy(course["binding"], extended=False)
+            time.sleep(1.1)
+            print("Changed report policy twice before delivering either submission", flush=True)
+        elif moodle("submit", **course, images=images) != {"queued": 2}:
             raise RuntimeError("Missing offline snapshots")
         print("Two final submissions saved while the transport was offline", flush=True)
         compose(
@@ -215,7 +258,9 @@ def main() -> None:
         time.sleep(15)
     else:
         raise RuntimeError("Cron and worker did not deliver both grades")
-    result = moodle("verify", **course)
+    result = moodle("verify", **course, policies=options.policies)
+    if options.policies:
+        print("OK offline snapshots, two criteria then one criterion and one UART timing")
     ids = [str(UUID(item)) for item in result["attempts"]]
     runs = "virtual_runs v"
     if network:

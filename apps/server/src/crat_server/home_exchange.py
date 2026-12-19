@@ -116,6 +116,44 @@ def publish_demo(db: Connection, staff: UUID, examples: Path, *, network: bool =
     return check.id
 
 
+def bootstrap_network_admin(db: Connection, staff: UUID) -> None:
+    """Give an existing console operator the first admin seat in the network lab."""
+    params = {"lab": NETWORK_LAB, "staff": staff}
+    title = db.scalar(text("SELECT name FROM laboratories WHERE id=:lab FOR UPDATE"), params)
+    if title != NETWORK_TITLE:
+        raise ValueError("Provision the reserved network lab first")
+    if not db.scalar(
+        text("SELECT can_create_laboratory FROM staff_users WHERE id=:staff FOR SHARE"), params
+    ):
+        raise ValueError("Expected an existing bootstrap account")
+    admin = db.scalar(
+        text("""
+        SELECT staff_id FROM lab_members WHERE lab_id=:lab AND 'admin'=ANY(roles)
+        ORDER BY (staff_id=:staff) DESC LIMIT 1
+        """),
+        params,
+    )
+    if admin == staff:
+        return
+    if admin:
+        raise ValueError("Network lab already has an admin. Use member management.")
+    db.execute(
+        text("""
+        INSERT INTO lab_members(lab_id,staff_id,roles) VALUES (:lab,:staff,ARRAY['admin'])
+        ON CONFLICT (lab_id,staff_id) DO UPDATE
+        SET roles=array_append(lab_members.roles,'admin'),revision=lab_members.revision+1
+        """),
+        params,
+    )
+    db.execute(
+        text("""
+        INSERT INTO staff_audit(actor_id,lab_id,action,object_id,reason)
+        VALUES (:staff,:lab,'networkAdmin',:staff,'First network lab admin via console')
+        """),
+        params,
+    )
+
+
 def network_profile(db: Connection, examples: Path) -> UUID:
     source = (examples / "profiles/blackpill_basic.yaml").read_text("utf8")
     db.execute(text("SELECT pg_advisory_xact_lock(152495603)"))
@@ -141,6 +179,7 @@ def main() -> None:
     actions.add_parser("rotate")
     actions.add_parser("demo").add_argument("staff", type=UUID)
     actions.add_parser("network").add_argument("staff", type=UUID)
+    actions.add_parser("network-admin").add_argument("staff", type=UUID)
     args = parser.parse_args()
     instance = UUID(os.environ["CRAT_MOODLE_INSTANCE"])
     with database().begin() as db:
@@ -150,6 +189,9 @@ def main() -> None:
             if network:
                 print("Lab", NETWORK_LAB)
                 print("Profile", network_profile(db, Path("examples")))
+        elif args.command == "network-admin":
+            bootstrap_network_admin(db, args.staff)
+            print("Network lab admin", args.staff)
         else:
             enroll(db, instance, TOKEN, rotate=args.command == "rotate")
     print("Moodle instance", instance)

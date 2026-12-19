@@ -66,6 +66,7 @@ $filter = ['assignmentid' => $cm->instance, 'userid' => $uid];
 $table = 'local_cratprobe_queue';
 if ($input['phase'] === 'submit') {
     foreach ($input['images'] as $number => $hex) {
+        $number += $input['offset'] ?? 0;
         manager::set_user($student);
         $draft = file_get_unused_draft_itemid();
         get_file_storage()->create_file_from_string([
@@ -135,7 +136,15 @@ foreach ($rows as $n => $row) {
         $meta = json_decode($row->payload, true, 32, JSON_THROW_ON_ERROR)['metadata'];
         check_exchange($meta['binding_id'] === $input['binding'], 'Binding changed');
         $report = lms_client::configured()->report($meta, $row->attemptuuid, 1);
-        check_exchange(count($report['criteria']) === 2, 'Check the public criteria filter');
+        if ($n === 1 && !empty($input['policies'])) {
+            check_exchange($report['mode'] === 'extended' && count($report['criteria']) === 1 &&
+                $report['criteria'][0]['name'] === 'Инициализация', 'Incorrect extended report scope');
+            check_exchange(count($report['details']) === 1 && $report['details'][0]['kind'] === 'timing' &&
+                !empty($report['details'][0]['value']), 'Missing authorized UART timing');
+        } else {
+            check_exchange($report['mode'] === 'educational' && count($report['criteria']) === 2 &&
+                empty($report['details']), 'Check the public criteria filter');
+        }
         manager::set_user($student);
         $owned = \local_cratprobe\student_report::read($cm, (int)$row->submissionid);
         check_exchange($owned['report'] === $report, 'Owner could not read their public report');
