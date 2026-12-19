@@ -1470,3 +1470,212 @@ def test_demo_worker(
             else:
                 assert public.mode == "educational"
                 assert [c.name for c in public.criteria] == ["Инициализация"]
+
+
+def test_live_runner(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+    from httpx2 import Response
+
+    from crat_contracts.api import Receipt
+    from crat_runner.demo import DEMO_LAB_ID, samples
+    from crat_scenario.hardware import validate_profile
+    from crat_server import runner_http, runner_store
+    from crat_server.main import app
+    from crat_server.runner_results import accepted_bundle
+    from crat_server.sessions import DEFAULT_LAB
+
+    instance = uuid4()
+    _, deliveries = _deliveries(engine, instance, lab=DEFAULT_LAB)
+    (old, other_image), (new, _) = deliveries
+    profile_file = EXAMPLES / "profiles/bluepill_basic.yaml"
+    profile = read_document(profile_file, HardwareProfile)
+    image = samples(validate_profile(profile))[Firmware.PARTIAL]
+    files = LocalFiles(tmp_path)
+    attempts = Attempts(engine, files)
+    unknown = attempts.submit(instance, old.model_copy(update={"student_id": "11358"}), other_image)
+    assert unknown.status == "QUEUED"
+    firmware = old.firmware.model_copy(
+        update={"size_bytes": len(image), "sha256": hashlib.sha256(image).hexdigest()}
+    )
+    first, second = (
+        attempts.submit(instance, m.model_copy(update={"firmware": firmware}), image)
+        for m in (old, new)
+    )
+    assert first.status == second.status == "QUEUED"
+    monkeypatch.setattr(runner_http, "staff_engine", lambda: engine)
+    monkeypatch.setenv("CRAT_ARTIFACT_ROOT", str(tmp_path))
+    example = json.loads((EXAMPLES / "contracts/runner.json").read_bytes())
+    foreign = uuid4()
+    with engine.begin() as db:
+        db.execute(text("INSERT INTO laboratories(id,name) VALUES(:id,'foreign')"), {"id": foreign})
+        content = Content(db)
+        draft = content.create("hardware_profile", profile_file.read_text("utf8"))
+        version = content.publish(draft.item_id, expected_revision=1)
+        with pytest.raises(ValueError):
+            runner_store.issue_invitation(db, uuid4(), DEMO_LAB_ID, version.id)
+    heartbeat = example["heartbeat"] | {"profile": version.reference().model_dump(mode="json")}
+    claim = example["claim"]
+    base = "/api/v1/runner"
+    with TestClient(app, base_url="https://testserver") as client:
+
+        def enroll(lab: UUID = DEFAULT_LAB) -> dict[str, str]:
+            with engine.begin() as db:
+                token = runner_store.issue_invitation(db, uuid4(), lab, version.id)
+            registration = {
+                "schema_version": "1.0",
+                "token": token,
+                "runner_version": "0.1.0",
+                "supported_schemas": ["1.0"],
+                "supported_protocols": ["1.0"],
+            }
+            path = base + "/registrations"
+            assert (
+                client.post(path, json=registration | {"supported_protocols": ["2.0"]}).status_code
+                == 409
+            )
+            response = client.post(path, json=registration)
+            assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+            assert client.post(path, json=registration).status_code == 401
+            headers = {
+                "Authorization": "Bearer " + response.json()["token"],
+                "X-Runner-Protocol": "1.0",
+            }
+            assert client.post(base + "/claims", headers=headers, json=claim).status_code == 409
+            ack = client.post(base + "/heartbeats", headers=headers, json=heartbeat)
+            assert ack.json()["action"] == "CONTINUE"
+            return headers
+
+        def poll(headers: dict[str, str]) -> Response:
+            return client.post(base + "/claims", headers=headers, json=claim)
+
+        outsider = enroll(foreign)
+        assert poll(outsider).status_code == 204
+        benches = [enroll(), enroll()]
+        with ThreadPoolExecutor(2) as pool:
+            outcomes = list(pool.map(poll, benches))
+        assert sorted(o.status_code for o in outcomes) == [200, 204]
+        winner = next(i for i, o in enumerate(outcomes) if o.status_code == 200)
+        auth = benches[winner]
+        spare = benches[1 - winner]
+        assignment = Assignment.model_validate(outcomes[winner].json())
+        assert (
+            assignment.run.origin.type == "STUDENT" and assignment.run.origin.attempt_id == first.id
+        )
+        run = base + "/runs/" + str(assignment.run.id)
+        assert poll(auth).json()["run"] == outcomes[winner].json()["run"]
+        assert poll(spare).status_code == 204
+        assert client.get(run, headers=spare).status_code == 404
+        assert client.get(run, headers=outsider).status_code == 404
+        assert client.get(run).status_code == 401
+        assert client.get(run, headers=auth | {"X-Runner-Protocol": "9.0"}).status_code == 409
+        assert (
+            client.post(
+                base + "/claims", headers=auth, json=claim | {"request_id": str(uuid4())}
+            ).status_code
+            == 409
+        )
+        lease = {"schema_version": "1.0", "lease_id": str(assignment.lease.lease_id)}
+        headers = auth | {"X-Lease-ID": lease["lease_id"]}
+        assert client.get(run + "/files/firmware", headers=auth).status_code == 409
+        assert (
+            client.get(base + f"/profiles/{version.id}", headers=auth).content
+            == version.source_yaml.encode()
+        )
+        for kind, data in (
+            ("scenario", LAB.encode()),
+            ("firmware", image),
+            ("profile", version.source_yaml.encode()),
+        ):
+            response = client.get(run + "/files/" + kind, headers=headers)
+            assert (
+                response.content == data
+                and response.headers["X-Content-SHA256"] == hashlib.sha256(data).hexdigest()
+            )
+        renewal = lease | {"request_id": str(uuid4())}
+        deadline = client.post(run + "/renewals", headers=auth, json=renewal).json()["expires_at"]
+        assert (
+            client.post(run + "/renewals", headers=auth, json=renewal).json()["expires_at"]
+            == deadline
+        )
+        assert client.post(run + "/flashing", headers=auth, json=lease).status_code == 409
+        for index, state in enumerate(("PREPARING", "EXECUTING", "UPLOADING"), 1):
+            progress = lease | {"sequence": index, "status": state}
+            for _ in range(2):
+                assert client.put(run + "/progress", headers=auth, json=progress).status_code == 204
+            if index == 1:
+                for _ in range(2):
+                    assert (
+                        client.post(run + "/flashing", headers=auth, json=lease).status_code == 200
+                    )
+        lab = parse_scenario(LAB)
+        bench = VirtualBench(profile, lab.requirements, Simulation(firmware=Firmware.PARTIAL))
+        report = execute(lab, bench, image, sha256=assignment.firmware.sha256)
+        bundle = pack_report(report, assignment)
+
+        def upload(path: str, data: bytes, *, digest: str | None = None) -> Response:
+            return client.put(
+                run + path,
+                headers=headers
+                | {
+                    "Content-Type": "application/json"
+                    if path == "/manifest"
+                    else "application/octet-stream",
+                    "X-Content-SHA256": digest or hashlib.sha256(data).hexdigest(),
+                },
+                content=data,
+            )
+
+        completion = lease | {"manifest_sha256": hashlib.sha256(bundle.manifest).hexdigest()}
+        assert upload("/manifest", bundle.manifest, digest="0" * 64).status_code == 422
+        assert upload("/manifest", bundle.manifest.replace(b"virtual.", b"")).status_code == 409
+        assert upload("/manifest", bundle.manifest).json()["missing"]
+        assert upload("/manifest", bundle.manifest + b" ").status_code == 409
+        assert client.post(run + "/complete", headers=auth, json=completion).status_code == 409
+        for key, data in bundle.objects.items():
+            if not data:
+                continue
+            path = f"/objects/{key}/parts/0"
+            assert upload(path, data[:-1]).status_code == 422
+            assert upload(path, data).status_code == 204
+            assert upload(path, data).status_code == 204
+            assert upload(path, bytes([data[0] ^ 1]) + data[1:]).status_code == 409
+        engine.dispose()
+        assert upload("/manifest", bundle.manifest).json()["missing"] == []
+        receipt = Receipt.model_validate(
+            client.post(run + "/complete", headers=auth, json=completion).json()
+        )
+        with engine.begin() as db:
+            assert accepted_bundle(db, files, receipt) == bundle
+            with pytest.raises(ValueError):
+                accepted_bundle(db, files, receipt.model_copy(update={"manifest_sha256": "0" * 64}))
+            assert db.scalar(text("SELECT count(*) FROM background_jobs")) == 1
+            assert (
+                db.scalar(text("SELECT flash_count FROM attempts WHERE id=:id"), {"id": first.id})
+                == 1
+            )
+            assert load_attempt(db, first.id).status == "EVALUATING"
+            assert load_attempt(db, second.id).status == "QUEUED"
+            assert load_attempt(db, unknown.id).status == "QUEUED"
+            db.execute(text("UPDATE runner_runs SET expires_at=clock_timestamp()"))
+        assert (
+            Receipt.model_validate(
+                client.post(run + "/complete", headers=auth, json=completion).json()
+            )
+            == receipt
+        )
+        assert (
+            client.post(
+                run + "/complete", headers=auth, json=completion | {"manifest_sha256": "0" * 64}
+            ).status_code
+            == 409
+        )
+        assert client.get(run, headers=auth).json()["run"]["status"] == "COMPLETED"
+        assert (
+            client.post(
+                base + "/claims", headers=spare, json=claim | {"request_id": str(uuid4())}
+            ).status_code
+            == 204
+        )
+        with engine.begin() as db:
+            runner_store.revoke(db, assignment.run.bench_id)
+        assert client.get(run, headers=auth).status_code == 401
