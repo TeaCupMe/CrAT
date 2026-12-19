@@ -110,7 +110,14 @@
     input { width: 100%; display: block; margin: 6px 0; }
     button { margin-top: 10px; }
   }
-  .journal-detail { padding: 0 12px 12px; }
+  .journal-detail { padding: 0 12px 12px; overflow-wrap: anywhere; }
+  .run-evidence {
+    > div { background: var(--bg); border-radius: 12px; padding: 14px; margin-top: 12px; }
+    .selected-run { border-inline-start: 4px solid var(--link); }
+    small, button { display: block; margin-top: 6px; }
+    summary { color: var(--link); padding-block: 8px; cursor: pointer; }
+    p { margin-block: 6px; }
+  }
   .criterion {
     padding: 8px 0;
     border-top: 1px solid var(--line);

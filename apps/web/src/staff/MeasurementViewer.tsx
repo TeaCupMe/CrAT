@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { Schema, StaffClient } from "./client";
 import {
-  fullWindow, readIndex, readWindow, TraceProblem,
+  compareSource, fullWindow, readIndex, readWindow, TraceProblem,
   type Fragment, type Index, type Page, type Source, type WindowNs,
 } from "./measurements";
+import { modes } from "./evidence";
 import { exportTrace, refreshIndex, type Format } from "./traceExport";
 import { adjustWindow, alignedWindow, delta } from "./traceMath";
 import Waveforms from "./Waveforms";
@@ -75,7 +76,8 @@ function Download({ api, source, index, part, bounds, digital }: {
       signal.throwIfAborted();
       const anchor = document.createElement("a");
       anchor.href = URL.createObjectURL(blob);
-      anchor.download = "measurements-" + index.run_id + "." + format;
+      const name = source.evidence?.mode ?? "test";
+      anchor.download = name + "-measurements-" + index.run_id + "." + format;
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(anchor.href), 30000);
     } catch (e) {
@@ -87,7 +89,8 @@ function Download({ api, source, index, part, bounds, digital }: {
   return <>
     <div className="actions">
       <button disabled={busy} onClick={() => save("csv")}>CSV · сводка</button>
-      <button disabled={busy} onClick={() => save("json")}>JSON · метрики</button>
+      <button disabled={busy} onClick={() => save("json")}>JSON · сводка</button>
+      {source.evidence?.mode === "physical" && <button disabled={busy} onClick={() => save("window.json")}>JSON · события окна</button>}
       {digital && <button disabled={busy} onClick={() => save("vcd")}>VCD · окно GPIO</button>}
     </div>
     {error && <p role="alert">{error}</p>}
@@ -105,19 +108,19 @@ function RecordView({ api, source, index, part, choose, alternatives }: RecordPr
   const [error, fail] = useState("");
   const repeated = index.fragments.filter((entry) => entry.test === part.test &&
     entry.measurement === part.measurement && entry.id !== part.id);
-  const { kind, id } = source;
+  const { kind, id, evidence } = source;
   useEffect(() => {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);
     show(undefined);
     fail("");
     const load = async () => {
-      const base = { kind, id };
+      const base = { kind, id, evidence };
       if (comparison) await refreshIndex(api, base, index, signal);
       const page = await readWindow(api, base, index, part, bounds, signal);
       if (!comparison) return { page };
       const inRun = comparison.startsWith("repeat-");
-      const target = inRun ? base : { kind, id: comparison };
+      const target = inRun ? base : await compareSource(api, base, comparison, signal);
       const alternate = inRun ? index : await readIndex(api, target, signal);
       if (!alternate.available) throw new TraceProblem("Сравниваемая запись недоступна.");
       if (alternate.scenario_sha256 !== index.scenario_sha256)
@@ -135,7 +138,7 @@ function RecordView({ api, source, index, part, choose, alternatives }: RecordPr
     load().then((data) => { if (!controller.signal.aborted) show(data); })
       .catch((e) => { if (!controller.signal.aborted) fail(problem(e)); });
     return () => controller.abort();
-  }, [api, kind, id, part, index, bounds, comparison]);
+  }, [api, kind, id, evidence, part, index, bounds, comparison]);
   const span = bounds.to_ns - bounds.from_ns;
   const full = span === part.end_ns - part.start_ns;
   return <>
@@ -157,8 +160,10 @@ function RecordView({ api, source, index, part, choose, alternatives }: RecordPr
     </div>
     {error ? <p role="alert">{error}</p> : !view ? <p role="status">Читаем окно сигнала…</p> : <>
       <Waveforms part={part} page={view.page} overlay={view.overlay} zoom={zoom} />
-      <h3>Метрики фрагмента</h3>
-      <Metrics part={part} other={view.other} />
+      {(source.kind === "test" || index.evaluation_id) && <>
+        <h3>Метрики фрагмента</h3>
+        <Metrics part={part} other={view.other} />
+      </>}
       {!!view.overlay?.uart.length && <details><summary>UART второй записи</summary>
         <Waveforms part={view.other!} page={view.overlay} zoom={(window) => {
           const aligned = alignedWindow(view.other!, window, part);
@@ -184,23 +189,25 @@ export default function MeasurementViewer({ api, source, alternatives, criterion
   const [selected, choose] = useState("");
   const [filter, limit] = useState(criterion ?? "");
   const [reload, refresh] = useState(0);
-  const { kind, id } = source;
+  const { kind, id, evidence } = source;
   useEffect(() => {
     const controller = new AbortController();
     show(undefined);
     fail("");
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]);
-    readIndex(api, { kind, id }, signal, report)
+    readIndex(api, { kind, id, evidence }, signal, report)
       .then((data) => { if (!controller.signal.aborted) show(data); })
       .catch((e) => { if (!controller.signal.aborted) fail(problem(e)); });
     return () => controller.abort();
-  }, [api, kind, id, reload, report]);
+  }, [api, kind, id, evidence, reload, report]);
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { title.current?.focus(); }, []);
   const entries = index?.fragments.filter((f) => !filter || f.criteria_ids.includes(filter)) ?? [];
   const part = entries.find((f) => f.id === selected) ?? entries[0];
   const criteria = [...new Set(index?.fragments.flatMap((f) => f.criteria_ids))];
   return <section className="measurements" aria-label="Измерения">
     <div className="heading">
-      <h2>Измерения</h2>
+      <h2 ref={title} tabIndex={-1}>Измерения{evidence && " · " + modes[evidence.mode]}</h2>
       <div className="actions">
         <button onClick={() => refresh(reload + 1)}>Перечитать</button>
         <button onClick={close}>Закрыть измерения</button>
@@ -209,6 +216,10 @@ export default function MeasurementViewer({ api, source, alternatives, criterion
     {error ? <p role="alert">{error}</p> : !index ? <p role="status">Ищем записи…</p>
       : !index.available ? <p role="status">{index.reason || "Измерения недоступны."}</p>
       : <>
+        {evidence?.mode === "physical" && <p>
+          RX отмечен по блокам чтения CP2102. TX отмечает начало отправки.
+          Интервалы показывают время хоста без подтверждённой точности на линии.
+        </p>}
         <small>Запуск {index.run_id} · Сценарий SHA-256 {index.scenario_sha256}</small>
         <div className="scope-fields">
           {(criteria.length > 0 || filter) && <label>Критерий

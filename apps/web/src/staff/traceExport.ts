@@ -47,7 +47,7 @@ export function digitalVcd(page: Page) {
   return rows.join("\n") + "\n";
 }
 
-export type Format = "csv" | "json" | "vcd";
+export type Format = "csv" | "json" | "vcd" | "window.json";
 
 export async function refreshIndex(api: StaffClient, source: Source, index: Index, signal: AbortSignal) {
   const live = await readIndex(api, source, signal);
@@ -64,5 +64,16 @@ export async function exportTrace(api: StaffClient, source: Source, index: Index
   if (format === "csv") return new Blob([summaryCsv(live)], { type: "text/csv;charset=utf-8" });
   if (format === "json") return new Blob([JSON.stringify(live, null, 2)], { type: "application/json" });
   const page = await readWindow(api, source, live, part, bounds, signal);
+  if (format === "window.json") {
+    const evidence = source.evidence;
+    if (!evidence || evidence.mode !== "physical" || !evidence.manifest_sha256)
+      throw new TraceProblem("Физическая запись недоступна.");
+    const record = {
+      mode: evidence.mode, manifest_sha256: evidence.manifest_sha256, scenario_sha256: live.scenario_sha256,
+      uart_rx: "host_block_timestamps", uart_tx: "host_send_start", uart_calibrated: false,
+      test: part.test, iteration: part.iteration, measurement: part.measurement, page,
+    };
+    return new Blob([JSON.stringify(record, null, 2)], { type: "application/json" });
+  }
   return new Blob([digitalVcd(page)], { type: "text/plain;charset=utf-8" });
 }

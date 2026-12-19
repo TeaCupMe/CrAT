@@ -1,7 +1,8 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { mayReadBudget } from "./runControl";
 import GradeDecision from "./GradeDecisionForm";
-import { readAttempt, type RecordView } from "./journalData";
+import RunEvidence from "./RunEvidence";
+import { journalReader, readAttempt, type RecordView } from "./journalData";
 import type { Schema } from "./client";
 import { Badge, Icon, status, type Row, type ScreenProps } from "./ui";
 
@@ -37,14 +38,14 @@ function Detail({ api, lab, row, peers, onSaved }: ScreenProps & { row: Row; pee
   }, [api, row]);
   if (failed) return <p role="alert">Данные изменились или доступ истёк. Обновите журнал.</p>;
   if (!record) return <p role="status">Загружаем сведения о сдаче…</p>;
-  const { detail, report } = record;
+  const { detail, report, selected } = record;
   const { submission } = detail.attempt;
   return (
     <div className="journal-detail">
       <h3>Курс {submission.course_id} · Задание {submission.assignment_id} · Сдача {submission.external_attempt_id}</h3>
       <small>Проверка v{detail.check.version} · {detail.check.id}</small>
-      <small>SHA-256 · {submission.firmware.sha256}</small>
-      {detail.runs.map((run) => <p key={run.id}>Запуск №{run.number} · {run.status} · {new Date(run.assigned_at).toLocaleString("ru")}</p>)}
+      <small>SHA-256 прошивки · {submission.firmware.sha256}</small>
+      <RunEvidence record={record} open={() => measure("")} />
       {mayReadBudget(lab) && <Suspense fallback={<p role="status">Загружаем лимит и сроки хранения…</p>}>
         <RunBudget api={api} lab={lab} row={row} key={row.id} />
         <FileRetention api={api} lab={lab} id={row.id} kind="attempt" key={"files:" + row.id} />
@@ -75,9 +76,9 @@ function Detail({ api, lab, row, peers, onSaved }: ScreenProps & { row: Row; pee
           ))}
         </>
       )}
-      {report && <button onClick={() => measure("")}>Все измерения</button>}
-      {report && criterion !== undefined && <Suspense fallback={<p role="status">Открываем измерения…</p>}>
-        <MeasurementViewer key={row.id + criterion} api={api} source={{ kind: "attempt", id: row.id }}
+      {selected && criterion !== undefined && <Suspense fallback={<p role="status">Открываем измерения…</p>}>
+        <MeasurementViewer key={selected.run_id + criterion} api={api}
+          source={{ kind: "attempt", id: row.id, evidence: selected }}
           alternatives={peers.filter((r) => r.id !== row.id && r.assignment_id === row.assignment_id && !!r.grade)
             .map((r) => ({ id: r.id, label: r.student + " · №" + (r.attempt_number + 1) }))}
           report={report} criterion={criterion} close={() => measure(undefined)} />
@@ -93,6 +94,11 @@ export function Journal({ api, lab, initialAssignment }: ScreenProps & { initial
   const [page, setPage] = useState<Schema["AttemptPage"]>();
   const [selected, select] = useState("");
   const [failed, fail] = useState(false);
+  const reader = useMemo(() => journalReader(api, () => {
+    setPage(undefined);
+    select("");
+    fail(true);
+  }), [api]);
   function load(next: Filter) {
     change(next);
     setPage(undefined);
@@ -165,7 +171,7 @@ export function Journal({ api, lab, initialAssignment }: ScreenProps & { initial
           </button>
           {selected === row.id && (
             <>
-              <Detail api={api} lab={lab} row={row} peers={page.items} onSaved={() => load({ ...filter })} />
+              <Detail api={reader} lab={lab} row={row} peers={page.items} onSaved={() => load({ ...filter })} />
               {!filter.assignment_id && <button onClick={() => load({ ...filter, assignment_id: row.assignment_id, cursor: undefined })}>Сдачи по этой привязке</button>}
             </>
           )}

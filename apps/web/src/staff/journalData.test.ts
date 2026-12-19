@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createStaffClient, type Schema } from "./client";
-import { readAttempt, resolveGrade } from "./journalData";
+import { journalReader, readAttempt, resolveGrade } from "./journalData";
 
 const grade = { revision: 1, value: "85.00", scale: { maximum: "100" } };
 const row: Schema["AttemptRow"] = {
@@ -9,13 +9,18 @@ const row: Schema["AttemptRow"] = {
   check_version_id: "pin", grade,
 };
 const signal = new AbortController().signal;
+const run_id = crypto.randomUUID(), evaluation_id = crypto.randomUUID();
+const demo = { schema_version: "1.0", attempt_id: row.id, run_id, evaluation_id,
+  runs: [{ run_id, mode: "demo", profile: null, runner_version: null, accepted_at: null, manifest_sha256: null }] };
+const none = { ...demo, runs: [], run_id: null, evaluation_id: null };
 
 describe("Live attempt journal", () => {
   it("reads only a matching completed report for the selected attempt", async () => {
     const api = createStaffClient(async (url) => {
       if (String(url).endsWith("/attempts/attempt/report"))
-        return Response.json({ attempt_id: "attempt", grade, delivery: "blocked" });
-      return Response.json({ attempt: row, check: { id: "pin" } });
+        return Response.json({ attempt_id: "attempt", grade, delivery: "blocked", run_id, evaluation_id });
+      if (String(url).endsWith("/evidence")) return Response.json(demo);
+      return Response.json({ attempt: row, check: { id: "pin" }, runs: [] });
     });
     expect((await readAttempt(api, row, signal)).report?.delivery).toBe("blocked");
     await expect(readAttempt(api, { ...row, id: "other" }, signal)).rejects.toThrow();
@@ -37,10 +42,40 @@ describe("Live attempt journal", () => {
     const pending = { ...row, status: "TECHNICAL_ERROR" as const, grade: null };
     const api = createStaffClient(async (url) => {
       expect(String(url)).not.toContain("report");
-      return Response.json({ attempt: pending, check: { id: "pin" } });
+      if (String(url).endsWith("/evidence")) return Response.json(none);
+      return Response.json({ attempt: pending, check: { id: "pin" }, runs: [] });
     });
     expect((await readAttempt(api, pending, signal)).report).toBeUndefined();
   });
+});
+
+it("shows hardware only with a matching receipt, attempt, run and current authority", async () => {
+  const failed = { ...row, status: "TECHNICAL_ERROR" as const, grade: null };
+  const run = { id: run_id, status: "COMPLETED", origin: { type: "STUDENT", attempt_id: row.id } };
+  const detail = { attempt: failed, check: { id: "pin" }, runs: [run] };
+  const proof = { run_id, mode: "physical", profile: { id: crypto.randomUUID(), version: 1, sha256: "a".repeat(64) },
+    runner_version: "1.0", accepted_at: new Date().toISOString(), manifest_sha256: "b".repeat(64) };
+  const live = { ...none, run_id, runs: [proof] };
+  const load = async (data: unknown, status = 200) => readAttempt(createStaffClient(async (url) =>
+    String(url).endsWith("/evidence") ? Response.json(data, { status }) : Response.json(detail)), failed, signal);
+  const view = await load(live);
+  expect(view.selected?.mode).toBe("physical");
+  expect(view.report).toBeUndefined();
+  for (const invalid of [
+    { ...live, attempt_id: "other" }, { ...live, run_id: crypto.randomUUID() },
+    { ...live, evaluation_id }, { ...live, runs: [proof, proof] },
+    ...[{ mode: "virtual" }, { mode: "unknown" }, { accepted_at: null }, { manifest_sha256: "bad" }]
+      .map((change) => ({ ...live, runs: [{ ...proof, ...change }] })),
+  ]) await expect(load(invalid)).rejects.toThrow();
+  await expect(load({ message: "Отозвано" }, 404)).rejects.toThrow("Отозвано");
+});
+
+it("clears the open journal when a fragment request loses Moodle access", async () => {
+  let cleared = false;
+  const read = journalReader(createStaffClient(async () => Response.json({ code: "not_found" }, { status: 404 })),
+    () => { cleared = true; });
+  await expect(read("getMeasurementFragment", { path: { id: row.id, fragment: "x" }, signal })).rejects.toThrow();
+  expect(cleared).toBe(true);
 });
 
 it("sends the approved value once with the original scale, revision, reason and CSRF", async () => {

@@ -1,9 +1,10 @@
 import type { Schema, StaffClient } from "./client";
+import { selectEvidence, type Evidence } from "./evidence";
 
 export type Index = Schema["MeasurementIndex"];
 export type Fragment = Schema["MeasurementFragment"];
 export type Page = Schema["MeasurementPage"];
-export type Source = { kind: "attempt" | "test"; id: string };
+export type Source = { kind: "attempt" | "test"; id: string; evidence?: Evidence };
 export type WindowNs = { from_ns: number; to_ns: number };
 
 export class TraceProblem extends Error {}
@@ -26,7 +27,12 @@ function owner(source: Source, value: Index | Page) {
 export function validateIndex(source: Source, index: Index) {
   owner(source, index);
   check(/^[a-f0-9]{64}$/.test(index.scenario_sha256) && typeof index.available === "boolean");
-  check(source.kind === "attempt" ? !!index.evaluation_id && uuid(index.evaluation_id) : index.evaluation_id === null);
+  if (source.kind === "test") check(index.evaluation_id === null && !source.evidence);
+  else {
+    if (source.evidence) check(index.run_id === source.evidence.run_id);
+    if (index.evaluation_id === null) check(source.evidence?.mode === "physical" && source.evidence.accepted_at);
+    else check(uuid(index.evaluation_id));
+  }
   check(index.available === (index.fragments.length > 0) && unique(index.fragments.map((f) => f.id)));
   check(index.reason === null || label(index.reason));
   for (const part of index.fragments) {
@@ -59,6 +65,16 @@ export async function readIndex(api: StaffClient, source: Source, signal: AbortS
   if (report && (report.run_id !== index.run_id || report.evaluation_id !== index.evaluation_id))
     throw new TraceProblem("Отчёт изменился. Обновите журнал и заново откройте попытку.");
   return validateIndex(source, index);
+}
+
+export async function compareSource(api: StaffClient, source: Source, other: string, signal: AbortSignal): Promise<Source> {
+  if (source.kind === "test") return { kind: "test", id: other };
+  const data = await api("getAttemptEvidence", { path: { id: other }, signal });
+  signal.throwIfAborted();
+  const target = selectEvidence(other, data);
+  if (!target || source.evidence?.mode !== target.mode)
+    throw new TraceProblem("Для сравнения выберите запуск того же типа стенда.");
+  return { kind: "attempt", id: other, evidence: target };
 }
 
 export const fullWindow = (part: Fragment): WindowNs => ({ from_ns: part.start_ns, to_ns: part.end_ns });
