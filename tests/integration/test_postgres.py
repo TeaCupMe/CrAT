@@ -1554,7 +1554,7 @@ def test_network_runner_exchange(
     from crat_runner.demo import samples
     from crat_scenario.hardware import get_platform
     from crat_server import lms_http, lms_keys, runner_http, runner_store
-    from crat_server.evaluation_worker import process_one
+    from crat_server.evaluation_worker import process_one, sweep
     from crat_server.main import app
     from crat_server.sessions import DEFAULT_LAB
 
@@ -1630,10 +1630,25 @@ def test_network_runner_exchange(
                         == 1
                     )
                     assert db.scalar(text("SELECT count(*) FROM background_jobs")) == 1
+                    # Lose a worker after assignment, then recover the same job
+                    # without touching pending work for unrelated consumers.
+                    lost = Jobs(db).claim(uuid4(), kind="evaluate")
+                    assert lost and lost.token
+                    _expire(db)
+                    unrelated = Jobs(db).schedule("cleanup", every_seconds=60)
+                assert sweep(engine) == 1
+                with engine.begin() as db:
+                    assert Jobs(db).get(lost.id).status == "RETRY_WAIT"
+                    _ready(db)
                 files = LocalFiles(tmp_path / "artifacts")
                 job = process_one(engine, files)
-                assert job and job.status == "SUCCEEDED"
+                assert job and job.status == "SUCCEEDED" and job.id == lost.id and job.tries == 2
                 assert process_one(engine, files) is None
+                with engine.begin() as db:
+                    assert Jobs(db).get(unrelated.id).status == "PENDING"
+                    with pytest.raises(LeaseLost):
+                        Jobs(db).complete(lost.id, lost.token, _unexpected)
+                    assert db.scalar(text("SELECT count(*) FROM runner_runs")) == 1
                 url = path + "/" + str(attempt.id)
                 address = {
                     "course_id": metadata.course_id,

@@ -1,5 +1,6 @@
 """End-to-end exercise on disposable, loopback-only Compose projects with the demo profile."""
 
+import argparse
 import base64
 import json
 import os
@@ -23,7 +24,7 @@ from crat_scenario.hardware import get_platform
 with database().begin() as db:
     staff = create_user(db, Login(schema_version="1.0", username=secrets.token_hex(12),
                         password=secrets.token_urlsafe(32)), "Integration trial")
-    version = publish_demo(db, staff, Path("examples"))
+    version = publish_demo(db, staff, Path("examples"), network=network)
     code = issue_code(db, UUID(os.environ["CRAT_MOODLE_INSTANCE"]), staff)
     images = samples(get_platform("stm32f411ceu6"))
 print(json.dumps(dict(code=code,version=str(version),images=[v.hex() for v in images.values()])))
@@ -32,7 +33,7 @@ print(json.dumps(dict(code=code,version=str(version),images=[v.hex() for v in im
 
 def compose(*args: str, source: str = "") -> str:
     result = subprocess.run(
-        ["docker", "compose", "--profile", "demo", *args],
+        ["docker", "compose", "--profile", "demo", "--profile", "virtual", *args],
         cwd=HERE.parent,
         input=source,
         text=True,
@@ -57,7 +58,47 @@ def moodle(phase: str, **data: object) -> dict:
     raise RuntimeError("Moodle CLI failed to produce a test result")
 
 
+def register_runner() -> None:
+    token = compose(
+        "exec",
+        "-T",
+        "api",
+        "python",
+        "-",
+        source="""
+from pathlib import Path
+from uuid import uuid4
+from crat_server.database import database
+from crat_server.home_exchange import NETWORK_LAB, network_profile
+from crat_server.runner_store import issue_invitation
+with database().begin() as db:
+    token = issue_invitation(db, uuid4(), NETWORK_LAB, network_profile(db, Path("examples")))
+print(token)
+""",
+    )
+    compose(
+        "run",
+        "--rm",
+        "-T",
+        "--no-deps",
+        "virtual-runner",
+        "crat-runner",
+        "register-virtual",
+        "--state",
+        "/var/lib/crat/runner",
+        "--origin",
+        "https://crat-exchange",
+        "--ca-file",
+        "/etc/crat-exchange.pem",
+        source=token + "\n",
+    )
+    compose("up", "-d", "--no-build", "--no-deps", "virtual-runner")
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--network", action="store_true", help="Require K2/K3 and S6")
+    network = parser.parse_args().network
     project = os.environ.get("COMPOSE_PROJECT_NAME", "")
     if not project.startswith("crat-") or not project.endswith("-local"):
         raise SystemExit("Use a disposable crat-*-local project")
@@ -65,9 +106,14 @@ def main() -> None:
         if compose("port", service, "80") != f"127.0.0.1:{port}":
             raise SystemExit("Use loopback bindings")
     active = set(compose("ps", "--services", "--status", "running").splitlines())
-    if not {"cron", "demo-worker", "crat-exchange", "api", "moodle"} <= active:
-        raise SystemExit("Start the test project with --profile demo")
-    settings = json.loads(compose("exec", "-T", "api", "python", "-", source=SETUP))
+    required = {"worker", "scheduler"} if network else {"demo-worker"}
+    if missing := (required | {"cron", "crat-exchange", "api", "moodle"}) - active:
+        raise SystemExit(f"Missing services: {sorted(missing)}")
+    settings = json.loads(
+        compose("exec", "-T", "api", "python", "-", source=f"network={network}\n" + SETUP)
+    )
+    if network and "virtual-runner" not in active:
+        register_runner()
     images = settings.pop("images")
     course = moodle("configure", **settings)
     print("K4 teacher linked, catalog read, assignment configured", flush=True)
@@ -102,17 +148,22 @@ def main() -> None:
         raise RuntimeError("Cron and worker did not deliver both grades")
     result = moodle("verify", **course)
     ids = [str(UUID(item)) for item in result["attempts"]]
-    verify = """
+    runs = "virtual_runs v"
+    if network:
+        runs = """evaluations v
+            JOIN runner_runs u ON u.id=v.run_id AND u.status='COMPLETED' AND u.receipt IS NOT NULL
+            JOIN background_jobs j ON j.id=v.job_id AND j.status='SUCCEEDED'"""
+    verify = f"""
 from crat_server.database import database
 from sqlalchemy import text
 from uuid import UUID
 with database().connect() as db:
     for attempt in ids:
         count = db.scalar(text('''
-            SELECT count(*) FROM virtual_runs v JOIN lms_results r USING(attempt_id)
+            SELECT count(*) FROM {runs} JOIN lms_results r ON r.attempt_id=v.attempt_id
             WHERE v.attempt_id=:id AND r.acknowledged_at IS NOT NULL
               AND jsonb_array_length(v.analysis->'metrics')=28 AND r.revision=1
-        '''), {"id": UUID(attempt)})
+        '''), {{"id": UUID(attempt)}})
         if count != 1:
             raise RuntimeError("Expected a single acknowledged evaluation and 28 metrics")
 """
