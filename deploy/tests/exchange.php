@@ -102,6 +102,17 @@ if ($input['phase'] === 'approve') {
     binding::approve($cm, $id, $item['id'], '72');
     result(['approved' => $item['attempt']]);
 }
+if ($input['phase'] === 'recalculated') {
+    synchronizer::sync((int)$rows[0]->submissionid);
+    synchronizer::sync((int)$rows[0]->submissionid);
+    $state = json_decode($DB->get_field($table, 'syncstate', ['id' => $rows[0]->id]), true);
+    check_exchange(!isset($state['block']) && !isset($state['pending']), 'Unexpected conflict');
+    check_exchange((float)$assign->get_user_grade($uid, false, 0)->grade === 75.0, 'Missing recalculation');
+    check_exchange((float)$assign->get_user_grade($uid, false, 1)->grade === 72.0, 'Manual decision lost');
+    $grades = grade_get_grades($course->id, 'mod', 'assign', $cm->instance, $uid);
+    check_exchange((float)$grades->items[0]->grades[$uid]->grade === 72.0, 'Incorrect latest grade');
+    result(['ack' => $state['ack'] ?? null]);
+}
 if ($input['phase'] === 'resolved') {
     synchronizer::sync((int)$rows[1]->submissionid);
     synchronizer::sync((int)$rows[1]->submissionid);

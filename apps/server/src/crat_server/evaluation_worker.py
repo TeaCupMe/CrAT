@@ -84,7 +84,9 @@ def _compute(
         bundle, assignment, receipt, parse_scenario(source), profile.source_yaml.encode()
     )
     with engine.connect() as db:
-        result = evaluate_submission(Content(db), attempt.submission, analysis,engine_version=payload.engine_version)
+        result = evaluate_submission(
+            Content(db), attempt.submission, analysis, engine_version=payload.engine_version
+        )
     return attempt, analysis, result
 
 

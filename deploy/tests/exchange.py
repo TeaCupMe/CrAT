@@ -21,7 +21,7 @@ from crat_contracts.staff import Login
 from crat_server.database import database
 from crat_server.demo_worker import samples
 from crat_server.lms_catalog import issue_code
-from crat_server.home_exchange import publish_demo
+from crat_server.home_exchange import DEMO_LAB, NETWORK_LAB, publish_demo
 from crat_server.sessions import create_user
 from crat_scenario.hardware import get_platform
 with database().begin() as db:
@@ -32,6 +32,7 @@ with database().begin() as db:
     code = issue_code(db, UUID(os.environ["CRAT_MOODLE_INSTANCE"]), staff)
     images = samples(get_platform("stm32f411ceu6"))
 print(json.dumps(dict(login=login.model_dump(), code=code, version=str(version),
+                      lab=str(NETWORK_LAB if network else DEMO_LAB),
                       images=[v.hex() for v in images.values()])))
 """
 
@@ -158,6 +159,92 @@ class Staff:
         ):
             raise RuntimeError("Report policy was not saved")
 
+    def operation(self, path: str, body: dict) -> str:
+        key = str(uuid4())
+        started = self.request(path, body, status=202, key=key)
+        if self.request(path, body, status=202, key=key) != started:
+            raise RuntimeError("Duplicate operation")
+        operation = str(UUID(started["id"]))
+        for _ in range(60):
+            state = self.request(f"operations/{operation}")
+            if state["status"] == "SUCCEEDED" and state["processed"] == started["total"]:
+                return operation
+            if state["status"] == "FAILED":
+                raise RuntimeError("Recalculation failed")
+            time.sleep(2)
+        raise RuntimeError("Worker did not complete recalculation")
+
+
+def recalculate(login: dict, lab: str, course: dict, attempts: list[str]) -> None:
+    if moodle("refresh", **course) != {"authorized": True}:
+        raise RuntimeError("Teacher could not refresh course access")
+    staff = Staff(login)
+    document = {"schema_version": "1.0"}
+    # Use the same authoring and publication endpoints as the staff editor.
+    rubric = {
+        **document,
+        "kind": "rubric",
+        "metadata": {"id": "trial", "name": "Recalculation trial"},
+        "criteria": [
+            {
+                "id": "fast",
+                "name": "UART",
+                "model": "binary",
+                "points": 3,
+                "condition": {
+                    "left": "${metrics.boot_reply.elapsed_ns}",
+                    "operator": "le",
+                    "right": 100000000,
+                },
+            },
+            {
+                "id": "low",
+                "name": "GPIO",
+                "model": "binary",
+                "points": 1,
+                "condition": "${metrics.first_on_gpio.fell}",
+            },
+        ],
+    }
+    draft = staff.request(
+        f"laboratories/{UUID(lab)}/content",
+        {
+            **document,
+            "kind": "rubric",
+            "name": "Trial",
+            "visibility": "LABORATORY",
+            "source_yaml": json.dumps(rubric),
+        },
+    )
+    published = staff.request(
+        f"content/{draft['item_id']}/versions",
+        {**document, "expected_revision": draft["revision"], "comment": "Trial"},
+    )
+    command = {
+        **document,
+        "attempt_ids": attempts,
+        "rubric_version_id": published["reference"]["id"],
+    }
+    operation = staff.operation("recalculations", command)
+    preview = f"recalculations/{operation}"
+    rows = staff.request(preview)["rows"]
+    if (
+        [item["attempt_id"] for item in rows] != attempts
+        or Decimal(rows[0]["previous"]["value"]) != 100
+        or Decimal(rows[0]["proposed"]["value"]) != 75
+        or rows[1]["excluded"] != "manual_override"
+        or rows[1]["evaluation_id"] is not None
+    ):
+        raise RuntimeError("Preview did not protect the manual decision")
+    if moodle("resolved", **course) != {"ack": 2}:
+        raise RuntimeError("Preview changed the gradebook")
+    selected = {**document, "evaluation_ids": [rows[0]["evaluation_id"]]}
+    staff.operation(preview + "/confirm", selected)
+    staff.request(preview + "/confirm", selected, status=409)
+    if moodle("recalculated", **course) != {"ack": 2}:
+        raise RuntimeError("Moodle did not acknowledge the corrected earlier attempt")
+    print("OK published rubric, K6 preview, first grade 100 -> 75, latest manual grade 72")
+
 
 def resolve_grade(login: dict, course: dict, attempt: str) -> None:
     request = Staff(login).request
@@ -193,10 +280,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--network", action="store_true", help="Require K2/K3 and S6")
     parser.add_argument("--policies", action="store_true", help="Change report visibility offline")
+    parser.add_argument("--recalculate", action="store_true", help="Check saved-run grade changes")
     parser.add_argument(
         "--resolve", action="store_true", help="Confirm a manual grade through K4 and K5"
     )
     options = parser.parse_args()
+    if options.recalculate and not (options.network and options.resolve):
+        parser.error("--recalculate requires --network --resolve")
     network = options.network
     project = os.environ.get("COMPOSE_PROJECT_NAME", "")
     if not project.startswith("crat-") or not project.endswith("-local"):
@@ -214,6 +304,7 @@ def main() -> None:
     if network and "virtual-runner" not in active:
         register_runner()
     login = settings.pop("login")
+    lab = settings.pop("lab")
     images = settings.pop("images")
     course = moodle("configure", **settings)
     print("K4 teacher linked, catalog read, assignment configured", flush=True)
@@ -287,6 +378,8 @@ with database().connect() as db:
     print("OK 100/85, gradebook 85, reports, replay, conflict protected at 72")
     if options.resolve:
         resolve_grade(login, course, ids[1])
+    if options.recalculate:
+        recalculate(login, lab, course, ids)
 
 
 if __name__ == "__main__":
