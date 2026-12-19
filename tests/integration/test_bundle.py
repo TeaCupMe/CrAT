@@ -672,3 +672,25 @@ def test_phase_journal_rejects_forged_locations_and_version(fault: str) -> None:
     altered, receipt = transfer(Bundle(json.dumps(manifest).encode(), bundle.objects), job)
     with pytest.raises(ValueError):
         restore_report(altered, job, receipt, lab, PROFILE, protocol_version="1.1")
+
+
+@pytest.mark.parametrize("phase", ["test.setup", "test.teardown"])
+def test_phase_records_cannot_replace_or_shadow_a_metric(phase: str) -> None:
+    lab, job, report = phase_case()
+    data = report.to_dict()
+    before = analyze(lab, data)
+    for name in ("boot.reply", "boot.tx"):
+        step = next(s for s in data["steps"] if s["measurement"] == name)
+        # Keep both observations in the report, but use only the test data.
+        data["steps"].append(dict(step, phase=phase, reading=None))
+    call = next(s for s in data["steps"] if s["operation"] == "call" and s["path"] == "boot")
+    data["steps"].append(dict(call, phase=phase, status="skipped"))
+    assert analyze(lab, data).metrics == before.metrics
+    reply = next(s for s in report.steps if s.measurement == "boot.reply")
+    reply.phase = phase
+    reply.iteration = 0 if phase == "test.setup" else 1
+    bundle, receipt = transfer(pack_report(report, job, phase_journal=True), job)
+    after = analyze_bundle(bundle, job, receipt, lab, PROFILE, protocol_version="1.1")
+    assert after.status == "technical_error"
+    assert after.get("boot_reply").reason == "missing_measurement"
+    assert evaluate(after, RUBRIC, scale=SCALE).grade is None
