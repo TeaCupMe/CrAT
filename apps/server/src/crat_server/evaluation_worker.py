@@ -16,7 +16,7 @@ from crat_runner.demo import samples
 from crat_scenario import parse_scenario
 from crat_scenario.hardware import validate_profile
 
-from . import recalculation_worker
+from . import recalculation_worker, retention_worker
 from .analysis import Analysis
 from .analysis.bundle import analyze_bundle
 from .artifacts import BlobStore, configured_files
@@ -142,7 +142,9 @@ def process_one(engine: Engine, files: BlobStore) -> JobSnapshot | None:
     with engine.begin() as db:
         job = Jobs(db).claim(uuid4(), kind="evaluate")
     if job is None:
-        return recalculation_worker.process_one(engine)
+        return recalculation_worker.process_one(engine) or retention_worker.process_one(
+            engine, files
+        )
     payload = job.request.payload
     if not job.token or not isinstance(payload, PrimaryEvaluation):
         raise ValueError("Missing evaluation lease")
@@ -166,6 +168,7 @@ def process_one(engine: Engine, files: BlobStore) -> JobSnapshot | None:
 def sweep(engine: Engine) -> int:
     with engine.begin() as db:
         count = expire_runs(db)
+        retention_worker.schedule(db)
     for _ in range(100):
         with engine.begin() as db:
             if not Jobs(db).recover_one(_terminal, kind="evaluate"):
@@ -177,6 +180,11 @@ def sweep(engine: Engine) -> int:
                 if not Jobs(db).recover_one(recalculation_worker.terminal, kind=kind):
                     break
                 count += 1
+    for _ in range(100):
+        with engine.begin() as db:
+            if not Jobs(db).recover_one(lambda _db, _job: None, kind="cleanup"):
+                break
+            count += 1
     observe(engine)
     return count
 
@@ -201,6 +209,7 @@ def main() -> None:
                     if not args.once:
                         if isinstance(job.request.payload, PrimaryEvaluation):
                             recalculation_worker.process_one(engine)
+                        retention_worker.process_one(engine, files)
                         continue
         except (LeaseLost, OperationalError):
             if args.once:

@@ -174,6 +174,11 @@ def enqueue(
 ) -> api.Operation:
     operation = uuid4()
     kind: Literal["confirm", "preview"] = "confirm" if preview_id else "preview"
+    if preview_id is None:
+        db.execute(
+            text("SELECT id FROM attempts WHERE id=ANY(:ids) ORDER BY id FOR SHARE"),
+            {"ids": list(attempts)},
+        ).all()
     job = Jobs(db).enqueue(
         JobRequest(schema_version="1.0", payload=StaffOperation(kind=kind, operation_id=operation))
     )

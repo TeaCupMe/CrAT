@@ -139,6 +139,10 @@ def test_drain_waits_through_revocation(rig: Rig) -> None:
 
 @pytest.mark.parametrize("trial", [True, False])
 def test_drain_allows_final_upload(rig: Rig, trial: bool) -> None:
+    finish_run(rig, trial)
+
+
+def finish_run(rig: Rig, trial: bool, *, interrupted: bool = False) -> UUID:
     if trial:
         rig.launch(BASE)
     job = rig.ready()
@@ -184,6 +188,8 @@ def test_drain_allows_final_upload(rig: Rig, trial: bool) -> None:
         assert result.is_success, result.text
 
     upload("/manifest", bundle.manifest, "application/json")
+    if interrupted:
+        return job.run.id
     for key, data in bundle.objects.items():
         if data:
             upload(f"/objects/{key}/parts/0", data, "application/octet-stream")
@@ -199,6 +205,7 @@ def test_drain_allows_final_upload(rig: Rig, trial: bool) -> None:
             "QUEUED" if trial else "EVALUATING"
         )
         assert db.scalar(text("SELECT count(*) FROM background_jobs")) == (0 if trial else 1)
+    return job.run.id
 
 
 def test_drain_cli_profile_uses_its_own_routing(rig: Rig) -> None:

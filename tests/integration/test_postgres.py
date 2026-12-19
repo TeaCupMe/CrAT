@@ -80,7 +80,9 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
     with engine.begin() as connection:
         upgrade(connection)
         context = MigrationContext.configure(connection)
-        assert context.get_current_heads() == ("0025_bench_monitor",)
+        assert context.get_current_heads() == ("0026_measurement_retention",)
+        command.downgrade(migration_config(connection), "0025_bench_monitor")
+        assert connection.scalar(text("SELECT to_regclass('retention_events')")) is None
         command.downgrade(migration_config(connection), "0024_bench_drain")
         assert "mode" not in connection.execute(text("SELECT * FROM runner_benches LIMIT 0")).keys()
         command.downgrade(migration_config(connection), "0023_queue_monitor")
@@ -141,7 +143,7 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
         )
         lookup = text("SELECT name FROM laboratories WHERE id=:id")
         upgrade(connection)
-        assert context.get_current_heads() == ("0025_bench_monitor",)
+        assert context.get_current_heads() == ("0026_measurement_retention",)
         assert connection.scalar(text("SELECT count(*) FROM attempts")) == 0
         assert connection.scalar(lookup, {"id": lab}) == "Lab S1"
         command.downgrade(migration_config(connection), "0004_access")
@@ -2919,7 +2921,7 @@ def test_live_runner(
         assert client.get(run, headers=auth).status_code == 401
 
 
-def _journal_samples(
+def journal_samples(
     engine: Engine, instance: UUID, lab: UUID, tmp_path: Path
 ) -> tuple[MoodleSubmission, list[str]]:
     from crat_scenario.hardware import validate_profile
@@ -2986,7 +2988,7 @@ def test_recalculation(engine: Engine, tmp_path: Path, monkeypatch: pytest.Monke
         code = lms_catalog.issue_code(db, instance, teacher)
 
     monkeypatch.setenv("CRAT_ARTIFACT_ROOT", str(tmp_path))
-    original, ids = _journal_samples(engine, instance, lab, tmp_path)
+    original, ids = journal_samples(engine, instance, lab, tmp_path)
     _, others = _deliveries(engine, foreign, lab=lab)
     hidden = Attempts(engine, LocalFiles(tmp_path)).submit(foreign, *others[0])
 
@@ -3265,7 +3267,7 @@ def test_staff_attempt_journal(
         )
         code = lms_catalog.issue_code(db, instance, teacher)
 
-    original, ids = _journal_samples(engine, instance, lab, tmp_path)
+    original, ids = journal_samples(engine, instance, lab, tmp_path)
     _, others = _deliveries(engine, foreign, lab=lab)
     hidden = Attempts(engine, LocalFiles(tmp_path)).submit(foreign, *others[0])
 
