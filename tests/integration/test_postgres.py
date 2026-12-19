@@ -79,7 +79,9 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
     with engine.begin() as connection:
         upgrade(connection)
         context = MigrationContext.configure(connection)
-        assert context.get_current_heads() == ("0016_report_policy",)
+        assert context.get_current_heads() == ("0017_recalculations",)
+        command.downgrade(migration_config(connection), "0016_report_policy")
+        assert connection.scalar(text("SELECT to_regclass('staff_recalculations')")) is None
         command.downgrade(migration_config(connection), "0015_bench_control")
         assert connection.scalar(text("SELECT to_regclass('submission_policies')")) is None
         command.downgrade(migration_config(connection), "0014_staff_content")
@@ -116,7 +118,7 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
         )
         lookup = text("SELECT name FROM laboratories WHERE id=:id")
         upgrade(connection)
-        assert context.get_current_heads() == ("0016_report_policy",)
+        assert context.get_current_heads() == ("0017_recalculations",)
         assert connection.scalar(text("SELECT count(*) FROM attempts")) == 0
         assert connection.scalar(lookup, {"id": lab}) == "Lab S1"
         command.downgrade(migration_config(connection), "0004_access")
@@ -1343,6 +1345,192 @@ def test_staff_moodle_publication(
             )
             lms_keys.revoke(db, instance)
         assert user.post(first, headers=command).status_code == 403
+
+
+def test_report_policy(engine: Engine, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from crat_contracts.moodle import StudentReport
+    from crat_contracts.staff import AssignmentReportPolicy, Login
+    from crat_runner.demo import DEMO_LAB_ID, samples
+    from crat_scenario.hardware import validate_profile
+    from crat_server import lms_catalog, lms_http, lms_keys, sessions, staff_access
+    from crat_server.demo_worker import process_one
+    from crat_server.main import app
+
+    for module in (lms_http, sessions, staff_access):
+        monkeypatch.setattr(module, "staff_engine", lambda: engine)
+    monkeypatch.setenv("CRAT_ARTIFACT_ROOT", str(tmp_path))
+    lab, instance = DEMO_LAB_ID, uuid4()
+    with engine.begin() as db:
+        db.execute(text("INSERT INTO laboratories(id,name) VALUES (:id,'Demo')"), {"id": lab})
+    _, deliveries = _deliveries(engine, uuid4(), lab=lab)
+    (meta, _), (new, _) = deliveries
+    login = Login(schema_version="1.0", username="teacher", password="private-2")
+    with engine.begin() as db:
+        teacher = sessions.create_user(db, login, "Teacher")
+        db.execute(
+            text("""
+            INSERT INTO lab_members(lab_id,staff_id,roles)
+            VALUES(:lab,:teacher,ARRAY['teacher'])
+        """),
+            {"lab": lab, "teacher": teacher},
+        )
+        secret = lms_keys.issue(db, instance)
+        code = lms_catalog.issue_code(db, instance, teacher)
+        for check in (meta, new):
+            lms_catalog.publish_check(db, lab, check.check_version_id, "Lab")
+
+    staff = "/api/v1/staff"
+    listing = staff + f"/laboratories/{lab}/assignments"
+    lms = "/api/v1/lms"
+    with (
+        TestClient(app, base_url="https://testserver") as user,
+        TestClient(app, base_url="https://testserver") as moodle,
+    ):
+        moodle.headers.update({"Authorization": "Bearer " + secret})
+        csrf = user.get(staff + "/session").json()["csrf_token"]
+
+        def headers() -> dict[str, str]:
+            return {"X-CSRF-Token": csrf, "Idempotency-Key": str(uuid4())}
+
+        csrf = user.post(staff + "/session", json=login.model_dump(), headers=headers()).json()[
+            "csrf_token"
+        ]
+        assert user.get(listing).json()["items"] == []
+        link = moodle.post(
+            lms + "/teacher-links", json={"schema_version": "1.0", "teacher_id": "11", "code": code}
+        ).json()
+        context = {
+            "schema_version": "1.0",
+            "teacher_id": "11",
+            "course_id": meta.course_id,
+            "assignment_id": meta.assignment_id,
+            "link_id": link["id"],
+        }
+        bind = context | {
+            "request_id": str(uuid4()),
+            "check_version_id": str(meta.check_version_id),
+            "previous_id": None,
+        }
+        binding = moodle.post(lms + "/bindings", json=bind).json()["id"]
+        url = staff + "/assignments/" + binding + "/report-policy"
+        (card,) = user.get(listing).json()["items"]
+        assert card["id"] == binding and card["check"]["id"] == str(meta.check_version_id)
+        initial = AssignmentReportPolicy.model_validate(user.get(url).json())
+        assert initial.policy.mode == "minimal" and initial.effective_from is None
+        assert "initialization" in {c.id for c in initial.criteria}
+        assert next(t for t in initial.details if t.id == "boot_reply").criterion_ids == (
+            "initialization",
+        )
+        minimal = initial.policy.model_dump(mode="json")
+        publish = minimal | {
+            "mode": "extended",
+            "visible_criteria": ["initialization"],
+            "visible_details": ["boot_reply"],
+        }
+        assert user.put(url, json=publish).status_code == 403
+        for invalid in (
+            {"visible_criteria": ["hidden"]},
+            {"visible_criteria": ["switching"]},
+            {"visible_criteria": ["initialization"] * 2},
+            {"visible_details": ["boot_gpio"]},
+            {"visible_details": ["boot_reply"] * 2},
+            {"mode": "educational"},
+        ):
+            assert user.put(url, json=publish | invalid, headers=headers()).status_code == 422
+
+        key = headers()
+        saved = user.put(url, json=publish, headers=key)
+        assert saved.json()["revision"] == 2
+        assert user.put(url, json=publish, headers=key).json() == saved.json()
+        assert user.put(url, json=publish, headers=headers()).status_code == 409
+        active = AssignmentReportPolicy.model_validate(user.get(url).json())
+        boundary = active.effective_from
+        assert boundary is not None and boundary.microsecond == 0
+        assert active.policy.expected_revision == 2
+        profile = read_document(EXAMPLES / "profiles/bluepill_basic.yaml", HardwareProfile)
+        image = samples(validate_profile(profile))[Firmware.REFERENCE]
+        file = meta.firmware.model_copy(
+            update={"size_bytes": len(image), "sha256": hashlib.sha256(image).hexdigest()}
+        )
+
+        def submit(request: MoodleSubmission) -> UUID:
+            result = moodle.post(
+                lms + "/attempts",
+                files={
+                    "metadata": (None, request.model_dump_json(), "application/json"),
+                    "firmware": ("student.bin", image, "application/octet-stream"),
+                },
+            )
+            return LmsAttempt.model_validate(result.json()).id
+
+        on_time = meta.model_copy(
+            update={"firmware": file, "binding_id": UUID(binding), "submitted_at": boundary}
+        )
+        delayed = on_time.model_copy(
+            update={
+                "external_attempt_id": str(uuid4()),
+                "submitted_at": boundary - timedelta(microseconds=1),
+            }
+        )
+        earlier, current = submit(delayed), submit(on_time)
+        assert (
+            user.put(url, json=minimal | {"expected_revision": 2}, headers=headers()).json()[
+                "revision"
+            ]
+            == 3
+        )
+        assert submit(on_time) == current
+        with engine.begin() as db:
+            assert (
+                db.scalar(text("SELECT count(*) FROM staff_audit WHERE action='setReportPolicy'"))
+                == 2
+            )
+            db.execute(
+                text("UPDATE moodle_firmware_access SET checked_at=now()-interval '5 minutes'")
+            )
+        assert user.get(listing).json()["items"] == []
+        assert user.get(url).status_code == 404
+        assert user.put(url, json=publish, headers=key).status_code == 404
+        assert moodle.post(lms + "/check-catalog", json=context).is_success
+        assert user.get(url).json()["policy"]["mode"] == "minimal"
+        change = bind | {
+            "request_id": str(uuid4()),
+            "previous_id": binding,
+            "check_version_id": str(new.check_version_id),
+        }
+        replacement = moodle.post(lms + "/bindings", json=change).json()["id"]
+        assert user.get(url).status_code == 404
+        assert user.get(listing).json()["items"][0]["revision"] == 1
+        assert submit(delayed) == earlier
+
+        for _ in range(2):
+            done = process_one(engine, LocalFiles(tmp_path), profile, instance, lab)
+            assert done and done["status"] == "COMPLETED"
+
+        def report(attempt: UUID) -> StudentReport:
+            address = {
+                "course_id": meta.course_id,
+                "assignment_id": meta.assignment_id,
+                "student_id": meta.student_id,
+            }
+            res = moodle.get(lms + f"/attempts/{attempt}/report", params=address)
+            return StudentReport.model_validate(res.json())
+
+        assert report(earlier).mode == "minimal"
+        extended = report(current)
+        assert extended.mode == "extended"
+        (criterion,) = extended.criteria
+        (timing,) = extended.details
+        assert criterion.name == "Инициализация" and criterion.actual is None
+        assert timing.kind == "timing" and timing.name.endswith("boot_reply")
+        assert timing.value.endswith(" нс")
+        with engine.begin() as db:
+            db.execute(text("UPDATE lab_members SET roles=ARRAY['admin']"))
+        assert user.get(listing).status_code == 403
+        assert user.get(url.replace(binding, replacement)).status_code == 403
+        assert report(current) == extended
 
 
 def test_moodle_catalog_and_binding_routes(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:

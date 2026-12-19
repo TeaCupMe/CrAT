@@ -13,7 +13,7 @@ from sqlalchemy.exc import OperationalError
 
 from crat_contracts.attempts import Attempt, GradeRevision
 from crat_contracts.hardware import HardwareProfile, HardwareRequirements
-from crat_contracts.moodle import PublicCriterion, StudentReport
+from crat_contracts.moodle import PublicCriterion, PublicDetail, StudentReport
 from crat_runner.bench import VirtualBench
 from crat_runner.demo import DEMO_LAB_ID as DEMO_LAB_ID
 from crat_runner.demo import samples as samples
@@ -24,7 +24,7 @@ from crat_scenario.check_hardware import read_document
 from crat_scenario.hardware import HardwareError, check_hardware, validate_profile
 from crat_scenario.image import image_error
 
-from .analysis import analyze
+from .analysis import Analysis, analyze
 from .artifacts import BlobStore, IntegrityError, configured_files
 from .attempts import load_attempt
 from .content import Content
@@ -73,30 +73,50 @@ def _select(
     return None
 
 
-def public_report(db: Connection, attempt: Attempt, result: Evaluation) -> StudentReport:
+def public_report(
+    db: Connection,
+    attempt: Attempt,
+    result: Evaluation,
+    analysis: Analysis,
+    *,
+    revision: int = 1,
+    unchanged: set[str] | None = None,
+) -> StudentReport:
     policy = db.execute(
-        text("""
-            SELECT c.report_mode, c.public_criteria FROM lms_checks c
-            JOIN assignment_bindings b ON c.check_version_id=b.check_version_id
-              AND c.lab_id=b.lab_id
-            JOIN submission_inputs i USING(instance_id,binding_id)
-            WHERE c.check_version_id=:check AND i.attempt_id=:attempt
-        """),
-        {"check": attempt.submission.check_version_id, "attempt": attempt.id},
+        text("SELECT mode, criteria, details FROM submission_policies WHERE attempt_id=:attempt"),
+        {"attempt": attempt.id},
     ).one_or_none()
-    educational = policy is not None and policy.report_mode == "educational"
-    allowed: set[str] = set(policy.public_criteria) if educational and policy else set()
+    mode = policy.mode if policy else "minimal"
+    allowed: set[str] = set(policy.criteria) if policy and mode != "minimal" else set()
+    timings: set[str] = set(policy.details) if policy and mode == "extended" else set()
+    if unchanged is not None:
+        allowed.intersection_update(unchanged)
+    visible = [item for item in result.criteria if item.applicable and item.id in allowed]
+    refs = {ref for item in visible for check in item.checks for ref in check.references}
     return StudentReport(
         schema_version="1.0",
         attempt_id=attempt.id,
-        revision=1,
-        mode="educational" if educational else "minimal",
+        revision=revision,
+        mode=mode,
         criteria=tuple(
             PublicCriterion(
                 name=item.name, earned=format(item.earned, "f"), maximum=format(item.maximum, "f")
             )
-            for item in result.criteria
-            if item.applicable and item.id in allowed
+            for item in visible
+        ),
+        details=tuple(
+            PublicDetail(
+                kind="timing",
+                name="Время ответа UART · " + metric.id,
+                value=f"{metric.elapsed_ns} нс",
+            )
+            for metric in analysis.metrics
+            if metric.id in timings
+            and "metrics." + metric.id in refs
+            and metric.algorithm.function == "uart_line"
+            and metric.status == "ok"
+            and metric.elapsed_ns is not None
+            and metric.elapsed_ns >= 0
         ),
     )
 
@@ -163,7 +183,7 @@ def process_one(
             db,
             attempt.id,
             grade,
-            public_report(db, attempt, result),
+            public_report(db, attempt, result, analysis),
             feedback="Демонстрационный прогон на виртуальном стенде без исполнения прошивки.",
         )
         return {"id": str(attempt.id), "status": result.status}

@@ -240,7 +240,7 @@ def teacher_code(request: Request, id: UUID) -> staff.LinkCode:
         return staff.LinkCode(schema_version="1.0", code=code, expires_at=expires)
 
 
-def _teacher(request: Request, db: Connection) -> Principal:
+def teacher(request: Request, db: Connection) -> Principal:
     if request.url.scheme != "https":
         raise ApiProblem(403, "forbidden")
     return authenticate(db, request)
@@ -251,7 +251,7 @@ def list_assignments(
     request: Request, lab: UUID, query: Annotated[PageQuery, Query()]
 ) -> staff.AssignmentPage:
     with staff_engine().begin() as db:
-        actor = _teacher(request, db)
+        actor = teacher(request, db)
         require(db, actor, lab, "grade")
         return report_policy.assignments(db, actor, lab, query, cursor_secret())
 
@@ -259,7 +259,7 @@ def list_assignments(
 @router.get("/assignments/{id}/report-policy", operation_id="getReportPolicy")
 def get_report_policy(request: Request, id: UUID) -> staff.AssignmentReportPolicy:
     with staff_engine().begin() as db:
-        actor = _teacher(request, db)
+        actor = teacher(request, db)
         row = report_policy.lookup(db, actor, id)
         require(db, actor, row["lab_id"], "grade")
         return report_policy.options(db, row)
@@ -268,7 +268,7 @@ def get_report_policy(request: Request, id: UUID) -> staff.AssignmentReportPolic
 @router.put("/assignments/{id}/report-policy", operation_id="setReportPolicy")
 def set_report_policy(request: Request, id: UUID, body: staff.ReportPolicy) -> staff.AssignmentCard:
     with staff_engine().begin() as db:
-        actor = _teacher(request, db)
+        actor = teacher(request, db)
         row = report_policy.lookup(db, actor, id, lock=True)
         require(db, actor, row["lab_id"], "grade")
 
@@ -296,7 +296,7 @@ def list_attempts(
     request: Request, lab: UUID, query: Annotated[staff_journal.AttemptQuery, Query()]
 ) -> staff.AttemptPage:
     with staff_engine().begin() as db:
-        actor = _teacher(request, db)
+        actor = teacher(request, db)
         require(db, actor, lab, "read_attempts")
         return staff_journal.attempts(db, actor, lab, query, cursor_secret())
 
@@ -304,7 +304,7 @@ def list_attempts(
 @router.get("/attempts/{id}", operation_id="getStaffAttempt")
 def staff_attempt(request: Request, id: UUID) -> api.StaffAttempt:
     with staff_engine().begin() as db:
-        actor = _teacher(request, db)
+        actor = teacher(request, db)
         require(db, actor, staff_journal.scope(db, actor, id), "read_attempts")
         return staff_journal.detail(db, id)
 
@@ -312,7 +312,7 @@ def staff_attempt(request: Request, id: UUID) -> api.StaffAttempt:
 @router.get("/attempts/{id}/report", operation_id="getStaffReport")
 def staff_report(request: Request, id: UUID) -> staff.StaffReport:
     with staff_engine().begin() as db:
-        actor = _teacher(request, db)
+        actor = teacher(request, db)
         require(db, actor, staff_journal.scope(db, actor, id), "read_attempts")
         return staff_journal.report(db, id)
 
@@ -320,7 +320,7 @@ def staff_report(request: Request, id: UUID) -> staff.StaffReport:
 @router.post("/attempts/{id}/manual-grades", operation_id="setManualGrade")
 def manual_grade(request: Request, id: UUID, body: api.ManualGrade) -> GradeRevision:
     with staff_engine().begin() as db:
-        actor = _teacher(request, db)
+        actor = teacher(request, db)
         lab = staff_journal.scope(db, actor, id)
         require(db, actor, lab, "grade")
 
