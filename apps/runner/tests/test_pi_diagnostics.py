@@ -364,3 +364,51 @@ def test_wrong_host_cli_has_no_io(
     assert main(["diagnose-pi", "unused", "--map", "unused", "--profile", "unused"]) == 1
     report = json.loads(capsys.readouterr().out)
     assert report["problems"] == ["unsupported_os"] and report["inventory"] == {}
+
+
+def test_monitor_rescans_hardware_without_opening_serial_or_usb(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from uuid import uuid4
+
+    from crat_contracts import api
+    from crat_runner import monitor
+    from crat_runner.bench_map import BenchMap
+
+    monkeypatch.setattr(monitor, "sys", pi.sys)
+    monkeypatch.setattr(monitor, "os", pi.os)
+    monkeypatch.setattr(monitor, "signal", pi.signal)
+
+    def fixture_root(name: str) -> Path:
+        return rig.root / name.lstrip("/")
+
+    monkeypatch.setattr(monitor, "Path", fixture_root)
+    selectors = BenchMap.model_validate_json(MAP.read_bytes())
+    job = api.Assignment.model_validate(
+        json.loads((EXAMPLES / "contracts/runner.json").read_bytes())["assignment"]
+    )
+    auth = api.RunnerCredentials(
+        schema_version="1.0",
+        runner_id=uuid4(),
+        bench_id=job.run.bench_id,
+        token="SECRET",
+        protocol_version="1.1",
+        timing=api.RunnerTiming(),
+        profile=job.profile,
+    )
+
+    def observed() -> list[str]:
+        snapshot = monitor.scan(selectors)
+        health = monitor.presence(auth, selectors, snapshot)
+        assert "SECRET" not in health.model_dump_json()
+        return [entry.presence for entry in health.instruments]
+
+    assert observed() == ["DETECTED", "DETECTED", "DETECTED"]
+    rig.denied.update(("dev/ttyUSB4", "dev/bus/usb/002/006"))
+    assert observed() == ["INACCESSIBLE", "INACCESSIBLE", "DETECTED"]
+    rig.put(PROBE + "/idVendor", "ffff")
+    rig.put(SERIAL + "/idVendor", "ffff")
+    assert observed() == ["MISSING", "MISSING", "DETECTED"]
+    rig.put(PROBE + "/idVendor", "")
+    assert observed() == ["UNKNOWN", "MISSING", "DETECTED"]
+    assert PROBE + "/descriptors" not in rig.monitored

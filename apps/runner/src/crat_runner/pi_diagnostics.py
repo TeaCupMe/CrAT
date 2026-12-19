@@ -47,6 +47,10 @@ def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
+def read_map(mapping: Path) -> BenchMap:
+    return BenchMap.model_validate(json.loads(_input(mapping), object_pairs_hook=_unique))
+
+
 def _elf(path: Path, *, executable: bool = False) -> str:
     try:
         if not stat.S_ISREG(path.stat().st_mode):
@@ -112,7 +116,7 @@ def _check(
         lab = parse_scenario(_input(scenario))
         lab.check_execution()
         stage = "map"
-        selectors = BenchMap.model_validate(json.loads(_input(mapping), object_pairs_hook=_unique))
+        selectors = read_map(mapping)
         if ports:
             updated = selectors.model_dump(by_alias=True)
             updated["probe"]["port"], updated["serial"]["port"] = ports

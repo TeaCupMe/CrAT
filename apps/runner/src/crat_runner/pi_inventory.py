@@ -168,6 +168,11 @@ class PiInventory:
         for role in roles:
             selector = self.selectors.probe if role == "probe" else self.selectors.serial
             identity = (selector.vid, selector.pid)
+            expected_ids = devices.get(bus / selector.port)
+            if expected_ids is not None and not all(
+                re.fullmatch(r"[a-f0-9]{4}", value) for value in expected_ids
+            ):
+                problems.append(f"{role}_identity_unavailable")
             matches = [item for item, ids in devices.items() if ids == identity]
             for usb in matches:
                 entry: dict[str, object] = {

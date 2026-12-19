@@ -48,7 +48,7 @@ class Reservation:
             raise Expired("Lease expired")
 
 
-class HTTPSClaims:
+class _HTTPS:
     """Direct, verified TLS only. No redirects or implicit POST retries."""
 
     def __init__(self, origin: str, *, ca_file: str | None = None, timeout: float = 10):
@@ -67,6 +67,124 @@ class HTTPSClaims:
         self.tls = ssl.create_default_context(cafile=ca_file)
         self.timeout = timeout
 
+    def profile(self, credentials: api.RunnerCredentials) -> bytes:
+        ref = credentials.profile
+        return _required(self._request(credentials, f"/profiles/{ref.id}", download=ref))
+
+    def _request(
+        self,
+        credentials: api.RunnerCredentials | None,
+        path: str,
+        payload: bytes | None = None,
+        *,
+        put: bool = False,
+        lease: UUID | None = None,
+        download: VersionRef | Artifact | None = None,
+        binary: bool = False,
+    ) -> bytes | None:
+        conn = HTTPSConnection(self.host, self.port, context=self.tls, timeout=self.timeout)
+        try:
+            octets = "application/octet-stream"
+            headers = {"Accept": octets if download else "application/json"}
+            if credentials:
+                headers[api.PROTOCOL_HEADER] = credentials.protocol_version
+                headers["Authorization"] = "Bearer " + credentials.token
+            if lease:
+                headers[api.LEASE_HEADER] = str(lease)
+            if payload is not None:
+                headers["Content-Type"] = octets if binary else "application/json"
+                if lease:
+                    headers[api.DIGEST_HEADER] = sha256(payload).hexdigest()
+            conn.request(
+                "PUT" if put else "GET" if payload is None else "POST",
+                API_PREFIX + "/runner" + path,
+                payload,
+                headers,
+            )
+            response = conn.getresponse()
+            request_id = UUID(response.getheader(REQUEST_ID) or "")
+            cache = (response.getheader("Cache-Control") or "").lower()
+            if "no-store" not in (item.strip() for item in cache.split(",")):
+                raise ClaimError("Missing no-store directive")
+            if response.status == 204 and payload is not None:
+                if (
+                    response.getheader("Content-Length") not in (None, "0")
+                    or response.getheader("Transfer-Encoding") is not None
+                ):
+                    raise ClaimError("Unexpected content on empty claim")
+                return None
+            if response.status != 200 and not 400 <= response.status < 600:
+                raise ClaimError("Unexpected HTTP status")
+            if download and response.status == 200:
+                media = response.getheader("Content-Type")
+                length = response.getheader("Content-Length") or ""
+                if (
+                    media != octets
+                    or response.getheader("Content-Encoding") is not None
+                    or response.getheader("Transfer-Encoding") is not None
+                    or not length.isascii()
+                    or not length.isdecimal()
+                    or int(length) > ipc.SOURCE_LIMIT
+                ):
+                    raise ClaimError("Invalid resource metadata")
+                data = response.read(int(length))
+                verify_download(
+                    download,
+                    data,
+                    length=int(length),
+                    digest=response.getheader(api.DIGEST_HEADER) or "",
+                )
+                return data
+            body = _read_json(response)
+            if response.status == 200:
+                return body
+            error = ErrorResponse.model_validate_json(body, strict=True)
+            retryable = response.status in (429, 503)
+            if error.request_id != request_id or error.retryable != retryable:
+                raise ClaimError("Inconsistent error response")
+            delay = response.getheader("Retry-After") if retryable else None
+            if delay is not None and not (
+                delay.isascii() and delay.isdecimal() and len(delay) <= 9
+            ):
+                raise ClaimError("Invalid retry delay")
+            raise Rejected(response.status, error.code, int(delay) if delay else None)
+        except (OSError, HTTPException, ValueError):
+            raise ClaimError("Runner response unavailable or invalid") from None
+        finally:
+            conn.close()
+
+
+class MonitorProtocolError(ClaimError):
+    """The monitor has no authority to act on a controller command."""
+
+
+class HTTPSMonitor(_HTTPS):
+    """No work acquisition or lease methods are available on this client."""
+
+    def register(self, request: api.Registration) -> api.RunnerCredentials:
+        body = self._request(None, "/monitors/registrations", request.model_dump_json().encode())
+        credentials = _model(api.RunnerCredentials, body)
+        if credentials.protocol_version not in request.supported_protocols:
+            raise ClaimError("Unsupported monitor protocol")
+        return credentials
+
+    def heartbeat(
+        self, credentials: api.RunnerCredentials, health: api.MonitorHeartbeat
+    ) -> api.HeartbeatAck:
+        if health.profile != credentials.profile:
+            raise ClaimError("Unregistered monitor profile")
+        body = self._request(credentials, "/monitors/heartbeats", health.model_dump_json().encode())
+        ack = _model(api.HeartbeatAck, body)
+        if (
+            ack.action != "MAINTENANCE"
+            or ack.profile != credentials.profile
+            or ack.protocol_version != credentials.protocol_version
+        ):
+            raise MonitorProtocolError("Invalid monitor acknowledgement")
+        return ack
+
+
+class HTTPSClaims(_HTTPS):
     def __call__(
         self, credentials: api.RunnerCredentials, claim: api.Claim
     ) -> api.Assignment | None:
@@ -128,10 +246,6 @@ class HTTPSClaims:
         if credentials.protocol_version not in request.supported_protocols:
             raise ClaimError("Unsupported registration protocol")
         return credentials
-
-    def profile(self, credentials: api.RunnerCredentials) -> bytes:
-        ref = credentials.profile
-        return _required(self._request(credentials, f"/profiles/{ref.id}", download=ref))
 
     def file(self, credentials: api.RunnerCredentials, job: api.Assignment, kind: str) -> bytes:
         ref = run_file(job, kind)
@@ -222,88 +336,6 @@ class HTTPSClaims:
         if receipt.run_id != lease.run_id or receipt.manifest_sha256 != digest:
             raise ClaimError("Unexpected receipt")
         return receipt
-
-    def _request(
-        self,
-        credentials: api.RunnerCredentials | None,
-        path: str,
-        payload: bytes | None = None,
-        *,
-        put: bool = False,
-        lease: UUID | None = None,
-        download: VersionRef | Artifact | None = None,
-        binary: bool = False,
-    ) -> bytes | None:
-        conn = HTTPSConnection(self.host, self.port, context=self.tls, timeout=self.timeout)
-        try:
-            octets = "application/octet-stream"
-            headers = {"Accept": octets if download else "application/json"}
-            if credentials:
-                headers[api.PROTOCOL_HEADER] = credentials.protocol_version
-                headers["Authorization"] = "Bearer " + credentials.token
-            if lease:
-                headers[api.LEASE_HEADER] = str(lease)
-            if payload is not None:
-                headers["Content-Type"] = octets if binary else "application/json"
-                if lease:
-                    headers[api.DIGEST_HEADER] = sha256(payload).hexdigest()
-            conn.request(
-                "PUT" if put else "GET" if payload is None else "POST",
-                API_PREFIX + "/runner" + path,
-                payload,
-                headers,
-            )
-            response = conn.getresponse()
-            request_id = UUID(response.getheader(REQUEST_ID) or "")
-            cache = (response.getheader("Cache-Control") or "").lower()
-            if "no-store" not in (item.strip() for item in cache.split(",")):
-                raise ClaimError("Missing no-store directive")
-            if response.status == 204 and payload is not None:
-                if (
-                    response.getheader("Content-Length") not in (None, "0")
-                    or response.getheader("Transfer-Encoding") is not None
-                ):
-                    raise ClaimError("Unexpected content on empty claim")
-                return None
-            if response.status != 200 and not 400 <= response.status < 600:
-                raise ClaimError("Unexpected HTTP status")
-            if download and response.status == 200:
-                media = response.getheader("Content-Type")
-                length = response.getheader("Content-Length") or ""
-                if (
-                    media != octets
-                    or response.getheader("Content-Encoding") is not None
-                    or response.getheader("Transfer-Encoding") is not None
-                    or not length.isascii()
-                    or not length.isdecimal()
-                    or int(length) > ipc.SOURCE_LIMIT
-                ):
-                    raise ClaimError("Invalid resource metadata")
-                data = response.read(int(length))
-                verify_download(
-                    download,
-                    data,
-                    length=int(length),
-                    digest=response.getheader(api.DIGEST_HEADER) or "",
-                )
-                return data
-            body = _read_json(response)
-            if response.status == 200:
-                return body
-            error = ErrorResponse.model_validate_json(body, strict=True)
-            retryable = response.status in (429, 503)
-            if error.request_id != request_id or error.retryable != retryable:
-                raise ClaimError("Inconsistent error response")
-            delay = response.getheader("Retry-After") if retryable else None
-            if delay is not None and not (
-                delay.isascii() and delay.isdecimal() and len(delay) <= 9
-            ):
-                raise ClaimError("Invalid retry delay")
-            raise Rejected(response.status, error.code, int(delay) if delay else None)
-        except (OSError, HTTPException, ValueError):
-            raise ClaimError("Runner response unavailable or invalid") from None
-        finally:
-            conn.close()
 
 
 def _required(body: bytes | None) -> bytes:
