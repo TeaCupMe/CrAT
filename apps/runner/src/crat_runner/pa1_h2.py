@@ -22,7 +22,7 @@ _RELEASES = Path("/opt/crat-runner/releases")
 _SUFFIXES = ("idcode.bin", "flash-kib.bin", "readback.bin")
 
 
-def _manifest(trial: bool) -> bytes:
+def installed_manifest(trial: bool) -> bytes:
     # Never search a user-supplied build, checkout, PATH or working directory.
     release = Path(sys.prefix).resolve().parent
     if release.parent != _RELEASES or not re.fullmatch("[0-9a-f]{20}", release.name):
@@ -133,7 +133,7 @@ def capture(
             expected = b""
             if image is not None and build is not None:
                 stage = "images"
-                pair = validate_pair(build, _manifest(pa1_brr136), pa1_brr136=pa1_brr136)
+                pair = validate_pair(build, installed_manifest(pa1_brr136), pa1_brr136=pa1_brr136)
                 expected = pair[image]
                 if output is not None:
                     stage = "output"
