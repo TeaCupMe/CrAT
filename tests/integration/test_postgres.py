@@ -1726,7 +1726,7 @@ def test_staff_attempt_journal(
     attempts = Attempts(engine, files)
     hidden = attempts.submit(foreign, *others[0])
     profile = read_document(EXAMPLES / "profiles/bluepill_basic.yaml", HardwareProfile)
-    ids = []
+    ids: list[str] = []
     for number, image in enumerate(samples(validate_profile(profile)).values()):
         file = original.firmware.model_copy(
             update={
