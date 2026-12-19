@@ -87,8 +87,63 @@ if ($input['phase'] === 'submit') {
     result(['queued' => $DB->count_records($table, $filter + ['attemptuuid' => null])]);
 }
 
+if ($input['phase'] === 'rebind') {
+    require_once $CFG->dirroot . '/mod/assign/lib.php';
+    manager::set_user($teacher);
+    $catalog = binding::catalog($cm)['items'];
+    check_exchange(in_array($input['version'], array_column(array_column($catalog, 'version'), 'id'), true),
+        'Check published by the teacher missing from the catalog');
+    $second = binding::bind($cm, $input['version'], $input['binding']);
+    // Adapt the test assignment before the second final submission.
+    $module = $DB->get_record('assign', ['id' => $cm->instance], '*', MUST_EXIST);
+    $module->grade = 5;
+    $module->cmidnumber = $cm->idnumber;
+    $DB->set_field('assign', 'grade', $module->grade, ['id' => $module->id]);
+    check_exchange(assign_grade_item_update($module) === GRADE_UPDATE_OK, 'Grade item update failed');
+    result(['second' => $second['id']]);
+}
+
 $rows = array_values($DB->get_records($table, $filter, 'attemptnumber'));
 check_exchange(count($rows) === 2, 'Expected two separate attempts');
+if ($input['phase'] === 'scales') {
+    foreach ($rows as $i => $row) {
+        $meta = json_decode($row->payload, true, 32, JSON_THROW_ON_ERROR)['metadata'];
+        check_exchange($meta['binding_id'] === [$input['binding'], $input['second']][$i],
+            'Wrong binding snapshot');
+        check_exchange($meta['check_version_id'] === [$input['original'], $input['version']][$i],
+            'Wrong check snapshot');
+        check_exchange((float)$meta['scale']['maximum'] === [100.0, 5.0][$i], 'Wrong initial scale');
+    }
+    $first = json_decode($rows[0]->syncstate ?? '{}', true);
+    $last = json_decode($rows[1]->syncstate ?? '{}', true);
+    if (!isset($first['block']) || ($last['ack'] ?? null) !== 1) {
+        result(['waiting' => true]);
+    }
+    check_exchange($first['block']['reason'] === 'scale_changed', 'Missing scale conflict');
+    check_exchange((float)$assign->get_user_grade($uid, false, 0)->grade < 0, 'Grade written without consent');
+    check_exchange((float)$assign->get_user_grade($uid, false, 1)->grade === 5.0, 'Second check failed');
+    result(['attempt' => $rows[0]->attemptuuid]);
+}
+if ($input['phase'] === 'approve_scale') {
+    manager::set_user($teacher);
+    $id = (int)$rows[0]->submissionid;
+    $item = binding::conflicts($cm)[$id] ?? null;
+    check_exchange($item && $item['reason'] === 'scale_changed', 'Scale conflict no longer active');
+    binding::approve($cm, $id, $item['id'], '4.25', 'rescale_auto');
+    result(['approved' => $item['attempt']]);
+}
+if ($input['phase'] === 'rescaled') {
+    synchronizer::sync((int)$rows[0]->submissionid);
+    synchronizer::sync((int)$rows[0]->submissionid);
+    $state = json_decode($DB->get_field($table, 'syncstate', ['id' => $rows[0]->id]), true);
+    check_exchange(!isset($state['block']) && !isset($state['pending']), 'Scale conflict still active');
+    check_exchange((float)$assign->get_user_grade($uid, false, 0)->grade === 4.25, 'Wrong converted grade');
+    check_exchange((float)$assign->get_user_grade($uid, false, 1)->grade === 5.0, 'Wrong latest grade');
+    $grades = grade_get_grades($course->id, 'mod', 'assign', $cm->instance, $uid);
+    check_exchange((float)$grades->items[0]->grademax === 5.0, 'Incorrect maximum in gradebook');
+    check_exchange((float)$grades->items[0]->grades[$uid]->grade === 5.0, 'Wrong final grade');
+    result(['ack' => $state['ack'] ?? null]);
+}
 if ($input['phase'] === 'refresh') {
     manager::set_user($teacher);
     binding::catalog($cm);
