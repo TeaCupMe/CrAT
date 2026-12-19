@@ -37,5 +37,5 @@ venv = ".venv"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-testpaths = ["apps/server/tests", "apps/runner/tests", "packages/contracts/tests", "packages/scenario/tests", "tests/integration"]
+testpaths = ["apps/server/tests", "apps/runner/tests", "packages/contracts/tests", "packages/scenario/tests", "tests/integration", "deploy/tests"]
 addopts = ["--strict-config", "--strict-markers", "--import-mode=importlib"]

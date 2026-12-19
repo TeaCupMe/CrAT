@@ -26,6 +26,33 @@ function result(array $data): void {
     exit(0);
 }
 
+function check_report_access($cm, $row, $student, int $other, int $revision, bool $extended): array {
+    $meta = json_decode($row->payload, true, 32, JSON_THROW_ON_ERROR)['metadata'];
+    $report = lms_client::configured()->report($meta, $row->attemptuuid, $revision);
+    if ($extended) {
+        check_exchange($report['mode'] === 'extended' && count($report['criteria']) === 1 &&
+            $report['criteria'][0]['name'] === 'Инициализация', 'Incorrect extended report scope');
+        check_exchange(count($report['details']) === 1 && $report['details'][0]['kind'] === 'timing' &&
+            !empty($report['details'][0]['value']), 'Missing authorized UART timing');
+    } else {
+        check_exchange($report['mode'] === 'educational' && count($report['criteria']) === 2 &&
+            empty($report['details']), 'Check the public criteria filter');
+    }
+    manager::set_user($student);
+    $owned = \local_cratprobe\student_report::read($cm, (int)$row->submissionid);
+    check_exchange($owned['report'] === $report, 'Owner could not read their public report');
+    manager::set_user(get_complete_user_data('id', $other));
+    $denied = false;
+    try {
+        \local_cratprobe\student_report::read($cm, (int)$row->submissionid);
+    } catch (\dml_missing_record_exception $error) {
+        $denied = true;
+    }
+    check_exchange($denied, 'Another student accessed the report');
+    manager::set_user(get_admin());
+    return $owned['attempt']['grade'];
+}
+
 manager::set_user(get_admin());
 $input = json_decode(base64_decode(CRAT_TRIAL, true), true, 32, JSON_THROW_ON_ERROR);
 if ($input['phase'] === 'configure') {
@@ -122,6 +149,14 @@ if ($input['phase'] === 'scales') {
     check_exchange($first['block']['reason'] === 'scale_changed', 'Missing scale conflict');
     check_exchange((float)$assign->get_user_grade($uid, false, 0)->grade < 0, 'Grade written without consent');
     check_exchange((float)$assign->get_user_grade($uid, false, 1)->grade === 5.0, 'Second check failed');
+    manager::set_user($student);
+    $held = false;
+    try {
+        \local_cratprobe\student_report::read($cm, (int)$rows[0]->submissionid);
+    } catch (\RuntimeException $error) {
+        $held = $error->getMessage() === 'Grade not released';
+    }
+    check_exchange($held, 'Scale conflict exposed an unconfirmed grade');
     result(['attempt' => $rows[0]->attemptuuid]);
 }
 if ($input['phase'] === 'approve_scale') {
@@ -142,6 +177,11 @@ if ($input['phase'] === 'rescaled') {
     $grades = grade_get_grades($course->id, 'mod', 'assign', $cm->instance, $uid);
     check_exchange((float)$grades->items[0]->grademax === 5.0, 'Incorrect maximum in gradebook');
     check_exchange((float)$grades->items[0]->grades[$uid]->grade === 5.0, 'Wrong final grade');
+    foreach ($rows as $n => $row) {
+        $grade = check_report_access($cm, $row, $student, $input['other'], $n ? 1 : 2, $n === 1);
+        check_exchange((float)$grade['value'] === [4.25, 5.0][$n] &&
+            (float)$grade['scale']['maximum'] === 5.0, 'Incorrect student grade after rescaling');
+    }
     result(['ack' => $state['ack'] ?? null]);
 }
 if ($input['phase'] === 'refresh') {
@@ -201,28 +241,7 @@ foreach ($rows as $n => $row) {
         synchronizer::sync((int)$row->submissionid);
         $meta = json_decode($row->payload, true, 32, JSON_THROW_ON_ERROR)['metadata'];
         check_exchange($meta['binding_id'] === $input['binding'], 'Binding changed');
-        $report = lms_client::configured()->report($meta, $row->attemptuuid, 1);
-        if ($n === 1 && !empty($input['policies'])) {
-            check_exchange($report['mode'] === 'extended' && count($report['criteria']) === 1 &&
-                $report['criteria'][0]['name'] === 'Инициализация', 'Incorrect extended report scope');
-            check_exchange(count($report['details']) === 1 && $report['details'][0]['kind'] === 'timing' &&
-                !empty($report['details'][0]['value']), 'Missing authorized UART timing');
-        } else {
-            check_exchange($report['mode'] === 'educational' && count($report['criteria']) === 2 &&
-                empty($report['details']), 'Check the public criteria filter');
-        }
-        manager::set_user($student);
-        $owned = \local_cratprobe\student_report::read($cm, (int)$row->submissionid);
-        check_exchange($owned['report'] === $report, 'Owner could not read their public report');
-        manager::set_user(get_complete_user_data('id', $input['other']));
-        $denied = false;
-        try {
-            \local_cratprobe\student_report::read($cm, (int)$row->submissionid);
-        } catch (\dml_missing_record_exception $error) {
-            $denied = true;
-        }
-        check_exchange($denied, 'Another student accessed the report');
-        manager::set_user(get_admin());
+        check_report_access($cm, $row, $student, $input['other'], 1, $n === 1 && !empty($input['policies']));
         check_exchange((float)$assign->get_user_grade($uid, false, $n)->grade === [100.0, 85.0][$n],
             'Incorrect grade for attempt ' . $n);
     }

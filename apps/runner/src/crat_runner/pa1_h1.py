@@ -8,7 +8,7 @@ import sys
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import lru_cache
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from pathlib import Path
 from time import monotonic
 from typing import Literal, cast
@@ -68,6 +68,10 @@ class _Protocol(Contract):
     no_backfeed: bool
     boot_conflict_free: bool
     exclusive_use: bool
+    readable_without_unlock: bool
+    automatic_unlock_disabled: bool
+    commander_sha256: Sha256
+    libjlinkarm_sha256: Sha256
     profile_sha256: Sha256
     scenario_sha256: Sha256
     map_sha256: Sha256
@@ -114,6 +118,8 @@ class _Protocol(Contract):
                 self.no_backfeed,
                 self.boot_conflict_free,
                 self.exclusive_use,
+                self.readable_without_unlock,
+                self.automatic_unlock_disabled,
             )
         ):
             raise _Denied("unconfirmed_safety_checks")
@@ -305,6 +311,38 @@ def _approved_profile(raw: bytes) -> HardwareProfile:
     return parse_document(raw.decode("utf-8-sig"), HardwareProfile)
 
 
+def _stamp(info: os.stat_result) -> tuple[int, ...]:
+    return info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns, info.st_mtime_ns
+
+
+@lru_cache(maxsize=2)
+def _tool_digest(path: Path, stamp: tuple[int, ...]) -> str:
+    # Hash once per unchanged root-owned inode. Re-reading the whole library
+    # on every poll would delay revocation on a Pi with slow storage.
+    with pinned(path) as selected:
+        info = selected.stat()
+        check_ownership(info)
+        if _stamp(info) != stamp:
+            raise _Denied("jlink_installation_changed")
+        with selected.open("rb") as stream:
+            value = file_digest(stream, "sha256").hexdigest()
+        if _stamp(selected.stat()) != stamp:
+            raise _Denied("jlink_installation_changed")
+    return value
+
+
+def _check_tools(permit: _Protocol) -> None:
+    for path, expected in (
+        (_COMMANDER, permit.commander_sha256),
+        (_COMMANDER.with_name("libjlinkarm.so"), permit.libjlinkarm_sha256),
+    ):
+        target = _owned_path(path)
+        info = target.stat()
+        check_ownership(info)
+        if _tool_digest(target, _stamp(info)) != expected:
+            raise _Denied("jlink_installation_changed")
+
+
 def _diagnose(source: Readiness, permit: _Protocol, *, initial: bool) -> tuple[str, Inventory]:
     _bound_file(source.scenario, permit.scenario_sha256)
     hardware = _approved_profile(_bound_file(source.profile, permit.profile_sha256))
@@ -334,7 +372,7 @@ def _diagnose(source: Readiness, permit: _Protocol, *, initial: bool) -> tuple[s
         or not os.access(_COMMANDER, os.X_OK)
     ):
         raise _Denied("diagnostics_failed")
-    check_ownership(_owned_path(_COMMANDER).stat())
+    _check_tools(permit)
     inventory = Inventory.model_validate(result["inventory"])
     serial = _identity(permit, selectors)
     # A current-release switch or map change during the diagnostic must fail closed.

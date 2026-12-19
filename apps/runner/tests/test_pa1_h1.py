@@ -38,6 +38,8 @@ CHECKS = (
     "no_backfeed",
     "boot_conflict_free",
     "exclusive_use",
+    "readable_without_unlock",
+    "automatic_unlock_disabled",
 )
 
 
@@ -79,7 +81,8 @@ def kit(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> Kit:
     monkeypatch.setattr(jlink_capture, "subprocess", probe)
     monkeypatch.setattr(h1, "_account", lambda: 1234)
     monkeypatch.setattr(h1, "check_ownership", Mock())
-    monkeypatch.setattr(h1, "_COMMANDER", rig.root / "opt/SEGGER/JLink/JLinkExe")
+    installation = rig.root / "opt/SEGGER/JLink"
+    monkeypatch.setattr(h1, "_COMMANDER", installation / "JLinkExe")
     monkeypatch.setattr(h1, "text", identity.__getitem__)
     monkeypatch.setattr(h1, "_now", lambda: datetime(2026, 1, 2, tzinfo=UTC))
     decision = rig.root / "decision.json"
@@ -105,6 +108,8 @@ def kit(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> Kit:
         "clock_source": "fixture-clock",
         "pa1_series_ohm": 999,
         **dict.fromkeys(CHECKS, True),
+        "commander_sha256": sha256((installation / "JLinkExe").read_bytes()).hexdigest(),
+        "libjlinkarm_sha256": sha256((installation / "libjlinkarm.so").read_bytes()).hexdigest(),
         "scenario_sha256": sha256(SCENARIO.read_bytes()).hexdigest(),
         "profile_sha256": sha256(PROFILE.read_bytes()).hexdigest(),
         "map_sha256": sha256(MAP.read_bytes()).hexdigest(),
@@ -212,6 +217,21 @@ def test_wiring_cannot_be_overridden_by_digest(kit: Kit, rig: Rig) -> None:
     kit.save(profile_sha256=sha256(data).hexdigest())
     assert kit.source.check()["problem"] == "unsupported_wiring"
     assert not rig.checked
+
+
+@pytest.mark.parametrize("name", ["JLinkExe", "libjlinkarm.so"])
+def test_reader_invalidated_by_new_jlink_software(kit: Kit, rig: Rig, name: str) -> None:
+    reader = kit.source.reader()
+    assert reader.authorize()
+    path = rig.root / "opt" / "SEGGER" / "JLink" / name
+    original = path.read_bytes()
+    path.write_bytes(original + b"changed")
+    assert not reader.authorize()
+    assert kit.source.check()["problem"] == "jlink_installation_changed"
+    path.write_bytes(original)
+    assert not reader.authorize()
+    assert kit.source.reader().authorize()
+    kit.fake_process.Popen.assert_not_called()
 
 
 def test_reader_rechecks_probe_and_revocation(kit: Kit, rig: Rig) -> None:
