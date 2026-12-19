@@ -12,6 +12,7 @@ import pytest
 from crat_contracts.hardware import HardwareProfile
 from crat_runner.bench_map import BenchMap, Inventory
 from crat_runner.instruments import (
+    BlockReception,
     DigitalInput,
     DigitalOutput,
     DriverError,
@@ -171,10 +172,12 @@ def test_uart_binary_blocks_remainders_and_absolute_deadline() -> None:
     response = pending.wait(110)
     assert response.data == b"\0A\r\n" and response.status == "received"
     assert response.byte_times_ns == (105, 105, 105, 110)
+    assert isinstance(response, BlockReception) and response.block_sizes == (3, 1)
     assert response.quality.timing_uncertainty_ns is None and response.quality.complete
     assert "host_block_timestamps" in response.quality.warnings
     tail = uart.receive(length=2).wait(119)
     assert tail.data == b"Z" and tail.status == "timeout" and tail.end_ns == 119
+    assert isinstance(tail, BlockReception) and tail.block_sizes == (1,)
     adapter.clock.wait_until(120)
     assert uart.flush().data == b"LATE"
     uart.safe_state()
@@ -400,3 +403,16 @@ def test_failed_authorization_during_an_active_receive_closes_session(
     with pytest.raises(DriverError, match="admission_revoked"):
         uart.receive(length=1).wait(200)
     assert adapter.closed == 1 and not uart.buffer
+
+
+def test_equal_timestamp_reads_stay_separate_when_split_between_operations() -> None:
+    adapter = Fake()
+    uart = adapter.uart()
+    adapter.received = [(101, b"ab"), (101, b"cde")]
+    head = uart.receive(length=3).wait(110)
+    assert isinstance(head, BlockReception) and head.block_sizes == (2, 1)
+    assert head.byte_times_ns == (101, 101, 101)
+    rest = uart.flush()
+    assert isinstance(rest, BlockReception) and rest.block_sizes == (2,)
+    assert rest.data == b"de" and rest.byte_times_ns == (101, 101)
+    assert isinstance(uart.flush(), BlockReception)

@@ -20,9 +20,9 @@ from crat_contracts.bundle import (
     uart_mode,
 )
 from crat_contracts.common import Artifact
-from crat_contracts.measurements import Event, Measurement, ResultManifest
+from crat_contracts.measurements import Event, Measurement, ResultManifest, UartStream
 
-from .instruments import Level, Reception, Samples, Trace, Transmission
+from .instruments import BlockReception, Level, Reception, Samples, Trace, Transmission
 from .report import Reading, RunReport
 
 
@@ -49,6 +49,7 @@ def _measurement(
     late: bool,
     item: Reading,
     objects: dict[UUID, bytes],
+    physical: bool,
 ) -> Measurement:
     if not step.endpoint:
         raise ValueError("Missing endpoint")
@@ -88,18 +89,31 @@ def _measurement(
         objects[key] = codec.encode_edges(tuple((e.at_ns, e.level) for e in item.edges))
     else:
         tx = isinstance(item, Transmission)
+        block = isinstance(item, BlockReception)
         data.update(
             kind="uart_stream",
             interface=step.endpoint,
             direction="to_dut" if tx else "from_dut",
-            timestamp_granularity="operation" if tx else "byte",
+            timestamp_granularity="operation" if tx else "block" if block else "byte",
             **uart_mode(index.requirements, step.endpoint).model_dump(),
         )
-        objects[key] = (
-            codec.encode_tx(item.data)
-            if isinstance(item, Transmission)
-            else codec.encode_rx(item.data, item.byte_times_ns)
-        )
+        if isinstance(item, Transmission):
+            objects[key] = codec.encode_tx(item.data)
+        elif isinstance(item, BlockReception):
+            objects[key] = codec.encode_rx_blocks(item.data, item.byte_times_ns, item.block_sizes)
+        else:
+            objects[key] = codec.encode_rx(item.data, item.byte_times_ns)
+        if physical:
+            ref = step.late if late else step.reading
+            assert ref is not None
+            codec.check_physical_uart(
+                index,
+                step,
+                UartStream.model_validate(data),
+                ref,
+                late,
+                item.byte_times_ns if isinstance(item, Reception) else (),
+            )
     return Measurement.model_validate(data)
 
 
@@ -119,6 +133,45 @@ def pack_journal(
     report: RunReport, run_id: UUID, profile: VersionRef, *, phase_journal: bool = False
 ) -> Bundle:
     """Encode validated local inputs without needing the server assignment or lease."""
+    return _pack(report, run_id, profile, phase_journal, False)
+
+
+def pack_physical_journal(
+    report: RunReport,
+    run_id: UUID,
+    profile: VersionRef,
+    *,
+    phase_journal: bool = False,
+) -> Bundle:
+    """Produce a local CP2102 evidence bundle. This is not an upload to K2."""
+    return _pack(report, run_id, profile, phase_journal, True)
+
+
+def _pack(
+    report: RunReport, run_id: UUID, profile: VersionRef, phase_journal: bool, physical: bool
+) -> Bundle:
+    blocks = payload = 0
+    found = False
+    for step in report.steps:
+        for item in (step.reading, step.late):
+            if isinstance(item, BlockReception):
+                if not physical:
+                    raise ValueError("Block RX requires a physical journal")
+                found = True
+                blocks += len(item.block_sizes)
+                payload += len(item.data)
+                codec.check_block_budget(blocks, payload)
+                if len(item.byte_times_ns) != len(item.data) or len(item.data) > 65_536:
+                    raise ValueError("Invalid physical recording length")
+            elif physical and (
+                isinstance(item, (Reception, Samples))
+                or (isinstance(item, Transmission) and not item.data)
+            ):
+                raise ValueError("Unsupported physical recording")
+    if physical and (
+        not found or any(d.virtual or d.driver.startswith("virtual.") for d in report.devices)
+    ):
+        raise ValueError("Physical journal requires nonvirtual block RX")
     data = report.to_dict()
     digest = report_digest(data)
     readings: list[tuple[int, bool, Reading]] = []
@@ -143,7 +196,7 @@ def pack_journal(
         ).encode()
     }
     measurements = tuple(
-        _measurement(index, index.steps[pos], pos, late, item, objects)
+        _measurement(index, index.steps[pos], pos, late, item, objects, physical)
         for pos, late, item in readings
     )
     manifest = ResultManifest(

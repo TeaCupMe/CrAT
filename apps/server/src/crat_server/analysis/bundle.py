@@ -42,15 +42,12 @@ from .signals import Samples
 
 
 def _verify(
-    bundle: Bundle, assignment: Assignment, receipt: Receipt, *, phase_journal: bool
+    bundle: Bundle, assignment: Assignment, run_id: UUID, digest: str, *, phase_journal: bool
 ) -> tuple[ResultManifest, Journal]:
-    if (
-        receipt.run_id != assignment.run.id
-        or sha256(bundle.manifest).hexdigest() != receipt.manifest_sha256
-    ):
+    if run_id != assignment.run.id or sha256(bundle.manifest).hexdigest() != digest:
         raise ValueError("Unconfirmed manifest")
     manifest = ResultManifest.model_validate_json(bundle.manifest)
-    if manifest.run_id != receipt.run_id:
+    if manifest.run_id != run_id:
         raise ValueError("Wrong run or missing journal")
     if set(bundle.objects) != {obj.object_id for obj in manifest.objects}:
         raise ValueError("Unexpected object set")
@@ -58,9 +55,9 @@ def _verify(
         data = bundle.objects[obj.object_id]
         if len(data) != obj.size_bytes or sha256(data).hexdigest() != obj.sha256:
             raise ValueError("Corrupt object")
-    index = read_journal(bundle.objects, receipt.run_id, phase_journal=phase_journal)
+    index = read_journal(bundle.objects, run_id, phase_journal=phase_journal)
     if (
-        index.run_id != receipt.run_id
+        index.run_id != run_id
         or index.image_sha256 != assignment.firmware.sha256
         or index.scenario_sha256 != assignment.scenario.sha256
         or index.hardware(assignment.profile) != manifest.hardware
@@ -156,6 +153,10 @@ def _samples(
     )
 
 
+class _BlockReception(Reception):
+    block_sizes: tuple[int, ...]
+
+
 class _EmptyTransmission(Observation):
     """Only the journal replay can restore an empty TX from a validated timeout."""
 
@@ -170,6 +171,7 @@ def _observation(
     objects: dict[UUID, bytes],
     used: set[UUID],
     late: bool,
+    physical: bool,
 ) -> Observation:
     endpoint = step.endpoint
     if (
@@ -239,6 +241,23 @@ def _observation(
         or item.model_dump(include=set(UartMode.model_fields)) != mode.model_dump()
     ):
         raise ValueError("Wrong UART configuration")
+    if physical:
+        if step.operation == "uart.send":
+            codec.check_physical_uart(index, step, item, ref, late, ())
+        else:
+            data, times, sizes = codec.decode_rx_blocks(raw)
+            codec.check_physical_uart(index, step, item, ref, late, times)
+            return _BlockReception.model_validate(
+                dict(
+                    base,
+                    **loss,
+                    status=ref.status,
+                    deadline_ns=ref.deadline_ns,
+                    data_hex=data.hex(),
+                    byte_times_ns=times,
+                    block_sizes=sizes,
+                )
+            )
     if step.operation == "uart.send":
         if (
             item.direction != "to_dut"
@@ -286,8 +305,74 @@ def restore_report(
         raise ValueError("Unknown protocol")
     # Historical 1.0 uploads may contain nonempty test teardown at the last iteration.
     phase_journal = protocol_version == "1.1" and requires_phase_journal(lab.model)
-    manifest, index = _verify(bundle, assignment, receipt, phase_journal=phase_journal)
+    return _restore(
+        bundle,
+        assignment,
+        receipt.run_id,
+        receipt.manifest_sha256,
+        lab,
+        profile,
+        phase_journal=phase_journal,
+        virtual_timing=virtual_timing,
+        physical=False,
+    )
+
+
+def restore_physical_report(
+    bundle: Bundle,
+    assignment: Assignment,
+    lab: ParsedScenario,
+    profile: bytes,
+    *,
+    manifest_sha256: str,
+) -> dict[str, Any]:
+    """Restore locally retained evidence against a pinned digest, without a K2 receipt."""
+    return _restore(
+        bundle,
+        assignment,
+        assignment.run.id,
+        manifest_sha256,
+        lab,
+        profile,
+        phase_journal=requires_phase_journal(lab.model),
+        virtual_timing=False,
+        physical=True,
+    )
+
+
+def _restore(
+    bundle: Bundle,
+    assignment: Assignment,
+    run_id: UUID,
+    digest: str,
+    lab: ParsedScenario,
+    profile: bytes,
+    *,
+    phase_journal: bool,
+    virtual_timing: bool,
+    physical: bool,
+) -> dict[str, Any]:
+    manifest, index = _verify(bundle, assignment, run_id, digest, phase_journal=phase_journal)
     _check_context(index, assignment, lab, profile, virtual_timing=virtual_timing)
+    if physical:
+        if any(d.virtual or d.driver.startswith("virtual.") for d in index.devices):
+            raise ValueError("Virtual device in physical journal")
+        blocks = payload = 0
+        found = False
+        for measurement in manifest.measurements:
+            item = measurement.root
+            if isinstance(item, Event):
+                raise ValueError("Unsupported physical event")
+            if isinstance(item, UartStream) and item.direction == "from_dut":
+                if item.timestamp_granularity != "block":
+                    raise ValueError("Mixed physical UART granularity")
+                count, size = codec.rx_block_dimensions(bundle.objects[item.object_id])
+                blocks += count
+                payload += size
+                codec.check_block_budget(blocks, payload)
+                found = True
+        if not found:
+            raise ValueError("Physical journal requires block RX")
     sample_counts: Counter[str] = Counter()
     for measurement in manifest.measurements:
         item = measurement.root
@@ -318,7 +403,7 @@ def restore_report(
                 and starts.pop(step.endpoint or "", None) != item.start_ns
             ):
                 raise ValueError("Invalid sample start")
-            observation = _observation(index, step, ref, item, bundle.objects, used, late)
+            observation = _observation(index, step, ref, item, bundle.objects, used, late, physical)
             # Samples record loss counters in Quality without per-edge loss timestamps.
             exclude = (
                 {"first_loss_ns", "last_loss_ns"} if isinstance(observation, Samples) else None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from importlib.metadata import version
@@ -11,6 +12,7 @@ from crat_contracts.hardware import UartMode
 from crat_contracts.measurements import MeasurementSource, Quality
 
 from .instruments import (
+    BlockReception,
     Clock,
     DeviceInfo,
     DriverError,
@@ -189,6 +191,7 @@ class LinuxUart(_Device[Serial]):
         self.reader: Pending | None = None
         self.buffer = bytearray()
         self.times: list[int] = []
+        self.blocks: deque[int] = deque()
         self.counters: tuple[int, ...] | None = None
 
     def configure(self, mode: UartMode) -> None:
@@ -248,7 +251,10 @@ class LinuxUart(_Device[Serial]):
                     continue
                 available = CAPACITY - len(self.buffer)
                 self.buffer.extend(block[:available])
-                self.times.extend([at] * min(available, len(block)))
+                captured = min(available, len(block))
+                self.times.extend([at] * captured)
+                if captured:
+                    self.blocks.append(captured)
                 if len(block) > available:
                     lost = len(block) - available
                     break
@@ -270,6 +276,14 @@ class LinuxUart(_Device[Serial]):
                 count = min(count, bisect_right(self.times, deadline))
             times, data = tuple(self.times[:count]), bytes(self.buffer[:count])
             del self.times[:count], self.buffer[:count]
+            sizes: list[int] = []
+            remaining = count
+            while remaining:
+                size = self.blocks.popleft()
+                sizes.append(min(size, remaining))
+                if size > remaining:
+                    self.blocks.appendleft(size - remaining)
+                remaining -= sizes[-1]
             complete = not lost and counters_ok
             status: Literal["received", "timeout", "flushed", "incomplete"] = "flushed"
             if deadline is not None:
@@ -277,7 +291,8 @@ class LinuxUart(_Device[Serial]):
                     status, end = "received", times[-1]
                 else:
                     status, end = "timeout", deadline
-            return Reception(
+            return BlockReception(
+                block_sizes=tuple(sizes),
                 source=self.source,
                 clock_id=self.clock.clock_id,
                 start_ns=min(start, times[0]) if times else start,
@@ -349,6 +364,7 @@ class LinuxUart(_Device[Serial]):
     def close(self) -> None:
         self.buffer.clear()
         self.times.clear()
+        self.blocks.clear()
         self.configured = False
         self.counters = None
         super().close()
