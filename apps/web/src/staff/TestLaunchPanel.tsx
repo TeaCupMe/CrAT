@@ -2,9 +2,12 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import type { Schema, StaffClient } from "./client";
 import { createTrial, explainTrial, readChoices, readTrial, trialHistory } from "./testLaunch";
 import { Icon } from "./ui";
+import { readRetention, retentionError } from "./retention";
+import { canTest } from "./benchControl";
 import TestScore from "./TestScore";
 import "./trial.css";
 
+const FileRetention = lazy(() => import("./FileRetention"));
 const MeasurementViewer = lazy(() => import("./MeasurementViewer"));
 
 type Props = { api: StaffClient; actor: string; lab: Schema["Laboratory"]; exit: () => void };
@@ -20,7 +23,7 @@ const states = {
   FAILED: "Запуск не завершён", SUCCEEDED: "Измерения получены",
 };
 
-function Tracking({ api, id, recent, forget }: Pick<Props, "api"> & {
+function Tracking({ api, lab, id, recent, forget }: Pick<Props, "api" | "lab"> & {
   id: string; recent: string[]; forget: (completed: boolean) => void;
 }) {
   const [open, measure] = useState(false);
@@ -66,6 +69,9 @@ function Tracking({ api, id, recent, forget }: Pick<Props, "api"> & {
         <button onClick={() => measure(true)}>Измерения</button>}
       {(terminal || error) && <button onClick={() => forget(result?.operation.status === "SUCCEEDED")}>{terminal ? "Новый запуск" : "Убрать из отслеживания"}</button>}
     </div>
+    {result && canTest(lab) && <Suspense fallback={<p role="status">Проверяем сроки…</p>}>
+      <FileRetention api={api} lab={lab} kind="test" id={id} phase={result.operation.status} />
+    </Suspense>}
     {open && result?.operation.status === "SUCCEEDED" && <Suspense fallback={<p role="status">Открываем измерения…</p>}>
       <MeasurementViewer api={api} source={{ kind: "test", id }} close={() => measure(false)}
         alternatives={recent.filter((other) => other !== id).map((other) => ({ id: other, label: "TEST · " + other }))} />
@@ -134,7 +140,7 @@ export default function TestLaunchPanel({ api, actor, lab, exit }: Props) {
     </div>
     <p>{lab.name} · Виртуальный стенд. Пробный балл виден только вам и не передаётся в Moodle.</p>
     {!stored && <p role="alert">Хранилище вкладки недоступно. После перезагрузки статус может потеряться.</p>}
-    {id ? <Tracking key={id} api={api} id={id} recent={recent} forget={(completed) => {
+    {id ? <Tracking key={id} api={api} lab={lab} id={id} recent={recent} forget={(completed) => {
       if (completed) rememberRun([id, ...recent].slice(0, 10));
       follow("");
     }} /> :
@@ -181,7 +187,30 @@ export default function TestLaunchPanel({ api, actor, lab, exit }: Props) {
             </form>}
           {error && <p role="alert">{error}</p>}
         </section>
-        <Samples />
+        <div>
+          {canTest(lab) && <details className="card box">
+            <summary>Открыть свой запуск по UUID</summary>
+            <p>Введите идентификатор из карточки запуска, чтобы вернуться к результатам или изменить защиту файлов.</p>
+            <form onSubmit={async (event) => {
+              event.preventDefault();
+              if (busy) return;
+              const previous = String(new FormData(event.currentTarget).get("test")).toLowerCase();
+              wait(true);
+              fail("");
+              try {
+                await readRetention(api, lab, { kind: "test", id: previous }, AbortSignal.timeout(15000));
+                follow(previous);
+              } catch (error) { fail(retentionError(error, "test")); }
+              finally { wait(false); }
+            }}>
+              <label>UUID тестового запуска
+                <input required name="test" disabled={busy} pattern="[a-fA-F0-9]{8}-([a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}" />
+              </label>
+              <button type="submit" disabled={busy}>Открыть запуск</button>
+            </form>
+          </details>}
+          <Samples />
+        </div>
       </div>}
   </section>;
 }
