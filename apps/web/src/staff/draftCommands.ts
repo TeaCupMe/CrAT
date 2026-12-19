@@ -3,24 +3,23 @@ import { readPages } from "./session";
 
 export const normalizeYaml = (source: string) => source.replace(/\r\n?/g, "\n");
 
-export async function readScenarios(api: StaffClient, lab: string, signal: AbortSignal) {
-  const cards = await readPages(signal, (cursor) =>
+export async function readMaterials(api: StaffClient, lab: string, signal: AbortSignal) {
+  return readPages(signal, (cursor) =>
     api("listContent", { path: { lab }, query: { cursor }, signal }),
   );
-  return cards.filter((card) => card.kind === "scenario");
 }
 
-export async function readScenario(api: StaffClient, id: string) {
+export async function readDraft(api: StaffClient, id: string, kind: Schema["ContentKind"]) {
   const draft = await api("getDraft", { path: { id }, signal: AbortSignal.timeout(15000) });
-  if (draft.item_id !== id || draft.kind !== "scenario")
-    throw Error("Ответ сервера не соответствует выбранному сценарию.");
+  if (draft.item_id !== id || draft.kind !== kind)
+    throw Error("Ответ сервера не соответствует выбранному материалу.");
   return draft;
 }
 
-export async function readVersion(api: StaffClient, item: string, id: string) {
+export async function readVersion(api: StaffClient, item: string, id: string, kind: Schema["ContentKind"] = "scenario") {
   const version = await api("getVersion", { path: { id }, signal: AbortSignal.timeout(15000) });
-  if (version.reference.id !== id || version.item_id !== item || version.kind !== "scenario")
-    throw Error("Версия не принадлежит выбранному сценарию.");
+  if (version.reference.id !== id || version.item_id !== item || version.kind !== kind)
+    throw Error("Версия не принадлежит выбранному материалу.");
   return version;
 }
 
@@ -33,10 +32,10 @@ export async function readYaml(file: Blob) {
   }
 }
 
-export function scenarioBody(name: string, source: string, visibility: "PRIVATE" | "LABORATORY"): Schema["CreateContent"] {
-  if (!name.trim()) throw Error("Введите название сценария.");
+export function draftBody(kind: Schema["ContentKind"], name: string, source: string, visibility: "PRIVATE" | "LABORATORY"): Schema["CreateContent"] {
+  if (!name.trim()) throw Error("Введите название материала.");
   return {
-    schema_version: "1.0", kind: "scenario", name: name.trim(), visibility, source_yaml: normalizeYaml(source),
+    schema_version: "1.0", kind, name: name.trim(), visibility, source_yaml: normalizeYaml(source),
   };
 }
 

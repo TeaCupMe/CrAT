@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { StaffError, type Schema } from "./client";
 import type { createStaffMock } from "./mock";
 import { readPages } from "./session";
-import { createDraftCommands, normalizeYaml, readScenario, readVersion, readYaml } from "./draftCommands";
+import { createDraftCommands, normalizeYaml, readDraft, readVersion, readYaml } from "./draftCommands";
 import { Notice, useData, v, type ScreenProps } from "./ui";
 
 type Props = ScreenProps & {
@@ -39,7 +39,7 @@ function download(text: string, filename: string) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-type DraftProps = { api: Props["api"]; initial: Draft } & (
+type DraftProps = { api: Props["api"]; initial: Draft; lab?: Props["lab"] } & (
   | { demo: Props["demo"]; back?: never }
   | { demo?: never; back: () => void }
 );
@@ -52,7 +52,7 @@ export function DraftEditor({ api, demo, initial, back }: DraftProps) {
   const [blackPill, showBlackPill] = useState(false);
   const [exampleText, setExampleText] = useState(() => normalizeYaml(f411Example));
   const text = blackPill ? exampleText : draftText;
-  const filename = !demo ? "scenario-" + draft.item_id + ".yaml"
+  const filename = !demo ? draft.kind + "-" + draft.item_id + ".yaml"
     : blackPill ? "uart_gpio_control_f411.yaml" : "uart_gpio_control.yaml";
   const [message, setMessage] = useState("");
   const [stale, setStale] = useState(false);
@@ -115,7 +115,7 @@ export function DraftEditor({ api, demo, initial, back }: DraftProps) {
         setStale(true);
         setRemote(undefined);
         try {
-          setRemote(await readScenario(api, draft.item_id));
+          setRemote(await readDraft(api, draft.item_id, draft.kind));
         } catch (readError) {
           setMessage((readError as Error).message);
         }
@@ -147,7 +147,8 @@ export function DraftEditor({ api, demo, initial, back }: DraftProps) {
     setDiagnostics(result.diagnostics);
     const ok = !result.diagnostics.some((item) => item.severity === "error");
     setValid(ok);
-    if (ok) setMessage("Ошибок нет. Совместимых стендов — " + result.compatible_benches.length + ".");
+    if (ok) setMessage(["rubric", "hardware_profile"].includes(draft.kind) ? "Ошибок нет."
+      : "Ошибок нет. Совместимых стендов — " + result.compatible_benches.length + ".");
   }
   async function publish() {
     const published = await command("publishDraft", {
@@ -171,7 +172,7 @@ export function DraftEditor({ api, demo, initial, back }: DraftProps) {
       body: { schema_version: v, expected_revision: draft.revision },
     });
     if (restored.item_id !== draft.item_id || restored.source_yaml !== version.source_yaml)
-      throw Error("Загружен другой сценарий. Проверьте версию.");
+      throw Error("Загружен другой материал. Проверьте версию.");
     resolve(restored, false);
     setMessage(
       "В черновик r" + restored.revision + " загружена версия " + version.reference.version + ".",
@@ -197,7 +198,7 @@ export function DraftEditor({ api, demo, initial, back }: DraftProps) {
           {blackPill ? (
             <p>BlackPill STM32F411CEU6 · Виртуальный пример · Только локальный экспорт</p>
           ) : (
-            <p>{demo ? draft.name : draft.visibility === "PRIVATE" ? "Личный" : "Сценарий"} · Черновик r{draft.revision}{dirty && " · Не сохранён"}</p>
+            <p>{demo ? draft.name : draft.visibility === "PRIVATE" ? "Личный" : "Материал"} · Черновик r{draft.revision}{dirty && " · Не сохранён"}</p>
           )}
         </div>
         <div className="actions">
@@ -208,7 +209,7 @@ export function DraftEditor({ api, demo, initial, back }: DraftProps) {
             {blackPill ? "К черновику BluePill" : "Пример BlackPill"}
           </button> : <button disabled={busy} onClick={() => {
             if (!dirty || window.confirm("Уйти без сохранения изменений?")) back();
-          }}>К сценариям</button>}
+          }}>{draft.kind === "scenario" ? "К сценариям" : "К материалам"}</button>}
           {!blackPill && (
             <button disabled={blocked || !valid || dirty} onClick={() => run(publish)}>
               Опубликовать версию
@@ -218,7 +219,7 @@ export function DraftEditor({ api, demo, initial, back }: DraftProps) {
       </div>
       <div className="actions draft-controls">
         <button aria-pressed={!visual} onClick={() => setVisual(false)}>YAML</button>
-        <button aria-pressed={visual} disabled={blocked} onClick={() => setVisual(true)}>Блоки</button>
+        {draft.kind === "scenario" && <button aria-pressed={visual} disabled={blocked} onClick={() => setVisual(true)}>Блоки</button>}
         {!demo && <>
           <button disabled={blocked || !dirty} onClick={() => run(async () => { await save(); })}>
             Сохранить черновик
@@ -246,7 +247,7 @@ export function DraftEditor({ api, demo, initial, back }: DraftProps) {
           </div>
           <textarea
             ref={editor}
-            aria-label="Сценарий YAML"
+            aria-label={draft.kind === "scenario" ? "Сценарий YAML" : "Материал YAML"}
             spellCheck={false}
             value={text}
             readOnly={busy || (forbidden && !demo)}
@@ -294,7 +295,7 @@ export function DraftEditor({ api, demo, initial, back }: DraftProps) {
               выгрузите свои изменения через «Экспорт YAML».</p>
           </aside>
         ) : <aside className="card box">
-          <h2>Проверка сценария</h2>
+          <h2>Проверка черновика</h2>
           {message && (!visual || locked) && (
             <p role="status" className="note">
               {message}
@@ -338,7 +339,7 @@ export function DraftEditor({ api, demo, initial, back }: DraftProps) {
               ) : (
                 <button
                   disabled={busy}
-                  onClick={() => run(async () => setRemote(await readScenario(api, draft.item_id)))}
+                  onClick={() => run(async () => setRemote(await readDraft(api, draft.item_id, draft.kind)))}
                 >
                   Повторить загрузку
                 </button>
@@ -348,7 +349,7 @@ export function DraftEditor({ api, demo, initial, back }: DraftProps) {
           {valid && !blocked && (
             <label>
               {demo ? "Успешного тестового запуска нет. Публикация доступна без запуска."
-                : "Публикация сохраняет неизменяемую версию сценария. Стенд не запускается."}
+                : "Публикация сохраняет неизменяемую версию материала. Стенд не запускается."}
               <input
                 aria-label="Комментарий к публикации"
                 placeholder="Комментарий к публикации"
@@ -375,7 +376,7 @@ export function DraftEditor({ api, demo, initial, back }: DraftProps) {
               onChange={(e) => {
                 const id = e.target.value;
                 if (!id) return setVersion(undefined);
-                void run(async () => setVersion(await readVersion(api, draft.item_id, id)));
+                void run(async () => setVersion(await readVersion(api, draft.item_id, id, draft.kind)));
               }}
             >
               <option value="">Выберите версию</option>
