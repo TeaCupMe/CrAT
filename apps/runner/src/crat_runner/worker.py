@@ -7,11 +7,14 @@ from uuid import UUID
 
 from crat_contracts import ipc
 from crat_contracts.measurements import ResultManifest
+from crat_scenario.hardware import get_platform
 
 from .bench import VirtualBench
 from .bundle import pack_journal
+from .demo import identify
 from .execution import execute
 from .resources import load_resources
+from .simulation import Simulation
 
 
 class Stop(Exception):
@@ -73,7 +76,8 @@ class Channel:
 def run(channel: Channel, request: ipc.Prepare) -> None:
     try:
         scenario, profile, firmware = load_resources(request)
-        bench = VirtualBench(profile, scenario.requirements)
+        model = identify(get_platform(profile.target.platform), firmware)
+        bench = VirtualBench(profile, scenario.requirements, Simulation(firmware=model))
     except Exception:
         channel.emit(ipc.Failed(kind="failed", code="invalid_resource"))
         return

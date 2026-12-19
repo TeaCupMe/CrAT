@@ -5,7 +5,6 @@ import sys
 from argparse import ArgumentParser
 from hashlib import sha256
 from pathlib import Path
-from struct import pack
 from time import sleep
 from uuid import UUID
 
@@ -13,9 +12,11 @@ from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import OperationalError
 
 from crat_contracts.attempts import Attempt, GradeRevision
-from crat_contracts.hardware import HardwareProfile, HardwareRequirements, Platform
+from crat_contracts.hardware import HardwareProfile, HardwareRequirements
 from crat_contracts.moodle import PublicCriterion, StudentReport
 from crat_runner.bench import VirtualBench
+from crat_runner.demo import DEMO_LAB_ID as DEMO_LAB_ID
+from crat_runner.demo import samples as samples
 from crat_runner.execution import execute
 from crat_runner.simulation import Firmware, Simulation
 from crat_scenario import parse_scenario
@@ -30,18 +31,6 @@ from .content import Content
 from .database import database
 from .grading import Evaluation, evaluate_submission
 from .lms_results import save_result
-
-DEMO_LAB_ID = UUID("15aee64c-147f-4bef-894b-fcfc58f9e3fa")
-
-
-def samples(platform: Platform) -> dict[Firmware, bytes]:
-    # Two plausible vector words pass the same admission checks as all submissions.
-    # The remaining bytes are a marker, not firmware for a physical device.
-    header = pack("<II", platform.sram.start + platform.sram.size_bytes, platform.flash.start + 9)
-    return {
-        model: header + f"CrAT SIMULATION ONLY v1 {platform.id} {model.value}".encode("ascii")
-        for model in (Firmware.REFERENCE, Firmware.PARTIAL)
-    }
 
 
 def _select(
