@@ -1,9 +1,11 @@
 import { lazy, Suspense, useEffect, useState } from "react";
+import { mayReadBudget } from "./runControl";
 import GradeDecision from "./GradeDecisionForm";
 import { readAttempt, type RecordView } from "./journalData";
-import type { Schema, StaffClient } from "./client";
+import type { Schema } from "./client";
 import { Badge, Icon, status, type Row, type ScreenProps } from "./ui";
 
+const RunBudget = lazy(() => import("./RunBudget"));
 const MeasurementViewer = lazy(() => import("./MeasurementViewer"));
 
 const receipt = {
@@ -18,7 +20,7 @@ const reasons: Record<string, string> = {
 };
 const score = (g: Schema["GradeRevision"]) => g.value + " / " + g.scale.maximum;
 
-function Detail({ api, row, peers, onSaved }: { api: StaffClient; row: Row; peers: Row[]; onSaved: () => void }) {
+function Detail({ api, lab, row, peers, onSaved }: ScreenProps & { row: Row; peers: Row[]; onSaved: () => void }) {
   const [criterion, measure] = useState<string>();
   const [record, set] = useState<RecordView>();
   const [failed, fail] = useState(false);
@@ -42,6 +44,9 @@ function Detail({ api, row, peers, onSaved }: { api: StaffClient; row: Row; peer
       <small>Проверка v{detail.check.version} · {detail.check.id}</small>
       <small>SHA-256 · {submission.firmware.sha256}</small>
       {detail.runs.map((run) => <p key={run.id}>Запуск №{run.number} · {run.status} · {new Date(run.assigned_at).toLocaleString("ru")}</p>)}
+      {mayReadBudget(lab) && <Suspense fallback={<p role="status">Загружаем лимит…</p>}>
+        <RunBudget api={api} lab={lab} row={row} key={row.id} />
+      </Suspense>}
       {detail.grades.length > 0 && (
         <>
           <h3>История оценок</h3>
@@ -158,7 +163,7 @@ export function Journal({ api, lab, initialAssignment }: ScreenProps & { initial
           </button>
           {selected === row.id && (
             <>
-              <Detail api={api} row={row} peers={page.items} onSaved={() => load({ ...filter })} />
+              <Detail api={api} lab={lab} row={row} peers={page.items} onSaved={() => load({ ...filter })} />
               {!filter.assignment_id && <button onClick={() => load({ ...filter, assignment_id: row.assignment_id, cursor: undefined })}>Сдачи по этой привязке</button>}
             </>
           )}
