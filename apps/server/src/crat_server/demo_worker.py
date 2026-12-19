@@ -74,7 +74,13 @@ def _select(
 
 
 def public_report(
-    db: Connection, attempt: Attempt, result: Evaluation, analysis: Analysis
+    db: Connection,
+    attempt: Attempt,
+    result: Evaluation,
+    analysis: Analysis,
+    *,
+    revision: int = 1,
+    unchanged: set[str] | None = None,
 ) -> StudentReport:
     policy = db.execute(
         text("SELECT mode, criteria, details FROM submission_policies WHERE attempt_id=:attempt"),
@@ -83,12 +89,14 @@ def public_report(
     mode = policy.mode if policy else "minimal"
     allowed: set[str] = set(policy.criteria) if policy and mode != "minimal" else set()
     timings: set[str] = set(policy.details) if policy and mode == "extended" else set()
+    if unchanged is not None:
+        allowed.intersection_update(unchanged)
     visible = [item for item in result.criteria if item.applicable and item.id in allowed]
     refs = {ref for item in visible for check in item.checks for ref in check.references}
     return StudentReport(
         schema_version="1.0",
         attempt_id=attempt.id,
-        revision=1,
+        revision=revision,
         mode=mode,
         criteria=tuple(
             PublicCriterion(

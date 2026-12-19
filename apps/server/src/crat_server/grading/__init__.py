@@ -61,6 +61,11 @@ def _digest(document: Contract) -> str:
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
+def analysis_digest(analysis: Analysis) -> str:
+    """Canonical digest shared by primary evaluation and saved-run approval."""
+    return _digest(analysis)
+
+
 def _verify(inputs: Inputs, analysis: Analysis) -> dict[str, MetricResult]:
     if inputs.engine_version != ENGINE_VERSION:
         raise ValueError(f"Недоступная версия расчёта {inputs.engine_version}")
@@ -173,7 +178,7 @@ def evaluate(
         scenario_sha256=analysis.scenario_sha256,
         image_sha256=analysis.image_sha256,
         run_sha256=analysis.run_sha256,
-        analysis_sha256=_digest(analysis),
+        analysis_sha256=analysis_digest(analysis),
         algorithms=algorithms,
         scale=scale,
         check=check,
