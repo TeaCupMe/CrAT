@@ -77,7 +77,25 @@ final class synchronizer {
         $isconflict = isset($message['reason']);
         $route = isset($message['previous_conflict_id']) ? '/conflict-observations' : '/conflicts';
         $path = 'attempts/' . $row->attemptuuid . ($isconflict ? $route : '/acknowledgements');
-        $reply = $client->post($path, $message);
+        try {
+            $reply = $client->post($path, $message);
+        } catch (\UnexpectedValueException $error) {
+            // A teacher can resolve the old conflict while a changed observation is in transit.
+            // Recover only with proof of that exact newer decision. The caller then re-reads
+            // the live assignment and either applies it or reports a fresh conflict.
+            if ($error->getCode() !== 409 || !isset($message['previous_conflict_id'])) {
+                throw $error;
+            }
+            $meta = json_decode($row->payload, true, 32, JSON_THROW_ON_ERROR)['metadata'];
+            $now = $client->get($meta, $row->attemptuuid);
+            if (($now['resolution_id'] ?? null) !== $message['previous_conflict_id'] ||
+                    ($now['grade']['revision'] ?? 0) <= $message['grade']['revision']) {
+                throw $error;
+            }
+            unset($state['pending']);
+            self::store($row, $state);
+            return;
+        }
         $state = delivery::confirmed($row->attemptuuid, $state, $reply);
         self::store($row, $state);
     }

@@ -129,7 +129,10 @@ def lock_grades(db: Connection, ids: tuple[UUID, ...], *, write: bool) -> dict[U
                      AND c.revision=(a.grade->>'revision')::bigint
                    UNION ALL SELECT FROM grade_decisions d WHERE d.attempt_id=a.id
                      AND d.revision=(a.grade->>'revision')::bigint AND d.action='rescale_auto'
-               )) AS manual
+               )) AS manual,
+               EXISTS(SELECT FROM lms_results r WHERE r.attempt_id=a.id
+                      AND r.resolution_id IS NOT NULL AND r.acknowledged_at IS NULL
+                      AND r.revision=(a.grade->>'revision')::bigint) AS awaiting_resolution
         FROM attempts a WHERE a.id=ANY(:ids)
     """),
         params,
@@ -142,7 +145,12 @@ def validate_selection(db: Connection, rows: list[RowMapping]) -> None:
     for row in rows:
         state = states[row["attempt_id"]]
         proposal = staff.PreviewRow.model_validate(row["proposal"])
-        if state["manual"] or state["status"] != "COMPLETED" or not state["grade"]:
+        if (
+            state["manual"]
+            or state["awaiting_resolution"]
+            or state["status"] != "COMPLETED"
+            or not state["grade"]
+        ):
             raise ApiProblem(409, "revision_conflict")
         grade = GradeRevision.model_validate(state["grade"])
         if (

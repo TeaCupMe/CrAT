@@ -2975,15 +2975,104 @@ def test_recalculation(engine: Engine, tmp_path: Path, monkeypatch: pytest.Monke
             db.execute(text("UPDATE lab_members SET roles=ARRAY['teacher']"))
             assert db.scalar(text("SELECT count(*) FROM virtual_runs")) == 2
             assert db.scalar(text("SELECT count(*) FROM confirmed_recalculations")) == 1
+        # 95/110 → 863.64. Rescaling the rounded 86.36 would incorrectly publish 863.60.
+        scale = {"maximum": "1000"}
+        observation = ack | {
+            "reason": "scale_changed",
+            "current_scale": scale,
+            "observed": {"value": "75", "scale": scale},
+        }
+        cid = client.post(public + "/conflicts", json=observation, headers=headers).json()[
+            "conflict_id"
+        ]
+        view = detail + "/grade-conflict"
+        approve = lms + "/resolution-approvals"
+        resolve = detail + "/grade-resolutions"
+        options = client.get(view).json()
+        assert options["automatic_proposal"] == {"value": "863.64", "scale": scale}
+        assert options["approved_action"] is None and options["conflict_id"] == cid
+        decision = {
+            "schema_version": "1.0",
+            "conflict_id": cid,
+            "action": "rescale_auto",
+            "grade": options["automatic_proposal"],
+            "expected_revision": 2,
+        }
+        request = decision | {"attempt_id": ids[1], "access": access}
+        reason = {"reason": "Шкала изменена в Moodle"}
+        assert client.post(resolve, json=decision | reason, headers=auth()).status_code == 403
+        wrong = request | {"grade": {"value": "863.60", "scale": scale}}
+        assert client.post(approve, json=wrong, headers=headers).status_code == 409
+        assert client.post(approve, json=request, headers=headers).is_success
+        assert client.get(view).json()["approved_action"] == "rescale_auto"
+        # A subsequent edit, even before a decision, invalidates the exact old grant.
+        newer = observation | {
+            "previous_conflict_id": cid,
+            "observed": {"value": "74", "scale": scale},
+        }
+        refresh = public + "/conflict-observations"
+        updated = client.post(refresh, json=newer, headers=headers).json()
+        assert client.post(refresh, json=newer, headers=headers).json() == updated
+        fresh = updated["conflict_id"]
+        assert fresh != cid and client.get(view).json()["approved_action"] is None
+        assert client.post(resolve, json=decision | reason, headers=auth()).status_code == 409
+        request["conflict_id"] = fresh
+        decision["conflict_id"] = fresh
+        assert client.post(approve, json=request, headers=headers).is_success
+        key = auth()
+        assert (
+            client.post(
+                resolve, json=decision | reason | {"action": "manual"}, headers=auth()
+            ).status_code
+            == 403
+        )
+        approved = client.post(resolve, json=decision | reason, headers=key)
+        assert approved.json() == options["automatic_proposal"] | {"revision": 3}
+        assert client.post(resolve, json=decision | reason, headers=key).json() == approved.json()
+        assert client.get(view).status_code == 404
+        received = client.get(public, params=address, headers=headers).json()
+        assert received["resolution_id"] == fresh and received["grade"] == approved.json()
+        assert client.get(public + "/report", params=address, headers=headers).json() == visible | {
+            "revision": 3
+        }
+        ack["grade"] = received["grade"]
+        assert client.post(public + "/acknowledgements", json=ack, headers=headers).is_success
+        recalculated = client.post(url, json=single, headers=auth()).json()["id"]
+        work(recalculated)
+        proposal = client.get(url + "/" + recalculated).json()["rows"][0]
+        assert proposal["proposed"] == options["automatic_proposal"]
+        with engine.begin() as db:
+            assert db.scalar(text("SELECT count(*) FROM replaced_grade_conflicts")) == 1
+            assert db.scalar(text("SELECT source_revision FROM grade_decisions")) == 2
         conflict = ack | {
             "reason": "manual_change",
-            "current_scale": original.scale.model_dump(),
-            "observed": {"value": "75", "scale": original.scale.model_dump()},
+            "current_scale": scale,
+            "observed": {"value": "75", "scale": scale},
         }
-        assert client.post(public + "/conflicts", json=conflict, headers=headers).is_success
+        current_conflict = client.post(
+            public + "/conflicts", json=conflict, headers=headers
+        ).json()["conflict_id"]
         manual = client.post(url, json=single, headers=auth()).json()["id"]
         work(manual)
         assert client.get(url + "/" + manual).json()["rows"][0]["excluded"] == "manual_override"
+        observed = conflict["observed"]
+        adoption = decision | {
+            "action": "accept_moodle",
+            "expected_revision": 3,
+            "conflict_id": current_conflict,
+            "grade": observed,
+        }
+        grant = adoption | {"attempt_id": ids[1], "access": access}
+        assert client.post(approve, json=grant, headers=headers).is_success
+        adopted = client.post(resolve, json=adoption | reason, headers=auth()).json()
+        assert adopted == observed | {"revision": 4}
+        assert (
+            client.get(public + "/report", params=address, headers=headers).json()["mode"]
+            == "minimal"
+        )
+        locked = client.post(url, json=single, headers=auth()).json()["id"]
+        work(locked)
+        assert client.get(url + "/" + locked).json()["rows"][0]["excluded"] == "manual_override"
 
 
 def test_staff_attempt_journal(

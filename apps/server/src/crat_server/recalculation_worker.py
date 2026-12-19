@@ -56,7 +56,7 @@ def _preview(db: Connection, op: RowMapping, rubric: Version) -> None:
         result = None
         if state["manual"]:
             excluded = "manual_override"
-        elif not grade or state["status"] != "COMPLETED":
+        elif not grade or state["awaiting_resolution"] or state["status"] != "COMPLETED":
             excluded = "insufficient_data"
         else:
             try:
