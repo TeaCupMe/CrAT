@@ -78,7 +78,9 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
     with engine.begin() as connection:
         upgrade(connection)
         context = MigrationContext.configure(connection)
-        assert context.get_current_heads() == ("0007_firmware_access",)
+        assert context.get_current_heads() == ("0008_moodle",)
+        command.downgrade(migration_config(connection), "0007_firmware_access")
+        assert connection.scalar(text("SELECT to_regclass('lms_results')")) is None
         command.downgrade(migration_config(connection), "0006_lms_keys")
         assert connection.scalar(text("SELECT to_regclass('moodle_firmware_access')")) is None
         command.downgrade(migration_config(connection), "0005_attempts")
@@ -97,7 +99,7 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
         )
         lookup = text("SELECT name FROM laboratories WHERE id=:id")
         upgrade(connection)
-        assert context.get_current_heads() == ("0007_firmware_access",)
+        assert context.get_current_heads() == ("0008_moodle",)
         assert connection.scalar(text("SELECT count(*) FROM attempts")) == 0
         assert connection.scalar(lookup, {"id": lab}) == "Lab S1"
         command.downgrade(migration_config(connection), "0004_access")
