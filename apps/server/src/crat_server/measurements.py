@@ -295,7 +295,10 @@ def fragments(
     results: dict[Address, list[MetricResult]] = defaultdict(list)
     if analysis:
         for metric in analysis.metrics:
-            results[metric.test, metric.iteration, metric.measurement].append(metric)
+            measurement = metric.measurement
+            if metric.algorithm.function == "identity":
+                measurement = measurement.removesuffix(".received")
+            results[metric.test, metric.iteration, measurement].append(metric)
     plans_by_id = {plan.metric.id: plan for plan in plans}
     for address, record in readings.items():
         test, iteration, name = address

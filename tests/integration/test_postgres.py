@@ -2425,6 +2425,29 @@ def test_network_runner_exchange(
                     "course_id": metadata.course_id,
                 }
                 assert client.post("/api/v1/lms/check-catalog", json=access).is_success
+                # A second HTTPS client must obtain its own staff session. The K4 key
+                # does not substitute for current permissions on an assignment.
+                measures = f"/api/v1/staff/attempts/{attempt.id}/measurements"
+                monkeypatch.setattr("crat_server.staff_access.staff_engine", lambda: engine)
+                monkeypatch.setattr(sessions, "staff_engine", lambda: engine)
+                with httpx2.Client(
+                    base_url=origin,
+                    verify=ssl.create_default_context(cafile=str(cert)),
+                    trust_env=False,
+                ) as reader:
+                    sign_in = "/api/v1/staff/session"
+                    token = reader.get(sign_in).json()["csrf_token"]
+                    assert reader.post(
+                        sign_in,
+                        json={"schema_version": "1.0", "username": "u5", "password": "temporary"},
+                        headers={"X-CSRF-Token": token, "Idempotency-Key": str(uuid4())},
+                    ).is_success
+                    historical = reader.get(measures).json()
+                    assert historical["available"], historical
+                    old_fragment = historical["fragments"][0]["id"]
+                    previous_page = measures + "/" + old_fragment
+                    assert reader.get(previous_page).is_success
+                    staff_cookies = reader.cookies
                 actor = Principal("staff", teacher)
                 with engine.begin() as db:
                     preview = recalculations.enqueue(
@@ -2448,6 +2471,17 @@ def test_network_runner_exchange(
                 assert job and job.status == "SUCCEEDED"
                 updated = LmsAttempt.model_validate(client.get(url, params=address).json())
                 assert updated.grade and updated.grade.revision == 2
+                with httpx2.Client(
+                    base_url=origin,
+                    verify=ssl.create_default_context(cafile=str(cert)),
+                    cookies=staff_cookies,
+                    trust_env=False,
+                ) as refreshed:
+                    current = refreshed.get(measures).json()
+                    assert current["available"] and current["run_id"] == historical["run_id"]
+                    assert current["evaluation_id"] == str(row.evaluation_id)
+                    assert refreshed.get(previous_page).status_code == 404
+                    assert refreshed.get(measures + "/" + current["fragments"][0]["id"]).is_success
                 with engine.begin() as db:
                     assert db.scalar(text("SELECT count(*) FROM runner_runs")) == 1
                     assert (
@@ -3694,7 +3728,7 @@ def test_virtual_test_run(engine: Engine, tmp_path: Path, monkeypatch: pytest.Mo
         version = content.publish(draft.item_id, expected_revision=1)
         rubric = content.publish(
             content.create(
-                "rubric", (EXAMPLES / "rubrics/uart_gpio_points.yaml").read_text("utf8")
+                "rubric", (EXAMPLES / "rubrics/uart_gpio_models.yaml").read_text("utf8")
             ).item_id,
             expected_revision=1,
         )
@@ -3912,7 +3946,19 @@ def test_virtual_test_run(engine: Engine, tmp_path: Path, monkeypatch: pytest.Mo
         assert index["available"] and index["test_id"] == index["run_id"] == test_id
         assert index["attempt_id"] is None and index["evaluation_id"] is None
         fragment = next(f for f in index["fragments"] if f["measurement"] == "first_on.trace")
-        assert "switching" in fragment["criteria_ids"]
+        assert "output" in fragment["criteria_ids"]
+        limits = {
+            (limit["criterion_id"], limit["quantity"], limit["max_ns"])
+            for f in index["fragments"]
+            for limit in f["limits"]
+            if limit["criterion_id"]
+        }
+        assert limits == {
+            ("boot_time", "up_to", 10_000_000),
+            ("boot_time", "up_to", 20_000_000),
+            ("on_time", "full_at", 10_000_000),
+            ("on_time", "zero_at", 50_000_000),
+        }
         trace_url = measurement_url + "/" + fragment["id"]
         assert user.get(trace_url).json()["channels"][0]["edges"]
         assert (
