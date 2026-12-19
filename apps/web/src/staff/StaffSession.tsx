@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { createStaffClient } from "./client";
 import { readStaff, type Command, type StaffView } from "./session";
 import { Icon, roles } from "./ui";
+import { canTest } from "./benchControl";
 import { canEditPolicy } from "./reportPolicies";
 import Members from "./Members";
 import { Journal } from "./Journal";
@@ -10,6 +11,7 @@ import { Logo, preferredTheme, themeProps } from "../brand";
 import "./panel.css";
 import "./session.css";
 
+const TestLaunchPanel = lazy(() => import("./TestLaunchPanel"));
 const Assignments = lazy(() => import("./Assignments"));
 const BenchPanel = lazy(() => import("./BenchPanel"));
 const Scenarios = lazy(() => import("./Scenarios"));
@@ -20,6 +22,8 @@ export function StaffSession() {
   const [error, fail] = useState("");
   const [feedback, notify] = useState("");
   const request = useRef<AbortController | null>(null);
+  const [testLab, setTestLab] = useState("");
+  const testing = view?.labs.find((lab) => lab.id === testLab && canTest(lab));
   const [benchLab, setBenchLab] = useState("");
   const benches = view?.labs.find((lab) => lab.id === benchLab && lab.permissions.includes("test_run"));
   const [assignmentLab, setAssignmentLab] = useState("");
@@ -38,6 +42,7 @@ export function StaffSession() {
       request.current = controller;
       setAssignmentLab("");
       setBinding(undefined);
+      setTestLab("");
       setBenchLab("");
       setEditor("");
       setJournal("");
@@ -67,10 +72,10 @@ export function StaffSession() {
     const identity = view.user.id;
     const refresh = async () => {
       const members = view.members;
-      if (!editing && !assignments && !members && !active) return load();
+      if (!editing && !assignments && !members && !active && !testing) return load();
       try {
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
-        if ((members || active) && !editing && !assignments) {
+        if ((members || active || testing) && !editing && !assignments) {
           const current = await readStaff(api, signal, members ? { membersOf: members.lab } : undefined);
           if (!controller.signal.aborted) {
             if (current.user?.id !== identity) return load();
@@ -94,7 +99,7 @@ export function StaffSession() {
       clearTimeout(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [api, editing, assignments, active, load, view]);
+  }, [api, editing, assignments, active, testing, load, view]);
 
   const [theme, setTheme] = useState(preferredTheme);
   return (
@@ -127,6 +132,10 @@ export function StaffSession() {
           </section>
         ) : !view ? (
           <p role="status">Проверяем сеанс…</p>
+        ) : testing ? (
+          <Suspense fallback={<p role="status">Загружаем параметры запуска…</p>}>
+            <TestLaunchPanel key={testing.id} actor={view.user!.id} api={api} lab={testing} exit={() => void load()} />
+          </Suspense>
         ) : assignments ? (
           <Suspense fallback={<p role="status">Загружаем задания…</p>}>
             <Assignments key={assignments.id} actor={view.user!.id} api={api} lab={assignments} exit={() => void load()}
@@ -182,6 +191,9 @@ export function StaffSession() {
                   )}
                   {lab.permissions.includes("test_run") && (
                     <button onClick={() => setBenchLab(lab.id)}><Icon name="chip" />Стенды</button>
+                  )}
+                  {canTest(lab) && (
+                    <button onClick={() => setTestLab(lab.id)}><Icon name="pulse" />Тестовый запуск</button>
                   )}
                   {canEditPolicy(lab) && (
                     <button onClick={() => setAssignmentLab(lab.id)}><Icon name="cap" />Задания Moodle</button>
