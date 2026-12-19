@@ -3,6 +3,7 @@ import { createStaffClient } from "./client";
 import { readStaff, type Command, type StaffView } from "./session";
 import { Icon, roles } from "./ui";
 import { canEditPolicy } from "./reportPolicies";
+import Members from "./Members";
 import { Journal } from "./Journal";
 import { MoodleLink } from "./MoodleLink";
 import { Logo, preferredTheme, themeProps } from "../brand";
@@ -17,6 +18,7 @@ export function StaffSession() {
   const [api] = useState(() => createStaffClient());
   const [view, show] = useState<StaffView>();
   const [error, fail] = useState("");
+  const [feedback, notify] = useState("");
   const request = useRef<AbortController | null>(null);
   const [benchLab, setBenchLab] = useState("");
   const benches = view?.labs.find((lab) => lab.id === benchLab && lab.permissions.includes("test_run"));
@@ -29,7 +31,8 @@ export function StaffSession() {
   const editing = view?.labs.find((lab) => lab.id === editor && lab.permissions.includes("edit_scenarios"));
   const secure = location.protocol === "https:";
   const load = useCallback(
-    async (command?: Command) => {
+    async (command?: Command, message = "") => {
+      notify(message);
       request.current?.abort();
       const controller = new AbortController();
       request.current = controller;
@@ -63,9 +66,18 @@ export function StaffSession() {
     const controller = new AbortController();
     const identity = view.user.id;
     const refresh = async () => {
-      if (!editing && !assignments) return load();
+      const members = view.members;
+      if (!editing && !assignments && !members) return load();
       try {
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+        if (members && !editing && !assignments) {
+          const current = await readStaff(api, signal, { membersOf: members.lab });
+          if (!controller.signal.aborted) {
+            if (current.user?.id !== identity) return load();
+            show(current);
+          }
+          return;
+        }
         const session = await api("getSession", { signal });
         if (controller.signal.aborted) return;
         if (session.user?.id !== identity) return load();
@@ -148,6 +160,7 @@ export function StaffSession() {
                 </button>
               </div>
             </section>
+            {feedback && <p role="status" className="note">{feedback}</p>}
             {view.warning && (
               <p role="alert" className="note">
                 {view.warning}
@@ -193,17 +206,8 @@ export function StaffSession() {
                   )}
                   </div>
                   {view.members?.lab === lab.id && (
-                    <div className="lab-members">
-                      <h3>Участники · {view.members.items.length}</h3>
-                      <ul>
-                        {view.members.items.map((member) => (
-                          <li key={member.staff_id}>
-                            <strong>{member.name}</strong>
-                            <span>{member.roles.map((role) => roles[role]).join(" · ")}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
+                    <Members api={api} lab={lab} actor={view.user!.id} items={view.members.items}
+                      refresh={(message) => void load({ membersOf: lab.id }, message)} />
                   )}
                 </section>
               ))}
