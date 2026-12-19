@@ -275,6 +275,7 @@ class ReportTiming(Contract):
 
 
 class AssignmentReportPolicy(Document):
+    effective_from: AwareDatetime | None
     policy: ReportPolicy
     criteria: tuple[ReportCriterion, ...]
     details: tuple[ReportTiming, ...]
