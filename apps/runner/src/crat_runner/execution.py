@@ -132,6 +132,9 @@ class _Execution:
                 self.reset()
             action = self.block(test.setup, local, "test.setup")
             initial = local.names.copy()
+            setup_handles = (
+                frozenset(local.receivers) | frozenset(local.captures) | frozenset(local.waves)
+            )
             for iteration in range(1, (test.iterations or defaults.iterations) + 1):
                 if action != "continue":
                     break
@@ -146,7 +149,7 @@ class _Execution:
                     action = self.block(test.steps, local, "steps")
                 action = _merge(action, self.block(test.after_each, local, "after_each"))
                 if action == "skip_iteration":
-                    local.cancel()
+                    local.cancel(keep=setup_handles)
                     action = "continue"
             action = _merge(action, self.block(test.teardown, local, "test.teardown"))
             result.status = "completed" if action == "continue" else action
