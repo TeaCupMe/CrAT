@@ -210,13 +210,32 @@ def test_staff_routes() -> None:
         if "/staff/" in path
         for op in methods.values()
     }
-    assert len(ops) == 49
-    for operation, resource in (("getBenchHealth", "BenchHealth"), ("getRunBudget", "RunBudget")):
+    assert len(ops) == 57
+    for operation, resource in (
+        ("getBenchHealth", "BenchHealth"),
+        ("getRunBudget", "RunBudget"),
+        ("getBenchProfile", "BenchProfile"),
+        ("listQueue", "QueuePage"),
+        ("listNotifications", "NotificationPage"),
+        ("listMonitors", "BenchMonitorPage"),
+    ):
         assert ops[operation]["security"] == [{"staff": []}]
         response = ops[operation]["responses"]["200"]["content"]["application/json"]["schema"]
         assert response["$ref"].endswith("/" + resource)
     assert ops["requestExtraRun"]["security"] == [{"staff": [], "csrf": []}]
     assert ops["requestExtraRun"]["x-idempotency"] == "staff-key"
+    for name, status, resource in (
+        ("createMonitor", "200", "BenchMonitor"),
+        ("issueMonitorRegistrationToken", "200", "RegistrationToken"),
+        ("markNotificationRead", "200", "StaffNotification"),
+        ("scheduleMaintenance", "202", "Operation"),
+    ):
+        op = ops[name]
+        assert op["security"] == [{"staff": [], "csrf": []}]
+        expected = "single-use" if name == "issueMonitorRegistrationToken" else "staff-key"
+        assert op["x-idempotency"] == expected
+        response = op["responses"][status]["content"]["application/json"]["schema"]
+        assert response["$ref"].endswith("/" + resource)
     for origin, index_name, page_name in (
         ("attempts", "getAttemptMeasurements", "getMeasurementFragment"),
         ("test-runs", "getTestMeasurements", "getTestMeasurementFragment"),
@@ -336,11 +355,17 @@ def test_runner_headers_and_binary_operations() -> None:
         if "/runner/" in path
         for op in methods.values()
     }
-    assert len(operations) == 13
+    assert len(operations) == 15
+    assert operations["registerMonitor"]["security"] == []
+    heartbeat = operations["reportMonitorHeartbeat"]
+    assert heartbeat["security"] == [{"runner": []}]
+    model = heartbeat["requestBody"]["content"]["application/json"]["schema"]
+    assert model["$ref"].endswith("/MonitorHeartbeat")
     for name, op in operations.items():
         headers = {p["name"] for p in op["parameters"] if p["in"] == "header" and p["required"]}
-        assert (api.PROTOCOL_HEADER in headers) == (name != "registerRunner")
-        if name != "registerRunner":
+        registration = name in {"registerRunner", "registerMonitor"}
+        assert (api.PROTOCOL_HEADER in headers) == (not registration)
+        if not registration:
             protocol = next(p for p in op["parameters"] if p["name"] == api.PROTOCOL_HEADER)
             assert sorted(protocol["schema"]["enum"]) == ["1.0", "1.1"]
         assert (api.LEASE_HEADER in headers) == (
@@ -375,7 +400,7 @@ def test_planned_operations_specify_retry_and_authentication() -> None:
                 continue
             group = url.split("/")[3]
             assert op["x-idempotency"]
-            if op["operationId"] == "registerRunner":
+            if op["operationId"] in {"registerRunner", "registerMonitor"}:
                 assert op["security"] == [] and op["x-idempotency"] == "single-use"
             elif op["operationId"] == "getSession":
                 assert op["security"] == [{}, {"staff": []}]

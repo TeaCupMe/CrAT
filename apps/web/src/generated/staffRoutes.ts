@@ -56,9 +56,21 @@ export const staffRoutes = {
     "method": "POST",
     "path": "/api/v1/staff/benches/{id}/commands"
   },
+  "scheduleMaintenance": {
+    "method": "POST",
+    "path": "/api/v1/staff/benches/{id}/drain"
+  },
   "getBenchHealth": {
     "method": "GET",
     "path": "/api/v1/staff/benches/{id}/health"
+  },
+  "issueMonitorRegistrationToken": {
+    "method": "POST",
+    "path": "/api/v1/staff/benches/{id}/monitor-registration-tokens"
+  },
+  "getBenchProfile": {
+    "method": "GET",
+    "path": "/api/v1/staff/benches/{id}/profile"
   },
   "issueRegistrationToken": {
     "method": "POST",
@@ -135,6 +147,26 @@ export const staffRoutes = {
   "setMemberRoles": {
     "method": "PUT",
     "path": "/api/v1/staff/laboratories/{lab}/members/{id}"
+  },
+  "listMonitors": {
+    "method": "GET",
+    "path": "/api/v1/staff/laboratories/{lab}/monitors"
+  },
+  "createMonitor": {
+    "method": "POST",
+    "path": "/api/v1/staff/laboratories/{lab}/monitors"
+  },
+  "listNotifications": {
+    "method": "GET",
+    "path": "/api/v1/staff/laboratories/{lab}/notifications"
+  },
+  "markNotificationRead": {
+    "method": "POST",
+    "path": "/api/v1/staff/laboratories/{lab}/notifications/{notification}/read"
+  },
+  "listQueue": {
+    "method": "GET",
+    "path": "/api/v1/staff/laboratories/{lab}/queue"
   },
   "launchTest": {
     "method": "POST",
