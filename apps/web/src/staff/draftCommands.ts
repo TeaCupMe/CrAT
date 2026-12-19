@@ -39,7 +39,7 @@ export function draftBody(kind: Schema["ContentKind"], name: string, source: str
   };
 }
 
-type DraftAction = "createContent" | "saveDraft" | "validateDraft" | "publishDraft" | "restoreDraft";
+type DraftAction = "createContent" | "saveDraft" | "validateDraft" | "publishDraft" | "restoreDraft" | "publishMoodleCheck";
 
 // Retain the original command key when the outcome is unknown. Revalidation is
 // a different operation and must not discard a pending publication receipt.

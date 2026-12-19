@@ -70,3 +70,8 @@ export async function assembleCheck(api: StaffClient, cards: Card[], data: FormD
     analysis: functions.map((name) => ({ function: name, version: "1.0.0" })),
   });
 }
+
+export function mayListInMoodle(card: Card, lab: Schema["Laboratory"]) {
+  return card.kind === "check" && card.editable && card.visibility !== "PRIVATE"
+    && lab.roles.includes("teacher") && lab.permissions.includes("publish_checks");
+}

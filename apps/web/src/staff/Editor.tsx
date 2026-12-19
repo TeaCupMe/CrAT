@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { StaffError, type Schema } from "./client";
 import type { createStaffMock } from "./mock";
 import { readPages } from "./session";
+import { mayListInMoodle } from "./materials";
 import { createDraftCommands, normalizeYaml, readDraft, readVersion, readYaml } from "./draftCommands";
 import { Notice, useData, v, type ScreenProps } from "./ui";
 
@@ -44,7 +45,7 @@ type DraftProps = { api: Props["api"]; initial: Draft; lab?: Props["lab"] } & (
   | { demo?: never; back: () => void }
 );
 
-export function DraftEditor({ api, demo, initial, back }: DraftProps) {
+export function DraftEditor({ api, demo, initial, back, lab }: DraftProps) {
   const [draft, setDraft] = useState(initial);
   const [command] = useState(() => createDraftCommands(api));
   const [draftText, setText] = useState(initial.source_yaml);
@@ -63,6 +64,13 @@ export function DraftEditor({ api, demo, initial, back }: DraftProps) {
   const [diagnostics, setDiagnostics] = useState<Schema["Diagnostic"][]>([]);
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState<Schema["PublishedContent"]>();
+  const [listed, setListed] = useState("");
+  const eligible = lab && mayListInMoodle(draft, lab);
+  const { value: linked } = useData(async () => {
+    if (!lab || !eligible) return false;
+    const page = await api("listIntegrations", { path: { lab: lab.id }, signal: AbortSignal.timeout(15000) });
+    return page.items.some((item) => item.linked);
+  }, [lab?.id, eligible]);
   const [visual, setVisual] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -164,6 +172,22 @@ export function DraftEditor({ api, demo, initial, back }: DraftProps) {
     setMessage(
       "Опубликована версия " + published.reference.version + ". Привязка в Moodle не изменилась.",
     );
+  }
+  async function publishMoodle() {
+    if (!eligible || !version || !linked || blocked || dirty) return;
+    try {
+      const result = await command("publishMoodleCheck", { path: { id: version.reference.id } });
+      if (result.item_id !== draft.item_id || result.reference.id !== version.reference.id || result.kind !== "check")
+        throw Error("Каталог подтвердил другую версию. Проверьте запись в Moodle.");
+      setListed(result.reference.id);
+      setMessage("Версия " + result.reference.version + " доступна в каталоге Moodle. Привязка задания не изменилась.");
+    } catch (e) {
+      if (e instanceof StaffError && e.status === 403) {
+        setMessage("Проверьте связь с Moodle и права преподавателя в лаборатории этой проверки.");
+        return;
+      }
+      throw e;
+    }
   }
   async function restore() {
     if (!version || dirty) return;
@@ -395,6 +419,16 @@ export function DraftEditor({ api, demo, initial, back }: DraftProps) {
               <pre className="revision" tabIndex={0}>
                 {version.source_yaml}
               </pre>
+              {eligible && (
+                <div className="note">
+                  <p>Доступ получат преподаватели исходной лаборатории проверки. Назначьте проверку заданию отдельно в Moodle.</p>
+                  {linked ? (
+                    <button disabled={blocked || dirty || listed === version.reference.id} onClick={() => run(publishMoodle)}>
+                      {listed === version.reference.id ? "Добавлено в каталог" : "Показать в каталоге Moodle"}
+                    </button>
+                  ) : <p>Для доступа к каталогу подтвердите связь преподавателя с Moodle.</p>}
+                </div>
+              )}
               <button disabled={blocked || dirty} onClick={() => run(restore)}>
                 Восстановить в черновик
               </button>
