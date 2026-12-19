@@ -24,8 +24,9 @@ from .authorization import Principal
 from .content import Content
 from .database import database
 from .home_exchange import DEMO_LAB
+from .queue_policy import choose_category, priority_limit
 from .rest import ApiProblem, negotiate
-from .runner_protocol import RegistrationGrant, RunProtocol
+from .runner_protocol import RegistrationGrant, RunProtocol, check_ready
 
 TIMING = api.RunnerTiming()
 ACTIVE = "status IN ('ASSIGNED','PREPARING','FLASHING','EXECUTING','UPLOADING')"
@@ -205,28 +206,33 @@ class Capacity:
     """Point-in-time virtual bench counts. Only the claim transaction reserves a bench."""
 
     def __init__(self, db: Connection, labs: set[UUID]):
-        self.pools: dict[UUID, dict[tuple[UUID, str], _Pool]] = {}
+        self.pools: dict[UUID, dict[tuple[UUID, str, frozenset[str]], _Pool]] = {}
         if not labs:
             return
         rows = db.execute(
             text(f"""
-            SELECT b.lab_id,b.profile_id,b.protocol_version,
+            SELECT b.lab_id,b.profile_id,b.protocol_version,b.queue_tags,
                    p.version_number,p.sha256,p.document_jsonb,
                 CASE WHEN NOT b.maintenance AND b.heartbeat_at + :ttl > statement_timestamp()
                 AND NOT EXISTS (
                     SELECT 1 FROM bench_operations WHERE bench_id=b.bench_id
-                    AND status IN ('PENDING','RUNNING')
+                    AND status IN ('PENDING','RUNNING') AND NOT (action='self_test'
+                    AND status='PENDING' AND b.priority_streak>=:quota)
                 ) AND NOT EXISTS (
                     SELECT 1 FROM runner_runs WHERE bench_id=b.bench_id AND {ACTIVE}
                 ) THEN b.heartbeat END AS health
             FROM runner_benches b JOIN published_versions p ON p.id=b.profile_id
             WHERE b.lab_id=ANY(CAST(:labs AS uuid[])) AND b.token_digest IS NOT NULL
         """),
-            {"labs": list(labs), "ttl": timedelta(seconds=TIMING.offline_seconds)},
+            {
+                "quota": priority_limit(),
+                "labs": list(labs),
+                "ttl": timedelta(seconds=TIMING.offline_seconds),
+            },
         )
         for row in rows:
             profiles = self.pools.setdefault(row.lab_id, {})
-            key = (row.profile_id, row.protocol_version)
+            key = (row.profile_id, row.protocol_version, frozenset(row.queue_tags))
             if key not in profiles:
                 profiles[key] = _Pool(HardwareProfile.model_validate(row.document_jsonb))
             pool = profiles[key]
@@ -241,10 +247,17 @@ class Capacity:
                         pool.ready.append(channels)
 
     def counts(
-        self, lab: UUID, requirements: HardwareRequirements, *, phase_journal: bool = False
+        self,
+        lab: UUID,
+        requirements: HardwareRequirements,
+        *,
+        phase_journal: bool = False,
+        required_tags: frozenset[str] = frozenset(),
     ) -> tuple[int, int]:
         compatible = available = 0
-        for (_, protocol), pool in self.pools.get(lab, {}).items():
+        for (_, protocol, tags), pool in self.pools.get(lab, {}).items():
+            if not required_tags <= tags:
+                continue
             if phase_journal and protocol != "1.1":
                 continue
             try:
@@ -300,7 +313,7 @@ class Runner:
         # subsequent diagnosis and continue blocking claims until it arrives.
         operation = self.db.execute(
             text("""
-            SELECT id,status FROM bench_operations WHERE bench_id=:bench
+            SELECT id,status,action FROM bench_operations WHERE bench_id=:bench
             AND status IN ('PENDING','RUNNING')
         """),
             {"bench": self.bench["bench_id"]},
@@ -308,6 +321,44 @@ class Runner:
         if not operation:
             return "CONTINUE"
         if operation.status == "PENDING":
+            if self.db.scalar(
+                text(f"""
+                    SELECT 1 FROM runner_runs WHERE bench_id=:bench AND {ACTIVE}
+                """),
+                {"bench": self.bench["bench_id"]},
+            ):
+                return "CONTINUE"
+            if operation.action == "self_test" and body.state == "READY":
+                available = tuple(i.instrument for i in body.instruments if i.status == "AVAILABLE")
+                request = api.Claim(
+                    schema_version="1.0", request_id=uuid4(), available_instruments=available
+                )
+                student = select_attempt(
+                    self.db,
+                    self.bench["lab_id"],
+                    self.profile,
+                    body,
+                    request,
+                    virtual_queue=True,
+                    protocol_version=self.bench["protocol_version"],
+                    bench_id=self.bench["bench_id"],
+                    tags=frozenset(self.bench["queue_tags"]),
+                )
+                if (
+                    student
+                    and choose_category(
+                        {"DIAGNOSTIC", "STUDENT"}, self.bench["priority_streak"], priority_limit()
+                    )
+                    == "STUDENT"
+                ):
+                    return "CONTINUE"
+                self.db.execute(
+                    text("""
+                    UPDATE runner_benches SET priority_streak=
+                    CASE WHEN :student THEN priority_streak+1 ELSE 0 END WHERE bench_id=:bench
+                """),
+                    {"bench": self.bench["bench_id"], "student": student is not None},
+                )
             status = "RUNNING"
         elif body.state == "READY" and body.self_test == "PASSED":
             status = "SUCCEEDED"
@@ -343,7 +394,53 @@ class Runner:
             action=self._action(body),
         )
 
-    def claim(self, body: api.Claim) -> api.Assignment | None:
+    def announce(self, body: api.Claim) -> int | None:
+        """Make a real outstanding POST visible before serializing lab-wide dispatch."""
+        params = {
+            "runner": self.id,
+            "bench": self.bench["bench_id"],
+            "request": body.request_id,
+            "body": body.model_dump_json(),
+            "heartbeat": self.bench["heartbeat_at"],
+        }
+        if self.db.scalar(
+            text("""
+            SELECT 1 FROM runner_claims WHERE runner_id=:runner AND request_id=:request
+        """),
+            params,
+        ):
+            return None
+        if not self.bench["heartbeat"]:
+            raise ApiProblem(409, "bench_not_ready")
+        check_ready(api.Heartbeat.model_validate(self.bench["heartbeat"]), self.profile, body)
+        self.db.execute(
+            text("""
+            DELETE FROM runner_waiters WHERE bench_id=:bench AND
+              (expires_at<=clock_timestamp() OR runner_id<>:runner OR heartbeat_at<>:heartbeat)
+        """),
+            params,
+        )
+        self.db.execute(
+            text("""
+            INSERT INTO runner_waiters(bench_id,runner_id,request_id,request,heartbeat_at)
+            VALUES(:bench,:runner,:request,CAST(:body AS jsonb),:heartbeat)
+            ON CONFLICT(bench_id) DO NOTHING
+        """),
+            params,
+        )
+        waiting = self.db.execute(
+            text("""
+            SELECT request_id,request,ticket FROM runner_waiters WHERE bench_id=:bench
+        """),
+            params,
+        ).one()
+        if waiting.request_id != body.request_id:
+            raise ApiProblem(409, "bench_busy")
+        if api.Claim.model_validate(waiting.request) != body:
+            raise ApiProblem(409, "request_conflict")
+        return waiting.ticket
+
+    def claim(self, body: api.Claim, *, ticket: int | None = None) -> api.Assignment | None:
         params = {"runner": self.id, "request": body.request_id, "bench": self.bench["bench_id"]}
         previous = (
             self.db.execute(
@@ -362,6 +459,21 @@ class Runner:
                 return None
             existing = self.load(previous["run_id"])
             return existing.replay_claim(now(self.db), body)
+        if ticket is not None:
+            self.db.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:lab,0))"),
+                {"lab": "allocation:" + str(self.bench["lab_id"])},
+            )
+            if not self.db.scalar(
+                text("""
+                SELECT 1 FROM runner_waiters w JOIN runner_benches b
+                USING(bench_id,runner_id,heartbeat_at)
+                WHERE w.ticket=:ticket AND w.runner_id=:runner AND w.request_id=:request
+                AND w.expires_at>clock_timestamp()
+            """),
+                params | {"ticket": ticket},
+            ):
+                raise ApiProblem(409, "bench_not_ready")
         if self.db.scalar(
             text(f"""
             SELECT 1 FROM runner_runs WHERE bench_id=:bench AND {ACTIVE}
@@ -369,7 +481,13 @@ class Runner:
             params,
         ):
             raise ApiProblem(409, "bench_busy")
-        if self.bench["maintenance"] or diagnostic(self.db, self.bench["bench_id"]):
+        if self.bench["maintenance"] or self.db.scalar(
+            text("""
+            SELECT 1 FROM bench_operations WHERE bench_id=:bench AND status IN ('PENDING','RUNNING')
+            AND NOT (status='PENDING' AND action='self_test' AND :streak>=:quota)
+        """),
+            params | {"streak": self.bench["priority_streak"], "quota": priority_limit()},
+        ):
             raise ApiProblem(409, "bench_not_ready")
         if not self.bench["heartbeat"] or (
             self.bench["heartbeat_at"] + timedelta(seconds=TIMING.offline_seconds) <= now(self.db)
@@ -384,9 +502,15 @@ class Runner:
             body,
             virtual_queue=True,
             protocol_version=self.bench["protocol_version"],
+            bench_id=self.bench["bench_id"],
+            tags=frozenset(self.bench["queue_tags"]),
+            ticket=ticket,
         )
         assignment = None
         if candidate:
+            self.db.execute(
+                text("UPDATE runner_benches SET priority_streak=0 WHERE bench_id=:bench"), params
+            )
             run_id = uuid4()
             check = Content(self.db).check_version(candidate.submission.check_version_id)
             number = self.db.execute(
@@ -396,6 +520,11 @@ class Runner:
                 {"id": candidate.id},
             ).scalar_one()
             stamp = now(self.db)
+            if ticket is not None and not self.db.scalar(
+                text("SELECT 1 FROM runner_waiters WHERE ticket=:ticket AND expires_at>:now"),
+                {"ticket": ticket, "now": stamp},
+            ):
+                raise ApiProblem(409, "bench_not_ready")
             assignment = api.Assignment(
                 schema_version="1.0",
                 request_id=body.request_id,
