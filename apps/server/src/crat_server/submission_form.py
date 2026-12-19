@@ -1,10 +1,11 @@
-"""Bounded multipart reader for a raw DUT image and Moodle metadata."""
+"""Bounded multipart reader for a raw DUT image and K4 or K5 metadata."""
 
 from fastapi import Request
 from pydantic import ValidationError
 from python_multipart.exceptions import FormParserError
 from python_multipart.multipart import MultipartParser, parse_options_header
 
+from crat_contracts.common import Document
 from crat_contracts.moodle import MoodleSubmission
 from crat_scenario.image import MAX_FIRMWARE_BYTES
 
@@ -66,7 +67,7 @@ class _Parts:
         self.complete = True
 
 
-async def read_submission(request: Request) -> tuple[MoodleSubmission, bytes]:
+async def read_form[T: Document](request: Request, model: type[T]) -> tuple[T, bytes]:
     if len(request.headers.getlist("content-type")) != 1 or "content-encoding" in request.headers:
         raise ApiProblem(415, "unsupported_media_type")
     mime, params = parse_options_header(request.headers["content-type"])
@@ -109,9 +110,14 @@ async def read_submission(request: Request) -> tuple[MoodleSubmission, bytes]:
     if not parts.complete or parts.parts.keys() != LIMITS.keys():
         raise ApiProblem(400, "bad_request")
     try:
-        metadata = MoodleSubmission.model_validate_json(parts.parts[b"metadata"])
+        metadata = model.model_validate_json(parts.parts[b"metadata"])
     except ValidationError:
         raise ApiProblem(422, "validation_error") from None
+    return metadata, bytes(parts.parts[b"firmware"])
+
+
+async def read_submission(request: Request) -> tuple[MoodleSubmission, bytes]:
+    metadata, image = await read_form(request, MoodleSubmission)
     # PostgreSQL text and jsonb cannot contain U+0000. Keep the B-tree key bounded.
     for item in (
         metadata.course_id,
@@ -121,4 +127,4 @@ async def read_submission(request: Request) -> tuple[MoodleSubmission, bytes]:
     ):
         if "\x00" in item or len(item.encode()) > 512:
             raise ApiProblem(422, "validation_error")
-    return metadata, bytes(parts.parts[b"firmware"])
+    return metadata, image
