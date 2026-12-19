@@ -108,7 +108,7 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
         )
         lookup = text("SELECT name FROM laboratories WHERE id=:id")
         upgrade(connection)
-        assert context.get_current_heads() == ("0011_runner_results",)
+        assert context.get_current_heads() == ("0012_evaluations",)
         assert connection.scalar(text("SELECT count(*) FROM attempts")) == 0
         assert connection.scalar(lookup, {"id": lab}) == "Lab S1"
         command.downgrade(migration_config(connection), "0004_access")
@@ -2043,3 +2043,119 @@ def test_live_runner(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyP
         with engine.begin() as db:
             runner_store.revoke(db, assignment.run.bench_id)
         assert client.get(run, headers=auth).status_code == 401
+
+
+def test_staff_attempt_journal(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from crat_contracts.staff import Login
+    from crat_scenario.hardware import validate_profile
+    from crat_server import lms_catalog, lms_http, lms_keys, sessions, staff_access
+    from crat_server.demo_worker import DEMO_LAB_ID, process_one, samples
+    from crat_server.main import app
+
+    for module in (sessions, lms_http, staff_access):
+        monkeypatch.setattr(module, "staff_engine", lambda: engine)
+    instance, foreign = uuid4(), uuid4()
+    lab = DEMO_LAB_ID
+    login = Login(schema_version="1.0", username="teacher", password="test-only")
+    with engine.begin() as db:
+        secret = lms_keys.issue(db, instance)
+        teacher = sessions.create_user(db, login, "Teacher")
+        db.execute(text("INSERT INTO laboratories(id,name) VALUES(:id,'demo')"), {"id": lab})
+        db.execute(
+            text("""INSERT INTO lab_members(lab_id,staff_id,roles)
+          VALUES (:lab,:teacher,ARRAY['teacher'])"""),
+            {"lab": lab, "teacher": teacher},
+        )
+        code = lms_catalog.issue_code(db, instance, teacher)
+
+    _, deliveries = _deliveries(engine, instance, lab=lab)
+    _, others = _deliveries(engine, foreign, lab=lab)
+    original, _ = deliveries[0]
+    files = LocalFiles(tmp_path)
+    attempts = Attempts(engine, files)
+    hidden = attempts.submit(foreign, *others[0])
+    profile = read_document(EXAMPLES / "profiles/bluepill_basic.yaml", HardwareProfile)
+    ids: list[str] = []
+    for number, image in enumerate(samples(validate_profile(profile)).values()):
+        file = original.firmware.model_copy(
+            update={
+                "sha256": hashlib.sha256(image).hexdigest(),
+                "size_bytes": len(image),
+                "object_id": uuid4(),
+            }
+        )
+        item = original.model_copy(
+            update={"external_attempt_id": str(number), "attempt_number": number, "firmware": file}
+        )
+        saved = attempts.submit(instance, item, image)
+        result = process_one(engine, files, profile, instance, lab)
+        assert result and result["status"] == "COMPLETED"
+        ids.append(str(saved.id))
+
+    prefix = "/api/v1/staff"
+    path = f"{prefix}/laboratories/{lab}/attempts"
+    detail = f"{prefix}/attempts/{ids[1]}"
+    with TestClient(app, base_url="https://testserver") as client:
+        assert client.get(path).status_code == 401
+        csrf = client.get(prefix + "/session").json()["csrf_token"]
+        signed = client.post(
+            prefix + "/session",
+            json=login.model_dump(),
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": str(uuid4())},
+        )
+        assert signed.status_code == 200
+        assert client.get(path).json()["items"] == []
+        assert client.get(detail).status_code == 404
+        headers = {"Authorization": "Bearer " + secret}
+        linked = client.post(
+            "/api/v1/lms/teacher-links",
+            headers=headers,
+            json={"schema_version": "1.0", "teacher_id": "42", "code": code},
+        )
+        assert linked.status_code == 200
+        access = {
+            "schema_version": "1.0",
+            "teacher_id": "42",
+            "link_id": linked.json()["id"],
+            "assignment_id": original.assignment_id,
+            "course_id": original.course_id,
+        }
+        assert (
+            client.post("/api/v1/lms/check-catalog", json=access, headers=headers).status_code
+            == 200
+        )
+        for suffix in ("", "/report"):
+            assert client.get(f"{prefix}/attempts/{hidden.id}" + suffix).status_code == 404
+        first = client.get(path, params={"limit": 1}).json()
+        assert len(first["items"]) == 1 and first["next_cursor"]
+        after = {"cursor": first["next_cursor"]}
+        assert client.get(path, params=after | {"search": "42"}).status_code == 400
+        second = client.get(path, params=after).json()
+        assert {i["id"] for i in first["items"] + second["items"]} == set(ids)
+        filtered = {
+            "assignment_id": str(original.binding_id),
+            "status": "COMPLETED",
+            "search": original.student_id,
+        }
+        assert len(client.get(path, params=filtered).json()["items"]) == 2
+        assert not client.get(path, params={"search": "%"}).json()["items"]
+        data = client.get(detail).json()
+        assert data["attempt"]["id"] == ids[1] and data["grades"][0]["value"] == "85.00"
+        report = client.get(detail + "/report")
+        assert report.headers["Cache-Control"] == "no-store"
+        assert report.json()["delivery"] == "pending" and report.json()["criteria"]
+        with engine.begin() as db:
+            db.execute(text("UPDATE lab_members SET roles=ARRAY['admin']"))
+        assert client.get(path).status_code == 403
+        assert client.get(detail).status_code == 403
+        with engine.begin() as db:
+            db.execute(text("UPDATE lab_members SET roles=ARRAY['teacher']"))
+            db.execute(
+                text("UPDATE moodle_firmware_access SET checked_at=now()-interval '5 minutes'")
+            )
+        assert client.get(path).json()["items"] == []
+        assert client.get(detail + "/report").status_code == 404
