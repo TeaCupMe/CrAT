@@ -55,3 +55,36 @@
     span { display: none; }
   }
 }
+
+.panel .staff-session .journal {
+  margin-top: 20px;
+  form {
+    margin: 16px 0;
+    max-width: none;
+    input { flex: 1 1 210px; }
+    button[type="submit"] { margin: 0; width: auto; }
+  }
+  article {
+    border-top: 1px solid var(--line);
+    padding: 10px 0;
+  }
+  .journal-row {
+    width: 100%;
+    justify-content: start;
+    display: grid;
+    text-align: left;
+    grid-template-columns: 1fr auto minmax(86px, auto) auto;
+    border-color: transparent;
+    &[aria-expanded="true"] { background: var(--bg); }
+    @media (max-width: 620px) {
+      grid-template-columns: 1fr auto auto;
+      > span:first-child { grid-column: 1 / -1; }
+    }
+  }
+  .journal-detail { padding: 0 12px 12px; }
+  .criterion {
+    padding: 8px 0;
+    border-top: 1px solid var(--line);
+    strong { text-align: right; }
+  }
+}

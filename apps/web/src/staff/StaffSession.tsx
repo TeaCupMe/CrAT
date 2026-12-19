@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createStaffClient } from "./client";
 import { readStaff, type Command, type StaffView } from "./session";
 import { Icon, roles } from "./ui";
+import { Journal } from "./Journal";
 import { MoodleLink } from "./MoodleLink";
 import { Logo, preferredTheme, themeProps } from "../brand";
 import "./panel.css";
@@ -12,12 +13,15 @@ export function StaffSession() {
   const [view, show] = useState<StaffView>();
   const [error, fail] = useState("");
   const request = useRef<AbortController | null>(null);
+  const [journal, setJournal] = useState("");
+  const active = view?.labs.find((lab) => lab.id === journal && lab.permissions.includes("read_attempts"));
   const secure = location.protocol === "https:";
   const load = useCallback(
     async (command?: Command) => {
       request.current?.abort();
       const controller = new AbortController();
       request.current = controller;
+      setJournal("");
       show(undefined);
       fail("");
       try {
@@ -99,6 +103,11 @@ export function StaffSession() {
                   {lab.id === view.labs.find((item) => item.roles.includes("teacher"))?.id && (
                     <MoodleLink api={api} lab={lab.id} />
                   )}
+                  {lab.permissions.includes("read_attempts") && (
+                    <button aria-expanded={active?.id === lab.id} onClick={() => setJournal(active?.id === lab.id ? "" : lab.id)}>
+                      <Icon name="list" />{active?.id === lab.id ? "Скрыть журнал" : "Журнал сдач"}
+                    </button>
+                  )}
                   {lab.permissions.includes("manage_members") && (
                     <button
                       aria-expanded={view.members?.lab === lab.id}
@@ -125,6 +134,7 @@ export function StaffSession() {
                 </section>
               ))}
             </div>
+            {active && <Journal api={api} lab={active} key={active.id} />}
             {!view.labs.length && !view.warning && (
               <p>Нет доступных лабораторий. Обратитесь к администратору.</p>
             )}
