@@ -196,6 +196,7 @@ class VirtualGpio(VirtualInstrument):
         self._observe = observe
         self._drive = drive
         self._driven: set[str] = set()
+        self._epochs: Counter[str] = Counter()
         self.active: dict[str, EdgeCapture] = {}
         self._event_count = 0
         dut.listeners.append(self._on_change)
@@ -230,13 +231,22 @@ class VirtualGpio(VirtualInstrument):
         self._driven.add(pin)
         if not timed and self.dut.model.firmware == Firmware.SIGNALS and pin == "PA0":
             # Model the write taking effect on the wire after the call has returned.
-            self.clock.schedule(self.clock.now_ns + 200_000, lambda: self.dut.drive(pin, value))
+            epoch = self._epochs[pin]
+
+            def delayed_write() -> None:
+                if self._epochs[pin] == epoch:
+                    self.dut.drive(pin, value)
+
+            self.clock.schedule(self.clock.now_ns + 200_000, delayed_write, external=True)
         else:
+            # A generator supersedes pending software writes on the same wire.
+            self._epochs[pin] += 1
             self.dut.drive(pin, value)
 
     def release(self, channel: str) -> None:
         self.check_operation("release")
         pin = self._pin(channel, "digital_output")
+        self._epochs[pin] += 1
         self.dut.drive(pin, None)
         self._driven.discard(pin)
 
@@ -274,6 +284,7 @@ class VirtualGpio(VirtualInstrument):
 
     def _release_all(self) -> None:
         for pin in self._driven:
+            self._epochs[pin] += 1
             self.dut.drive(pin, None)
         self._driven.clear()
 

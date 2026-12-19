@@ -1,4 +1,4 @@
-"""Operations for the UART/GPIO subset of the scenario DSL."""
+"""Instrument operations for the scenario DSL."""
 
 import operator
 from dataclasses import dataclass, field
@@ -103,16 +103,13 @@ class Scope:
             raise ValueError(f"Недоступно событие {point.after}")
         return anchor + ns(self.resolve(point.offset))
 
-    def cancel(self) -> None:
-        for _, receiver in self.receivers.values():
-            receiver.cancel()
-        for _, capture in self.captures.values():
-            capture.cancel()
-        for wave in self.waves.values():
-            wave.cancel()
-        self.waves.clear()
-        self.receivers.clear()
-        self.captures.clear()
+    def cancel(self, keep: frozenset[str] = frozenset()) -> None:
+        for handle in self.receivers.keys() - keep:
+            self.receivers.pop(handle)[1].cancel()
+        for handle in self.captures.keys() - keep:
+            self.captures.pop(handle)[1].cancel()
+        for handle in self.waves.keys() - keep:
+            self.waves.pop(handle).cancel()
 
 
 class Operations:
@@ -239,6 +236,8 @@ class Operations:
                 ns(scope.resolve(pwm.tolerance)),
             )
         elif isinstance(step, dsl.PwmStopStep):
+            if step.args.handle not in scope.waves:
+                raise ValueError(f"Не запущен ШИМ {step.args.handle}")
             wave = scope.waves[step.args.handle]
             wave.stop()
             del scope.waves[step.args.handle]

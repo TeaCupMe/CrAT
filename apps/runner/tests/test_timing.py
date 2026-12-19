@@ -73,6 +73,11 @@ def test_timing_is_opt_in_and_requires_actual_virtual_routes() -> None:
     with pytest.raises(HardwareError):
         VirtualBench(blue, lab.requirements, virtual_timing=True)
     with pytest.raises(HardwareError):
+        run(
+            case("input_response")
+            + "\nrequirements: [{capability: logic_capture, pins: [PA5], min_channels: 6}]"
+        )
+    with pytest.raises(HardwareError):
         run(case("input_response").replace("1MHz", "5MHz"))
     with pytest.raises(HardwareError):
         run(case("input_response").replace("PA0, PA5", "PA0, PA1"))
@@ -178,3 +183,49 @@ def test_cli_can_capture_multiple_channels(capsys: pytest.CaptureFixture[str]) -
     )
     assert capture["sample_count"] == 1000 and capture["channels"] == ["PA0", "PA5"]
     assert bytes.fromhex(capture["data_hex"])[325] == 3
+
+
+def test_skip_cancels_iteration_capture_but_keeps_setup_pwm_across_reset() -> None:
+    source = (
+        WAVES.split("    steps:")[0]
+        + """
+    iterations: 2
+    reset: before_iteration
+    setup:
+      - pwm.start: {pin: PA0, frequency: 1kHz, duty_cycle: 50%, tolerance: 0ns, handle: timer}
+    steps:
+      - gpio.capture.start: {pins: [PA4], sample_rate: 1MHz, handle: cap}
+      - delay: {duration: 1ms}
+      - gpio.capture.stop: {handle: cap, save_as: complete}
+      - gpio.capture.start: {pins: [PA4], handle: pending}
+      - skip_iteration: {reason: stop}
+      - gpio.capture.stop: {handle: pending, save_as: skipped}
+    teardown:
+      - pwm.stop: {handle: timer}
+"""
+    )
+    result = run(source, simulation=Simulation(firmware=Firmware.SELFTEST))
+    assert result.status == "completed" and result.resets == 2
+    for number in (1, 2):
+        trace = result.observation("test", number, "complete")
+        assert isinstance(trace, Samples)
+        assert trace.data == bytes([1]) * 500 + bytes(500)
+    assert result.steps[-1].operation == "pwm.stop"
+
+
+def test_pending_software_write_does_not_reassert_line_after_pwm_stop() -> None:
+    source = (
+        WAVES.split("    steps:")[0]
+        + """
+    steps:
+      - gpio.capture.start: {pins: [PA0], sample_rate: 1MHz, handle: cap}
+      - gpio.write: {pin: PA0, value: true}
+      - pwm.start: {pin: PA0, frequency: 1kHz, duty_cycle: 50%, tolerance: 0ns, handle: pwm}
+      - delay: {duration: 20us}
+      - pwm.stop: {handle: pwm}
+      - delay: {duration: 300us}
+      - gpio.capture.stop: {handle: cap, save_as: trace}
+"""
+    )
+    trace = run(source).observation("test", 1, "trace")
+    assert isinstance(trace, Samples) and trace.data == bytes([1]) * 20 + bytes(300)
