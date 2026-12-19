@@ -115,6 +115,28 @@ class Heartbeat(Document):
         return self
 
 
+class MonitorInstrument(Contract):
+    instrument: Text
+    driver: Literal["jlink", "usb_uart", "rpi_gpio"]
+    presence: Literal["DETECTED", "MISSING", "AMBIGUOUS", "INACCESSIBLE", "UNKNOWN"]
+
+
+class MonitorHeartbeat(Document):
+    runner_version: Text
+    supported_schemas: Versions
+    supported_protocols: Versions
+    profile: VersionRef
+    state: Literal["INITIALIZING"]
+    self_test: Literal["PENDING"]
+    instruments: tuple[MonitorInstrument, ...]
+
+    @model_validator(mode="after")
+    def unique_instruments(self) -> Self:
+        if len({i.instrument for i in self.instruments}) != len(self.instruments):
+            raise ValueError("Duplicate instrument")
+        return self
+
+
 class HeartbeatAck(Document):
     profile: VersionRef
     protocol_version: Version
