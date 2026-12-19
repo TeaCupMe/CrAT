@@ -210,7 +210,13 @@ def test_staff_routes() -> None:
         if "/staff/" in path
         for op in methods.values()
     }
-    assert len(ops) == 47
+    assert len(ops) == 49
+    for operation, resource in (("getBenchHealth", "BenchHealth"), ("getRunBudget", "RunBudget")):
+        assert ops[operation]["security"] == [{"staff": []}]
+        response = ops[operation]["responses"]["200"]["content"]["application/json"]["schema"]
+        assert response["$ref"].endswith("/" + resource)
+    assert ops["requestExtraRun"]["security"] == [{"staff": [], "csrf": []}]
+    assert ops["requestExtraRun"]["x-idempotency"] == "staff-key"
     for origin, index_name, page_name in (
         ("attempts", "getAttemptMeasurements", "getMeasurementFragment"),
         ("test-runs", "getTestMeasurements", "getTestMeasurementFragment"),

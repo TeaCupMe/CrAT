@@ -44,6 +44,10 @@ export const staffRoutes = {
     "method": "GET",
     "path": "/api/v1/staff/attempts/{id}/report"
   },
+  "getRunBudget": {
+    "method": "GET",
+    "path": "/api/v1/staff/attempts/{id}/run-budget"
+  },
   "updateBench": {
     "method": "PUT",
     "path": "/api/v1/staff/benches/{id}"
@@ -51,6 +55,10 @@ export const staffRoutes = {
   "commandBench": {
     "method": "POST",
     "path": "/api/v1/staff/benches/{id}/commands"
+  },
+  "getBenchHealth": {
+    "method": "GET",
+    "path": "/api/v1/staff/benches/{id}/health"
   },
   "issueRegistrationToken": {
     "method": "POST",

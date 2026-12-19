@@ -1114,6 +1114,65 @@
         "title": "BenchConfig",
         "type": "object"
       },
+      "BenchHealth": {
+        "additionalProperties": false,
+        "properties": {
+          "bench_id": {
+            "format": "uuid",
+            "title": "Bench Id",
+            "type": "string"
+          },
+          "failure_limit": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "title": "Failure Limit",
+            "type": "integer"
+          },
+          "failures": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Failures",
+            "type": "integer"
+          },
+          "instruments": {
+            "items": {
+              "$ref": "#/components/schemas/InstrumentCounter"
+            },
+            "title": "Instruments",
+            "type": "array"
+          },
+          "last_failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailureRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quarantined": {
+            "title": "Quarantined",
+            "type": "boolean"
+          },
+          "schema_version": {
+            "const": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema_version",
+          "bench_id",
+          "failure_limit",
+          "failures",
+          "quarantined",
+          "last_failure",
+          "instruments"
+        ],
+        "title": "BenchHealth",
+        "type": "object"
+      },
       "BenchPage": {
         "additionalProperties": false,
         "properties": {
@@ -3201,6 +3260,27 @@
         "title": "ExtraRequirement",
         "type": "object"
       },
+      "FailureRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "code": {
+            "pattern": "\\S",
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "at"
+        ],
+        "title": "FailureRecord",
+        "type": "object"
+      },
       "FieldIssue": {
         "additionalProperties": false,
         "properties": {
@@ -4035,6 +4115,44 @@
           "can_create_laboratory"
         ],
         "title": "Identity",
+        "type": "object"
+      },
+      "InstrumentCounter": {
+        "additionalProperties": false,
+        "properties": {
+          "failures": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Failures",
+            "type": "integer"
+          },
+          "instrument": {
+            "pattern": "\\S",
+            "title": "Instrument",
+            "type": "string"
+          },
+          "last_failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailureRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quarantined": {
+            "title": "Quarantined",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "failures",
+          "quarantined",
+          "last_failure",
+          "instrument"
+        ],
+        "title": "InstrumentCounter",
         "type": "object"
       },
       "InstrumentHealth": {
@@ -8329,6 +8447,101 @@
           "assigned_at"
         ],
         "title": "Run",
+        "type": "object"
+      },
+      "RunBudget": {
+        "additionalProperties": false,
+        "properties": {
+          "assignment_limit": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "title": "Assignment Limit",
+            "type": "integer"
+          },
+          "assignment_losses": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Assignment Losses",
+            "type": "integer"
+          },
+          "attempt_id": {
+            "format": "uuid",
+            "title": "Attempt Id",
+            "type": "string"
+          },
+          "automatic_limit": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "title": "Automatic Limit",
+            "type": "integer"
+          },
+          "can_request_extra": {
+            "title": "Can Request Extra",
+            "type": "boolean"
+          },
+          "extra_assignment_losses": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extra Assignment Losses"
+          },
+          "extra_consumed": {
+            "title": "Extra Consumed",
+            "type": "boolean"
+          },
+          "extra_granted": {
+            "title": "Extra Granted",
+            "type": "boolean"
+          },
+          "flash_count": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Flash Count",
+            "type": "integer"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "already_granted",
+                  "invalid_status",
+                  "not_virtual"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
+          },
+          "schema_version": {
+            "const": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema_version",
+          "attempt_id",
+          "flash_count",
+          "automatic_limit",
+          "assignment_losses",
+          "assignment_limit",
+          "extra_granted",
+          "extra_consumed",
+          "extra_assignment_losses",
+          "can_request_extra",
+          "reason_code"
+        ],
+        "title": "RunBudget",
         "type": "object"
       },
       "RunFailure": {
@@ -14528,7 +14741,6 @@
           "staff"
         ],
         "x-idempotency": "staff-key",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
@@ -15439,6 +15651,118 @@
         }
       }
     },
+    "/api/v1/staff/attempts/{id}/run-budget": {
+      "get": {
+        "operationId": "getRunBudget",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunBudget"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request failed",
+            "headers": {
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          }
+        ],
+        "tags": [
+          "staff"
+        ],
+        "x-idempotency": "safe",
+        "x-staff-errors": {
+          "forbidden": 403,
+          "not_found": 404
+        }
+      }
+    },
     "/api/v1/staff/benches/{id}": {
       "put": {
         "operationId": "updateBench",
@@ -15724,6 +16048,118 @@
           "idempotency_conflict": 409,
           "not_found": 404,
           "revision_conflict": 409
+        }
+      }
+    },
+    "/api/v1/staff/benches/{id}/health": {
+      "get": {
+        "operationId": "getBenchHealth",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BenchHealth"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request failed",
+            "headers": {
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          }
+        ],
+        "tags": [
+          "staff"
+        ],
+        "x-idempotency": "safe",
+        "x-staff-errors": {
+          "forbidden": 403,
+          "not_found": 404
         }
       }
     },
