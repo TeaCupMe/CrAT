@@ -31,6 +31,14 @@ echo 'OK CrAT Web + media'
 get "$web" "$webport"/api/v1/system/health | grep -q '"status":"ok"'
 get "$web" "$webport"/api/v1/staff/session | grep -q '"csrf_token"'
 echo 'OK CrAT API + database'
+active=$(docker compose ps --services --status running)
+for service in worker scheduler cron; do
+    if ! printf '%s\n' "$active" | grep -qx "$service"; then
+        echo "Missing running service: $service" >&2
+        exit 1
+    fi
+done
+echo 'OK Worker + Scheduler + Moodle cron running'
 # Exercise the same publish/read path as the HTTP API with an isolated test file.
 api=$(docker compose ps -q api)
 mount=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/crat/artifacts"}}{{.Type}} {{.RW}}{{end}}{{end}}' "$api")

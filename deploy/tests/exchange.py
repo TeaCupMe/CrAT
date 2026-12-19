@@ -1,4 +1,4 @@
-"""End-to-end exercise on disposable, loopback-only Compose projects with the demo profile."""
+"""Exercise Moodle replay on disposable, loopback-only projects with either virtual worker."""
 
 import argparse
 import base64
