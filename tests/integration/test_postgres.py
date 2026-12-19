@@ -17,6 +17,7 @@ from alembic.runtime.migration import MigrationContext
 from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import IntegrityError as ConstraintError
 from sqlalchemy.schema import CreateSchema, DropSchema
+from tests.integration.test_claim_client import certificate as certificate
 
 from crat_contracts.api import Assignment, Operation, Reason, RunSnapshot
 from crat_contracts.attempts import Attempt, Submission, VersionRef
@@ -1527,6 +1528,106 @@ def test_moodle_attempt_routes(
         assert client.post(path, headers=auth | refreshed, content=body).status_code == 401
         assert client.get(target, headers=refreshed, params=query).status_code == 401
         assert client.get(target, headers=wrong, params=query).status_code == 404
+
+
+def test_network_runner_exchange(
+    engine: Engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    certificate: tuple[Path, Path],
+) -> None:
+    import socket
+    import ssl
+    from io import StringIO
+    from threading import Thread
+    from time import monotonic, sleep
+
+    import httpx2
+    import uvicorn
+
+    from crat_runner.cli import main
+    from crat_runner.demo import samples
+    from crat_scenario.hardware import get_platform
+    from crat_server import lms_http, lms_keys, runner_http, runner_store
+    from crat_server.main import app
+    from crat_server.sessions import DEFAULT_LAB
+
+    instance = uuid4()
+    monkeypatch.setattr(runner_http, "staff_engine", lambda: engine)
+    monkeypatch.setattr(lms_http, "staff_engine", lambda: engine)
+    monkeypatch.setenv("CRAT_ARTIFACT_ROOT", str(tmp_path / "artifacts"))
+    lab = (EXAMPLES / "scenarios/uart_gpio_control_f411.yaml").read_text("utf8")
+    _, deliveries = _deliveries(engine, instance, lab=DEFAULT_LAB, first_scenario=lab)
+    original, _ = deliveries[0]
+    image = samples(get_platform("stm32f411ceu6"))[Firmware.PARTIAL]
+    firmware = original.firmware.model_copy(
+        update={"size_bytes": len(image), "sha256": hashlib.sha256(image).hexdigest()}
+    )
+    metadata = original.model_copy(update={"firmware": firmware})
+    with engine.begin() as db:
+        secret = lms_keys.issue(db, instance)
+        content = Content(db)
+        source = (EXAMPLES / "profiles/blackpill_basic.yaml").read_text("utf8")
+        draft = content.create("hardware_profile", source)
+        profile = content.publish(draft.item_id, expected_revision=1)
+        invite = runner_store.issue_invitation(db, uuid4(), DEFAULT_LAB, profile.id)
+    cert, key = certificate
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app,
+            ssl_certfile=str(cert),
+            ssl_keyfile=str(key),
+            log_config=None,
+            access_log=False,
+            proxy_headers=False,
+            ws="none",
+            lifespan="off",
+        )
+    )
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        origin = f"https://127.0.0.1:{listener.getsockname()[1]}"
+        thread = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        thread.start()
+        try:
+            deadline = monotonic() + 10
+            while not server.started:
+                assert thread.is_alive() and monotonic() < deadline
+                sleep(0.01)
+            args = ["--state", str(tmp_path / "agent"), "--ca-file", str(cert)]
+            monkeypatch.setattr("sys.stdin", StringIO(invite + "\n"))
+            assert main(["register-virtual", "--origin", origin, *args]) == 0
+            launch = ["serve-virtual", "--once", *args]
+            assert main(launch) == 0
+            with httpx2.Client(
+                base_url=origin,
+                verify=ssl.create_default_context(cafile=str(cert)),
+                headers={"Authorization": "Bearer " + secret},
+                trust_env=False,
+            ) as client:
+                path = "/api/v1/lms/attempts"
+                submitted = client.post(
+                    path,
+                    files={
+                        "metadata": (None, metadata.model_dump_json(), "application/json"),
+                        "firmware": ("partial.bin", image, "application/octet-stream"),
+                    },
+                )
+                attempt = LmsAttempt.model_validate(submitted.json())
+                assert attempt.status == "QUEUED"
+                assert main(launch) == 0
+                assert main(launch) == 0
+                with engine.begin() as db:
+                    assert load_attempt(db, attempt.id).status == "EVALUATING"
+                    assert (
+                        db.scalar(text("SELECT count(*) FROM runner_runs WHERE status='COMPLETED'"))
+                        == 1
+                    )
+                    assert db.scalar(text("SELECT count(*) FROM background_jobs")) == 1
+        finally:
+            server.should_exit = True
+            thread.join(timeout=10)
+            assert not thread.is_alive()
 
 
 def test_demo_worker_samples(tmp_path: Path) -> None:
