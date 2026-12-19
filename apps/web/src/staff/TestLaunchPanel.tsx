@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Schema, StaffClient } from "./client";
 import { createTrial, explainTrial, readChoices, readTrial, trialHistory } from "./testLaunch";
 import { Icon } from "./ui";
+import TestScore from "./TestScore";
 import "./trial.css";
 
 type Props = { api: StaffClient; actor: string; lab: Schema["Laboratory"]; exit: () => void };
@@ -51,6 +52,8 @@ function Tracking({ api, id, forget }: Pick<Props, "api"> & { id: string; forget
       <p>Назначен {new Date(result.run.assigned_at).toLocaleString("ru")} · {stages[result.run.status]}</p>
     </>}
     {error && <p role="alert">{error}</p>}
+    {result?.operation.status === "SUCCEEDED" && result.run?.status === "COMPLETED" &&
+      <TestScore key={id} api={api} id={id} />}
     {!terminal && <p>Можно вернуться к лабораториям. Закрытие окна не отменяет запуск.</p>}
     <div className="actions">
       {error && <button onClick={() => refresh(retry + 1)}>Проверить статус</button>}
@@ -117,7 +120,7 @@ export default function TestLaunchPanel({ api, actor, lab, exit }: Props) {
       <h1>Тестовый запуск</h1>
       <button disabled={busy} onClick={exit}>К лабораториям</button>
     </div>
-    <p>{lab.name} · Виртуальный стенд. Весь сценарий выполняется без оценки и без отправки в Moodle.</p>
+    <p>{lab.name} · Виртуальный стенд. Пробный балл виден только вам и не передаётся в Moodle.</p>
     {!stored && <p role="alert">Хранилище вкладки недоступно. После перезагрузки статус может потеряться.</p>}
     {id ? <Tracking key={id} api={api} id={id} forget={() => follow("")} /> :
       <div className="trial-grid">

@@ -10,7 +10,7 @@ from sqlalchemy import Connection, text
 from starlette.concurrency import run_in_threadpool
 
 from crat_contracts import api, staff
-from crat_contracts.attempts import VersionRef
+from crat_contracts.attempts import GradeScale, VersionRef
 from crat_contracts.bundle import requires_phase_journal
 from crat_contracts.hardware import HardwareProfile
 from crat_contracts.ipc import SOURCE_LIMIT
@@ -22,17 +22,21 @@ from crat_scenario.hardware import validate_profile
 from crat_scenario.image import MAX_FIRMWARE_BYTES, image_error
 
 from . import staff_access as access
-from .analysis import VERSIONS, metric_plans
+from .analysis import scalar_algorithms
+from .analysis.bundle import analyze_bundle
 from .artifacts import ArtifactWriter, artifact_transaction, configured_files
 from .authorization import Principal
 from .content import Version
 from .documents import Rubric, validate_document
+from .grading import ENGINE_VERSION, evaluate
 from .grading.conditions import validate_rubric
 from .idempotency import command_key, execute_once
 from .rest import ApiProblem
+from .runner_results import accepted_bundle
 from .sessions import authenticate
 from .staff_content import Library, library
 from .submission_form import read_form
+from .trial_queue import scenario_source
 
 router = APIRouter(
     prefix=API_PREFIX + "/staff",
@@ -121,6 +125,7 @@ def _enqueue(
     )
     try:
         parsed = parse_scenario(source)
+        parsed.check_execution()
         phases = requires_phase_journal(parsed.model)
         profile_id = _profile(writer.db, lab, body, phases)
         profile = store.content.version(profile_id)
@@ -137,8 +142,7 @@ def _enqueue(
         if rubric:
             document = validate_document("rubric", rubric.source_yaml)
             assert isinstance(document, Rubric)
-            plans = metric_plans(parsed)
-            validate_rubric(document, {p.metric.id: VERSIONS[p.metric.function] for p in plans})
+            validate_rubric(document, scalar_algorithms(parsed))
     except (ValueError, KeyError) as exc:
         raise ApiProblem(422, "validation_error") from exc
     channels: dict[str, list[str]] = {}
@@ -228,3 +232,77 @@ def get_run(request: Request, id: UUID) -> Run:
             raise ApiProblem(404, "not_found")
         access.require(store.db, store.actor, row.lab_id, "test_run")
         return Run.model_validate(row.run | {"status": row.status})
+
+
+@router.get("/test-runs/{id}/score", operation_id="getTestScore")
+def test_score(request: Request, id: UUID) -> staff.TestScore:
+    """Re-evaluate the immutable test input on demand, outside the LMS grade pipeline."""
+    with library(request) as store:
+        current = operation(store.db, store.actor, id)
+        if current is None:
+            raise ApiProblem(404, "not_found")
+        if current.status != "SUCCEEDED":
+            raise ApiProblem(409, "result_incomplete")
+        row = store.db.execute(
+            text("""
+            SELECT t.lab_id,t.rubric_id,r.assignment,r.receipt,r.protocol_version
+            FROM test_requests t JOIN runner_runs r ON r.test_id=t.id
+            WHERE t.id=:id AND t.actor_id=:actor AND r.status='COMPLETED'
+        """),
+            {"id": id, "actor": store.actor.id},
+        ).one_or_none()
+        if not row:
+            raise ApiProblem(409, "result_incomplete")
+        if row.rubric_id is None:
+            return staff.TestScore(
+                schema_version="1.0",
+                test_id=id,
+                rubric=None,
+                engine_version=ENGINE_VERSION,
+                status="NO_RUBRIC",
+                grade=None,
+                criteria=(),
+            )
+        rubric = _version(store, row.lab_id, row.rubric_id, "rubric")
+        try:
+            job = api.Assignment.model_validate(row.assignment)
+            receipt = api.Receipt.model_validate(row.receipt)
+            if (
+                job.run.id != id
+                or job.run.origin.type != "TEST"
+                or job.run.origin.request_id != id
+                or receipt.run_id != id
+            ):
+                raise ValueError("Mismatched test run")
+            scenario = parse_scenario(scenario_source(store.db, job))
+            profile = store.content.version(job.profile.id).source_yaml.encode()
+            analysis = analyze_bundle(
+                accepted_bundle(store.db, configured_files(), receipt),
+                job,
+                receipt,
+                scenario,
+                profile,
+                protocol_version=row.protocol_version,
+            )
+        except (OSError, KeyError, ValueError, OverflowError) as exc:
+            raise ApiProblem(503, "unavailable") from exc
+        result = evaluate(analysis, rubric.source_yaml, scale=GradeScale(maximum="100"))
+        return staff.TestScore(
+            schema_version="1.0",
+            test_id=id,
+            rubric=rubric.reference(),
+            engine_version=result.inputs.engine_version,
+            status=result.status,
+            grade=result.grade,
+            criteria=tuple(
+                staff.CriterionScore(
+                    id=c.id,
+                    name=c.name,
+                    earned=format(c.earned, "f"),
+                    maximum=format(c.maximum, "f"),
+                    explanation=c.reason or "Выполнено",
+                    visible=False,
+                )
+                for c in result.criteria
+            ),
+        )

@@ -156,6 +156,10 @@ export const staffRoutes = {
     "method": "GET",
     "path": "/api/v1/staff/test-runs/{id}"
   },
+  "getTestScore": {
+    "method": "GET",
+    "path": "/api/v1/staff/test-runs/{id}/score"
+  },
   "getVersion": {
     "method": "GET",
     "path": "/api/v1/staff/versions/{id}"

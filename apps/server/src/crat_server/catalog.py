@@ -232,6 +232,7 @@ ENDPOINTS = (
         202,
     ),
     Endpoint("get", "staff/test-runs/{id}", "getTestRun", None, Run),
+    Endpoint("get", "staff/test-runs/{id}/score", "getTestScore", None, staff.TestScore),
     Endpoint(
         "get", "staff/laboratories/{lab}/assignments", "listAssignments", None, staff.AssignmentPage
     ),

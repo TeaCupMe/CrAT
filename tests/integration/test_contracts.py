@@ -210,7 +210,13 @@ def test_staff_routes() -> None:
         if "/staff/" in path
         for op in methods.values()
     }
-    assert len(ops) == 42
+    assert len(ops) == 43
+    trial = paths["/api/v1/staff/test-runs/{id}/score"]["get"]
+    assert trial["operationId"] == "getTestScore"
+    assert trial["security"] == [{"staff": []}]
+    assert trial["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/TestScore"
+    )
     conflict = paths["/api/v1/staff/attempts/{id}/grade-conflict"]["get"]
     resolution = paths["/api/v1/staff/attempts/{id}/grade-resolutions"]["post"]
     assert conflict["operationId"] == "getGradeConflict" and conflict["security"] == [{"staff": []}]

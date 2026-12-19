@@ -9328,6 +9328,75 @@
         "title": "TestOrigin",
         "type": "object"
       },
+      "TestScore": {
+        "additionalProperties": false,
+        "properties": {
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/CriterionScore"
+            },
+            "title": "Criteria",
+            "type": "array"
+          },
+          "engine_version": {
+            "pattern": "\\S",
+            "title": "Engine Version",
+            "type": "string"
+          },
+          "grade": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Grade"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rubric": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersionRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "schema_version": {
+            "const": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "NO_RUBRIC",
+              "COMPLETED",
+              "INCONCLUSIVE",
+              "TECHNICAL_ERROR",
+              "CONFIGURATION_ERROR"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "test_id": {
+            "format": "uuid",
+            "title": "Test Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema_version",
+          "test_id",
+          "rubric",
+          "engine_version",
+          "status",
+          "grade",
+          "criteria"
+        ],
+        "title": "TestScore",
+        "type": "object"
+      },
       "TimePoint": {
         "additionalProperties": false,
         "properties": {
@@ -17644,7 +17713,6 @@
           "staff"
         ],
         "x-idempotency": "staff-key",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
@@ -18639,7 +18707,118 @@
           "staff"
         ],
         "x-idempotency": "safe",
-        "x-implementation-status": "planned",
+        "x-staff-errors": {
+          "forbidden": 403,
+          "not_found": 404
+        }
+      }
+    },
+    "/api/v1/staff/test-runs/{id}/score": {
+      "get": {
+        "operationId": "getTestScore",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestScore"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request failed",
+            "headers": {
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          }
+        ],
+        "tags": [
+          "staff"
+        ],
+        "x-idempotency": "safe",
         "x-staff-errors": {
           "forbidden": 403,
           "not_found": 404

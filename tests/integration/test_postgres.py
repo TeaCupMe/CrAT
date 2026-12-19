@@ -3746,6 +3746,7 @@ def test_virtual_test_run(engine: Engine, tmp_path: Path, monkeypatch: pytest.Mo
         operation = base + "/operations/" + test_id
         path = base + "/test-runs/" + test_id
         assert user.get(operation).json()["status"] == "PENDING"
+        assert user.get(path + "/score").status_code == 409
         assert user.get(path).status_code == 404
         with TestClient(app, base_url="https://testserver") as peer:
             other_login = login.model_copy(update={"username": "other"})
@@ -3758,6 +3759,7 @@ def test_virtual_test_run(engine: Engine, tmp_path: Path, monkeypatch: pytest.Mo
                 base + "/session", json=other_login.model_dump(), headers=peer_headers
             ).json()["csrf_token"]
             assert peer.get(operation).status_code == 404
+            assert peer.get(path + "/score").status_code == 404
             assert (
                 peer.post(
                     endpoint,
@@ -3847,6 +3849,13 @@ def test_virtual_test_run(engine: Engine, tmp_path: Path, monkeypatch: pytest.Mo
         assert runner.post(run + "/complete", headers=auth, json=completion).json() == result.json()
         assert user.get(operation).json()["status"] == "SUCCEEDED"
         assert user.get(path).json()["status"] == "COMPLETED"
+        preview = user.get(path + "/score")
+        assert preview.status_code == 200, preview.text
+        score = preview.json()
+        assert score["test_id"] == test_id and score["rubric"]["id"] == str(rubric.id)
+        assert score["status"] == "COMPLETED" and score["grade"]["value"] == "100.00"
+        assert score["criteria"] and not any(c["visible"] for c in score["criteria"])
+        assert user.get(path + "/score").json() == score
         with engine.begin() as db:
             assert (
                 accepted_bundle(db, LocalFiles(tmp_path), api.Receipt.model_validate(result.json()))
@@ -3881,6 +3890,7 @@ def test_virtual_test_run(engine: Engine, tmp_path: Path, monkeypatch: pytest.Mo
             )
             db.execute(text("UPDATE attempts SET available_at='infinity'"))
         assert user.get(path).status_code == 404
+        assert user.get(path + "/score").status_code == 404
         assert user.get(operation).status_code == 404
         assert launch(body, key).status_code == 404
         ready()

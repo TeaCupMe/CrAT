@@ -912,6 +912,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/staff/test-runs/{id}/score": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getTestScore"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/staff/versions/{id}": {
         parameters: {
             query?: never;
@@ -4477,6 +4493,30 @@ export interface components {
              * @enum {string}
              */
             type: "TEST";
+        };
+        /** TestScore */
+        TestScore: {
+            /** Criteria */
+            criteria: components["schemas"]["CriterionScore"][];
+            /** Engine Version */
+            engine_version: string;
+            grade: components["schemas"]["Grade"] | null;
+            rubric: components["schemas"]["VersionRef"] | null;
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "1.0";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "NO_RUBRIC" | "COMPLETED" | "INCONCLUSIVE" | "TECHNICAL_ERROR" | "CONFIGURATION_ERROR";
+            /**
+             * Test Id
+             * Format: uuid
+             */
+            test_id: string;
         };
         /** TimePoint */
         TimePoint: {
@@ -8127,6 +8167,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Run"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            422: components["responses"]["Error422"];
+            429: components["responses"]["Error429"];
+            500: components["responses"]["Error500"];
+            503: components["responses"]["Error503"];
+            /** @description Request failed */
+            default: {
+                headers: {
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getTestScore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestScore"];
                 };
             };
             400: components["responses"]["Error400"];
