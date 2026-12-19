@@ -12,11 +12,13 @@ from crat_contracts import api, staff
 from crat_contracts.attempts import VersionRef
 from crat_contracts.rest import API_PREFIX, ErrorResponse, PageQuery
 
+from . import recalculations
 from . import runner_store as runners
 from . import staff_access as access
 from .authorization import Principal
 from .home_exchange import DEMO_LAB
 from .idempotency import command_key, execute_once
+from .jobs import Jobs
 from .pagination import Pagination, Position
 from .rest import ApiProblem
 from .sessions import authenticate
@@ -277,6 +279,9 @@ def _operation(db: Connection, actor: Principal, id: UUID) -> api.Operation:
 @router.get("/operations/{id}", operation_id="getOperation")
 def operation(request: Request, id: UUID) -> api.Operation:
     with session(request) as (db, actor):
+        row = recalculations.lookup(db, actor, id)
+        if row:
+            return recalculations.progress(id, Jobs(db).get(row["job_id"]), len(row["attempt_ids"]))
         return _operation(db, actor, id)
 
 

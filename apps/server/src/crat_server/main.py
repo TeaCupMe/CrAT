@@ -12,6 +12,7 @@ from .runner_http import router as runner_router
 from .staff_access import router
 from .staff_benches import router as benches_router
 from .staff_content import router as content_router
+from .staff_recalculations import router as recalculations_router
 
 
 class Server(FastAPI):
@@ -26,6 +27,7 @@ install_rest(app)
 app.include_router(router)
 app.include_router(benches_router)
 app.include_router(content_router)
+app.include_router(recalculations_router)
 app.include_router(lms_router)
 app.include_router(runner_router)
 
