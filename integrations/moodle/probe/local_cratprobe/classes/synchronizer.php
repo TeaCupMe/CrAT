@@ -9,27 +9,7 @@ final class synchronizer {
     private const TABLE = 'local_cratprobe_queue';
 
     public static function poll(): array {
-        global $DB;
-        $rows = $DB->get_records_select(self::TABLE, 'attemptuuid IS NOT NULL AND nexttry <= ?',
-            [time()], 'nexttry, id', 'id, submissionid', 0, 10);
-        $counts = [];
-        foreach ($rows as $row) {
-            $delay = 60;
-            try {
-                $action = self::sync((int)$row->submissionid);
-                if (in_array($action, ['repeat', 'blocked', 'stale'], true)) {
-                    $delay = 300;
-                }
-            } catch (\Throwable $error) {
-                $action = 'deferred';
-                if ($error instanceof \RuntimeException && !$error instanceof \UnexpectedValueException) {
-                    $delay = min(2147483647, max($delay, (int)$error->getCode()));
-                }
-            }
-            $DB->set_field(self::TABLE, 'nexttry', time() + $delay, ['id' => $row->id]);
-            $counts[$action] = ($counts[$action] ?? 0) + 1;
-        }
-        return $counts;
+        return sync_queue::poll([self::class, 'sync']);
     }
 
     public static function sync(int $submissionid): string {
