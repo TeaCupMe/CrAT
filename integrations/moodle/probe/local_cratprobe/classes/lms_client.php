@@ -47,12 +47,36 @@ final class lms_client {
 
     public function report(array $meta, string $id, int $revision): array {
         $reply = self::document(...$this->request(self::path($meta, $id, '/report')));
-        if (($reply['attempt_id'] ?? null) !== $id || ($reply['revision'] ?? null) !== $revision ||
+        return self::verified_report($id, $revision, $reply);
+    }
+
+    public static function verified_report(string $id, int $revision, array $reply): array {
+        $reply += ['mode' => 'educational', 'criteria' => [], 'details' => []];
+        if (($reply['schema_version'] ?? null) !== '1.0' ||
+                ($reply['attempt_id'] ?? null) !== $id || ($reply['revision'] ?? null) !== $revision ||
                 !in_array($reply['mode'] ?? null, ['minimal', 'educational', 'extended'], true) ||
                 !is_array($reply['criteria'] ?? null) || !is_array($reply['details'] ?? null) ||
                 ($reply['mode'] === 'minimal' && $reply['criteria']) ||
                 ($reply['mode'] !== 'extended' && $reply['details'])) {
             throw new \UnexpectedValueException('Unexpected CrAT report');
+        }
+        foreach ($reply['criteria'] as $criterion) {
+            foreach (['name', 'earned', 'maximum'] as $key) {
+                if (!is_string($criterion[$key] ?? null)) {
+                    throw new \UnexpectedValueException('Invalid public criterion');
+                }
+            }
+            foreach (['expected', 'actual', 'explanation'] as $key) {
+                if (isset($criterion[$key]) && !is_string($criterion[$key])) {
+                    throw new \UnexpectedValueException('Invalid public explanation');
+                }
+            }
+        }
+        foreach ($reply['details'] as $detail) {
+            if (!is_string($detail['name'] ?? null) || !is_string($detail['value'] ?? null) ||
+                    !in_array($detail['kind'] ?? null, ['chart', 'timing', 'measurement'], true)) {
+                throw new \UnexpectedValueException('Invalid public measurement');
+            }
         }
         return $reply;
     }
