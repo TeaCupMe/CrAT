@@ -12,7 +12,7 @@ from sqlalchemy import Connection, text
 from crat_contracts import moodle as m
 from crat_contracts.attempts import VersionRef
 
-from .attempts import record_binding
+from .attempts import record_binding, record_firmware_access
 from .content import Content
 from .database import database
 from .rest import ApiProblem
@@ -111,6 +111,7 @@ def catalog(db: Connection, instance: UUID, access: m.CourseAccess) -> m.CheckCa
     )
     if staff is None:
         raise ApiProblem(403, "forbidden")
+    record_firmware_access(db, instance, staff, access, allowed=True)
     rows = db.execute(
         text("""
         SELECT c.lab_id,l.name AS laboratory,c.name,p.item_id,p.id,p.version_number,p.sha256,

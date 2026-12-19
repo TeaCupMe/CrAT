@@ -9,10 +9,11 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import Connection, text
 
-from crat_contracts import staff
+from crat_contracts import api, staff
 from crat_contracts.api import DIGEST_HEADER
 from crat_contracts.rest import API_PREFIX, ErrorResponse, PageQuery
 
+from . import staff_journal
 from .artifacts import Artifacts, IntegrityError, configured_files
 from .attempts import load_attempt
 from .authorization import Principal
@@ -236,6 +237,38 @@ def teacher_code(request: Request, id: UUID) -> staff.LinkCode:
         ).scalar_one()
         audit(db, actor, lab, "issueTeacherCode", id, "Moodle")
         return staff.LinkCode(schema_version="1.0", code=code, expires_at=expires)
+
+
+def _teacher(request: Request, db: Connection) -> Principal:
+    if request.url.scheme != "https":
+        raise ApiProblem(403, "forbidden")
+    return authenticate(db, request)
+
+
+@router.get("/laboratories/{lab}/attempts", operation_id="listAttempts")
+def list_attempts(
+    request: Request, lab: UUID, query: Annotated[staff_journal.AttemptQuery, Query()]
+) -> staff.AttemptPage:
+    with staff_engine().begin() as db:
+        actor = _teacher(request, db)
+        require(db, actor, lab, "read_attempts")
+        return staff_journal.attempts(db, actor, lab, query, _cursor_secret())
+
+
+@router.get("/attempts/{id}", operation_id="getStaffAttempt")
+def staff_attempt(request: Request, id: UUID) -> api.StaffAttempt:
+    with staff_engine().begin() as db:
+        actor = _teacher(request, db)
+        require(db, actor, staff_journal.scope(db, actor, id), "read_attempts")
+        return staff_journal.detail(db, id)
+
+
+@router.get("/attempts/{id}/report", operation_id="getStaffReport")
+def staff_report(request: Request, id: UUID) -> staff.StaffReport:
+    with staff_engine().begin() as db:
+        actor = _teacher(request, db)
+        require(db, actor, staff_journal.scope(db, actor, id), "read_attempts")
+        return staff_journal.report(db, id)
 
 
 @router.get("/attempts/{id}/firmware", operation_id="downloadFirmware")
