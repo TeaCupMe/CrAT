@@ -166,7 +166,9 @@ def test_versioned_replay_uses_original_conditions() -> None:
     current = evaluate(data, SOURCE, scale=SCALE)
     assert old.grade == current.grade and old.grade is not None
     assert old.criteria == current.criteria and old.calculation_sha256 != current.calculation_sha256
-    assert old.inputs.engine_version == "1.0.0" and current.inputs.engine_version == "1.1.0"
+    intermediate = evaluate(data, SOURCE, scale=SCALE, engine_version="1.1.0")
+    assert intermediate.grade == old.grade and intermediate.criteria == current.criteria
+    assert old.inputs.engine_version == "1.0.0" and current.inputs.engine_version == "1.2.0"
     updated = rubric(
         model="proportional",
         checks=[{"left": "${metrics.boot_reply.elapsed_ns}", "operator": "lt", "right": 100000000}],

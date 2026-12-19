@@ -10,6 +10,7 @@ from crat_scenario.values import REF
 
 from ..analysis import GpioWindow, MetricResult
 from ..analysis.functions import PwmStats
+from ..analysis.series import BOOLEAN_SOURCES, REDUCTIONS
 from ..documents import BinaryCriterion, Proportional, Rubric, WeightedCheck
 from .decisions import Decision as Decision
 from .decisions import Inconclusive as Inconclusive
@@ -55,8 +56,10 @@ def _operand(raw: object, metrics: Metrics) -> Operand | Number:
         kind = bool
     elif algorithm.function == "uart_line" and not fields:
         kind = str
-    elif algorithm.function == "bytes_equal" and not fields:
+    elif algorithm.function in BOOLEAN_SOURCES and not fields:
         kind = bool
+    elif algorithm.function in REDUCTIONS and not fields:
+        return numeric(raw, metrics)
     elif algorithm.function == "pwm_stats" and fields == ["enough_periods"]:
         kind = bool
     elif fields:
@@ -85,7 +88,7 @@ def _operand(raw: object, metrics: Metrics) -> Operand | Number:
         return Operand(None, kind, reference, "timeout")
     if algorithm.function == "gpio_window" and isinstance(item.value, GpioWindow):
         return Operand(getattr(item.value, fields[0]), kind, reference)
-    if algorithm.function == "bytes_equal" and isinstance(item.value, bool):
+    if algorithm.function in BOOLEAN_SOURCES and isinstance(item.value, bool):
         return Operand(item.value, bool, reference)
     if algorithm.function == "pwm_stats" and isinstance(item.value, PwmStats):
         return Operand(item.value.enough_periods, bool, reference)

@@ -174,6 +174,117 @@ class Staff:
             time.sleep(2)
         raise RuntimeError("Worker did not complete recalculation")
 
+    def publish(self, lab: str, kind: str, source: str) -> str:
+        draft = self.request(
+            f"laboratories/{UUID(lab)}/content",
+            {
+                "schema_version": "1.0",
+                "kind": kind,
+                "name": f"Trial {kind} {uuid4().hex[:8]}",
+                "visibility": "LABORATORY",
+                "source_yaml": source,
+            },
+        )
+        path = f"content/{draft['item_id']}"
+        revision = {"schema_version": "1.0", "expected_revision": draft["revision"]}
+        result = self.request(path + "/validate", revision)
+        if any(item["severity"] == "error" for item in result["diagnostics"]):
+            raise RuntimeError(f"Invalid {kind} draft")
+        version = self.request(path + "/versions", {**revision, "comment": "Trial"})
+        return str(UUID(version["reference"]["id"]))
+
+
+def publish_check(staff: Staff, lab: str) -> str:
+    """Rebuild the F411 check using real K5 publications after the Moodle teacher link."""
+    examples = HERE.parents[1] / "examples"
+    scenario = (examples / "scenarios/uart_gpio_control_f411.yaml").read_text("utf8")
+    rubric = (examples / "rubrics/uart_gpio_points.yaml").read_text("utf8")
+    requirements = compose(
+        "exec",
+        "-T",
+        "api",
+        "python",
+        "-c",
+        "import sys; from crat_scenario import parse_scenario; "
+        "print(parse_scenario(sys.stdin.read()).requirements.model_dump_json())",
+        source=scenario,
+    )
+    document = {"schema_version": "1.0"}
+    check = {
+        **document,
+        "kind": "check",
+        "scenario_version_id": staff.publish(lab, "scenario", scenario),
+        "rubric_version_id": staff.publish(lab, "rubric", rubric),
+        "requirements_version_id": staff.publish(lab, "hardware_requirements", requirements),
+        "analysis": [
+            {"function": name, "version": "1.0.0"} for name in ("gpio_window", "uart_line")
+        ],
+    }
+    version = staff.publish(lab, "check", json.dumps(check))
+    if staff.request(f"versions/{version}/moodle", document)["reference"]["id"] != version:
+        raise RuntimeError("Published the wrong check")
+    return version
+
+
+def rebind(login: dict, lab: str, course: dict, images: list[str], original: str) -> None:
+    staff = Staff(login)
+    version = publish_check(staff, lab)
+    if original == version:
+        raise RuntimeError("Expected a second check")
+    # Defer final submissions while allowing the teacher to change the binding via K4.
+    compose("stop", "cron")
+    try:
+        if moodle("submit", **course, images=images[1:]) != {"queued": 1}:
+            raise RuntimeError("First submission did not stay queued")
+        second = moodle("rebind", **course, version=version)["second"]
+        if second == course["binding"]:
+            raise RuntimeError("No new binding")
+        if moodle("submit", **course, images=images[:1], offset=1) != {"queued": 2}:
+            raise RuntimeError("Second submission did not stay queued")
+    finally:
+        compose("start", "cron")
+    print("Two queued submissions, different checks, maximum 100 then 5", flush=True)
+    deadline = time.monotonic() + 540
+    while time.monotonic() < deadline:
+        state = moodle("scales", **course, original=original, version=version, second=second)
+        if "attempt" in state:
+            break
+        time.sleep(15)
+    else:
+        raise RuntimeError("Moodle did not receive both results")
+    moodle("refresh", **course)
+    path = f"attempts/{UUID(state['attempt'])}"
+    conflict = staff.request(path + "/grade-conflict")
+    target = conflict["automatic_proposal"]
+    if (
+        conflict["reason"] != "scale_changed"
+        or Decimal(conflict["disputed_grade"]["value"]) != 85
+        or Decimal(conflict["disputed_grade"]["scale"]["maximum"]) != 100
+        or not target
+        or Decimal(target["value"]) != Decimal("4.25")
+        or Decimal(target["scale"]["maximum"]) != 5
+    ):
+        raise RuntimeError("Unexpected scale conversion")
+    decision = {
+        "schema_version": "1.0",
+        "conflict_id": conflict["conflict_id"],
+        "expected_revision": conflict["current_grade"]["revision"],
+        "action": "rescale_auto",
+        "grade": target,
+        "reason": "Confirm the new maximum",
+    }
+    staff.request(path + "/grade-resolutions", decision, status=403)
+    if moodle("approve_scale", **course) != {"approved": state["attempt"]}:
+        raise RuntimeError("Wrong authorization")
+    key = str(uuid4())
+    for _ in range(2):
+        revised = staff.request(path + "/grade-resolutions", decision, key=key)
+        if revised["revision"] != 2 or Decimal(revised["value"]) != Decimal("4.25"):
+            raise RuntimeError("Unexpected revision")
+    if moodle("rescaled", **course) != {"ack": 2}:
+        raise RuntimeError("Missing confirmation after rescaling")
+    print("OK K5 authoring and K4 rebind, 85/100 -> 4.25/5 with consent, latest 5/5")
+
 
 def recalculate(login: dict, lab: str, course: dict, attempts: list[str]) -> None:
     if moodle("refresh", **course) != {"authorized": True}:
@@ -206,24 +317,10 @@ def recalculate(login: dict, lab: str, course: dict, attempts: list[str]) -> Non
             },
         ],
     }
-    draft = staff.request(
-        f"laboratories/{UUID(lab)}/content",
-        {
-            **document,
-            "kind": "rubric",
-            "name": "Trial",
-            "visibility": "LABORATORY",
-            "source_yaml": json.dumps(rubric),
-        },
-    )
-    published = staff.request(
-        f"content/{draft['item_id']}/versions",
-        {**document, "expected_revision": draft["revision"], "comment": "Trial"},
-    )
     command = {
         **document,
         "attempt_ids": attempts,
-        "rubric_version_id": published["reference"]["id"],
+        "rubric_version_id": staff.publish(lab, "rubric", json.dumps(rubric)),
     }
     operation = staff.operation("recalculations", command)
     preview = f"recalculations/{operation}"
@@ -281,10 +378,15 @@ def main() -> None:
     parser.add_argument("--network", action="store_true", help="Require K2/K3 and S6")
     parser.add_argument("--policies", action="store_true", help="Change report visibility offline")
     parser.add_argument("--recalculate", action="store_true", help="Check saved-run grade changes")
+    parser.add_argument("--rebind", action="store_true", help="Change the check and grade scale")
     parser.add_argument(
         "--resolve", action="store_true", help="Confirm a manual grade through K4 and K5"
     )
     options = parser.parse_args()
+    if options.rebind and (
+        not options.network or options.policies or options.resolve or options.recalculate
+    ):
+        parser.error("Use --network --rebind alone")
     if options.recalculate and not (options.network and options.resolve):
         parser.error("--recalculate requires --network --resolve")
     network = options.network
@@ -308,6 +410,9 @@ def main() -> None:
     images = settings.pop("images")
     course = moodle("configure", **settings)
     print("K4 teacher linked, catalog read, assignment configured", flush=True)
+    if options.rebind:
+        rebind(login, lab, course, images, settings["version"])
+        return
     compose("stop", "crat-exchange")
     try:
         if options.policies:

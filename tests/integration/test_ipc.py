@@ -288,8 +288,8 @@ def test_tampered_result_is_discarded(monkeypatch: pytest.MonkeyPatch) -> None:
         """
 from crat_runner import worker
 original=worker.pack_journal
-def changed(*args):
-    bundle=original(*args)
+def changed(*args, **kwargs):
+    bundle=original(*args, **kwargs)
     key=next(iter(bundle.objects))
     bundle.objects[key]=b'X'*len(bundle.objects[key])
     return bundle

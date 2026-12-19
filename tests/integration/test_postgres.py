@@ -80,7 +80,9 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
     with engine.begin() as connection:
         upgrade(connection)
         context = MigrationContext.configure(connection)
-        assert context.get_current_heads() == ("0019_runner_protocol",)
+        assert context.get_current_heads() == ("0020_queue_allocation",)
+        command.downgrade(migration_config(connection), "0019_runner_protocol")
+        assert connection.scalar(text("SELECT to_regclass('runner_waiters')")) is None
         command.downgrade(migration_config(connection), "0018_grade_decisions")
         assert (
             "protocol_version"
@@ -126,7 +128,7 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
         )
         lookup = text("SELECT name FROM laboratories WHERE id=:id")
         upgrade(connection)
-        assert context.get_current_heads() == ("0019_runner_protocol",)
+        assert context.get_current_heads() == ("0020_queue_allocation",)
         assert connection.scalar(text("SELECT count(*) FROM attempts")) == 0
         assert connection.scalar(lookup, {"id": lab}) == "Lab S1"
         command.downgrade(migration_config(connection), "0004_access")
@@ -2212,7 +2214,7 @@ def test_moodle_attempt_routes(
         assert client.get(target, headers=wrong, params=query).status_code == 404
 
 
-@pytest.mark.parametrize("engine_version", ["1.0.0", "1.1.0"])
+@pytest.mark.parametrize("engine_version", ["1.0.0", "1.1.0", "1.2.0"])
 def test_network_runner_exchange(
     engine: Engine,
     tmp_path: Path,
@@ -2314,7 +2316,7 @@ def test_network_runner_exchange(
                 # Simulate a result queued before the upgrade. Restore the current producer
                 # before recovering the interrupted evaluation with the new worker.
                 with monkeypatch.context() as producer:
-                    if engine_version == "1.0.0":
+                    if engine_version != "1.2.0":
                         producer.setattr("crat_server.jobs.ENGINE_VERSION", engine_version)
                     assert main(launch) == 0
                     assert main(launch) == 0
@@ -3598,6 +3600,213 @@ def test_staff_bench_control(
         assert current().state == "BUSY"
         assert user.post(benches, json=config, headers=key).status_code == 403
         assert user.get(prefix + "/operations/" + resume.json()["id"]).status_code == 403
+
+
+def test_concurrent_queue(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from crat_contracts import api
+    from crat_contracts.staff import Login
+    from crat_runner.demo import samples
+    from crat_scenario.hardware import validate_profile
+    from crat_server import lms_catalog, queue_tags, runner_http, runner_store, sessions
+    from crat_server.main import app
+
+    monkeypatch.setattr(runner_http, "staff_engine", lambda: engine)
+    lab, instance = sessions.DEFAULT_LAB, uuid4()
+    _, deliveries = _deliveries(engine, instance, lab=lab)
+    (basic, _), (special, _) = deliveries
+    path = EXAMPLES / "profiles/bluepill_basic.yaml"
+    sample = samples(validate_profile(read_document(path, HardwareProfile)))[Firmware.REFERENCE]
+    example = json.loads((EXAMPLES / "contracts/runner.json").read_bytes())
+    bench1, bench2 = uuid4(), uuid4()
+    credentials: dict[UUID, api.RunnerCredentials] = {}
+    with engine.begin() as db:
+        content = Content(db)
+        profile = content.publish(
+            content.create("hardware_profile", path.read_text("utf8")).item_id, expected_revision=1
+        )
+        actor = Principal(
+            "staff",
+            sessions.create_user(
+                db,
+                Login(schema_version="1.0", username="queue", password="private"),
+                "queue",
+                bootstrap=True,
+            ),
+        )
+        for meta in (basic, special):
+            lms_catalog.publish_check(db, lab, meta.check_version_id, "Lab")
+        for bench in (bench1, bench2):
+            token = runner_store.issue_invitation(db, bench, lab, profile.id)
+            credentials[bench] = runner_store.register(
+                db,
+                api.Registration(
+                    schema_version="1.0",
+                    runner_version="0.1.0",
+                    supported_schemas=("1.0",),
+                    supported_protocols=("1.0",),
+                    token=token,
+                ),
+            )
+        with pytest.raises(ApiProblem):
+            queue_tags.configure(db, actor, lab, "bench", uuid4(), ("rdc2",))
+        queue_tags.configure(db, actor, lab, "bench", bench2, ("rdc2",))
+        queue_tags.configure(db, actor, lab, "check", special.check_version_id, ("rdc2",))
+        assert (
+            db.scalar(text("SELECT count(*) FROM staff_audit WHERE action='configureQueueTags'"))
+            == 2
+        )
+
+    def submit(meta: MoodleSubmission, student: str) -> UUID:
+        image = meta.firmware.model_copy(
+            update={"size_bytes": len(sample), "sha256": hashlib.sha256(sample).hexdigest()}
+        )
+        request = meta.model_copy(
+            update={
+                "firmware": image,
+                "external_attempt_id": str(uuid4()),
+                "student_id": student,
+                "submitted_at": basic.submitted_at,
+            }
+        )
+        return Attempts(engine, LocalFiles(tmp_path)).submit(instance, request, sample).id
+
+    first, second, other = submit(basic, "1"), submit(basic, "1"), submit(special, "2")
+    base = "/api/v1/runner"
+    heartbeat = example["heartbeat"] | {"profile": profile.reference().model_dump(mode="json")}
+
+    def headers(bench: UUID) -> dict[str, str]:
+        return {"Authorization": "Bearer " + credentials[bench].token, "X-Runner-Protocol": "1.0"}
+
+    def ready(bench: UUID) -> str:
+        with TestClient(app, base_url="https://testserver") as client:
+            return client.post(base + "/heartbeats", headers=headers(bench), json=heartbeat).json()[
+                "action"
+            ]
+
+    assert ready(bench1) == ready(bench2) == "CONTINUE"
+    claims = {bench: example["claim"] | {"request_id": str(uuid4())} for bench in credentials}
+
+    def poll(bench: UUID) -> Assignment:
+        with TestClient(app, base_url="https://testserver") as client:
+            response = client.post(base + "/claims", headers=headers(bench), json=claims[bench])
+            assert response.status_code == 200, response.text
+            return Assignment.model_validate(response.json())
+
+    # Both real HTTP requests have already announced themselves before either
+    # transaction dispatches. No timing guesses, sleeps or heartbeat-only contenders.
+    meeting = Barrier(2)
+    dispatch = runner_store.Runner.claim
+
+    def simultaneous(
+        self: runner_store.Runner, body: api.Claim, *, ticket: int | None = None
+    ) -> Assignment | None:
+        meeting.wait(timeout=20)
+        return dispatch(self, body, ticket=ticket)
+
+    with monkeypatch.context() as guard, ThreadPoolExecutor(max_workers=2) as pool:
+        guard.setattr(runner_store.Runner, "claim", simultaneous)
+        expanded, ordinary = pool.map(poll, (bench2, bench1))
+    assert expanded.run.origin.type == "STUDENT" and expanded.run.origin.attempt_id == other
+    assert ordinary.run.origin.type == "STUDENT" and ordinary.run.origin.attempt_id == first
+    assert poll(bench1).run.id == ordinary.run.id
+    with engine.begin() as db:
+        assert load_attempt(db, second).status == "QUEUED"
+        assert db.scalar(text("SELECT count(*) FROM runner_waiters")) == 0
+        assert db.scalar(text("SELECT count(*) FROM runner_runs")) == 2
+        db.execute(text("UPDATE runner_runs SET expires_at=clock_timestamp()"))
+        assert runner_store.expire_runs(db) == 2
+        assert runner_store.expire_runs(db) == 0
+        assert db.scalar(text("SELECT sum(assignment_losses) FROM attempts")) == 2
+        db.execute(text("UPDATE attempts SET available_at=clock_timestamp()"))
+        db.execute(text("UPDATE attempts SET status='EVALUATING' WHERE id=:id"), {"id": first})
+        db.execute(text("UPDATE attempts SET status='TECHNICAL_ERROR' WHERE id=:id"), {"id": other})
+    assert ready(bench1) == ready(bench2) == "CONTINUE"
+    with TestClient(app, base_url="https://testserver") as client:
+        waiting = example["claim"] | {"request_id": str(uuid4())}
+        assert (
+            client.post(base + "/claims", headers=headers(bench1), json=waiting).status_code == 204
+        )
+    with engine.begin() as db:
+        db.execute(text("UPDATE attempts SET status='INCONCLUSIVE' WHERE id=:id"), {"id": first})
+        stale = api.Claim.model_validate(example["claim"] | {"request_id": str(uuid4())})
+        assert runner_store.Runner(db, credentials[bench1].runner_id).announce(stale)
+        db.execute(text("UPDATE runner_waiters SET expires_at=clock_timestamp()"))
+
+        def diagnostic() -> None:
+            db.execute(
+                text("""
+                INSERT INTO bench_operations(id,bench_id,actor_id,action,status)
+                VALUES(:id,:bench,:actor,'self_test','PENDING')
+            """),
+                {"id": uuid4(), "bench": bench2, "actor": actor.id},
+            )
+
+        diagnostic()
+    assert ready(bench2) == "SELF_TEST"
+    assert ready(bench2) == "CONTINUE"
+    with engine.begin() as db:
+        diagnostic()
+    assert ready(bench2) == "CONTINUE"
+    claims[bench2]["request_id"] = str(uuid4())
+    solo = poll(bench2)
+    assert solo.run.origin.type == "STUDENT" and solo.run.origin.attempt_id == second
+    with engine.begin() as db:
+        assert (
+            db.scalar(
+                text("SELECT priority_streak FROM runner_benches WHERE bench_id=:id"),
+                {"id": bench2},
+            )
+            == 0
+        )
+
+    # A deferred self-test cannot preempt this student's execution. Race two
+    # identical requests for both the renewal and flash transitions.
+    run = base + "/runs/" + str(solo.run.id)
+    lease = {"schema_version": "1.0", "lease_id": str(solo.lease.lease_id)}
+    with TestClient(app, base_url="https://testserver") as client:
+        busy = heartbeat | {"state": "BUSY", "run_id": str(solo.run.id)}
+        assert (
+            client.post(base + "/heartbeats", headers=headers(bench2), json=busy).json()["action"]
+            == "CONTINUE"
+        )
+        progress = lease | {"status": "PREPARING", "sequence": 1}
+        assert client.put(run + "/progress", headers=headers(bench2), json=progress).is_success
+
+    def race(path: str, payload: dict[str, str]) -> None:
+        barrier = Barrier(2)
+
+        def repeat(_: int) -> api.Lease:
+            with TestClient(app, base_url="https://testserver") as client:
+                barrier.wait(timeout=20)
+                response = client.post(run + path, headers=headers(bench2), json=payload)
+                return api.Lease.model_validate(response.json())
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            left, right = pool.map(repeat, (1, 2))
+        assert left.lease_id == right.lease_id and left.expires_at == right.expires_at
+
+    renewal = lease | {"request_id": str(uuid4())}
+    race("/renewals", renewal)
+    race("/flashing", lease)
+    with engine.begin() as db:
+        assert db.scalar(text("SELECT count(*) FROM runner_renewals")) == 1
+        assert db.scalar(text("SELECT sum(flash_count) FROM attempts")) == 1
+        db.execute(
+            text("UPDATE runner_runs SET expires_at=clock_timestamp() WHERE status='FLASHING'")
+        )
+        assert runner_store.expire_runs(db) == 1
+        assert runner_store.expire_runs(db) == 0
+        assert load_attempt(db, second).status == "QUEUED"
+        assert (
+            db.scalar(text("SELECT assignment_losses FROM attempts WHERE id=:id"), {"id": second})
+            == 0
+        )
+    with TestClient(app, base_url="https://testserver") as client:
+        response = client.post(run + "/renewals", headers=headers(bench2), json=renewal)
+        assert response.status_code == 409
+    assert ready(bench2) == "SELF_TEST"
 
 
 def test_live_runner_capacity(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:

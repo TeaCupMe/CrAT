@@ -1,6 +1,6 @@
 # K2. Контракт сервера и раннера
 
-[Протокол работы стенда](runner-protocol.md) определяет действия при потере связи и перезапуске. Здесь зафиксирован обмен для `/api/v1/runner`, протокол `1.0`. [Сервер](../apps/server/src/crat_server/runner_http.py) реализует все 13 операций [OpenAPI](../packages/contracts/schemas/v1/openapi.json) для виртуальных стендов. [Регистрация и запуск сетевого клиента](network-runner.md) требуют отдельной лаборатории, опубликованной версии аппаратного профиля, доступа к HTTPS и приглашения инженера.
+[Протокол работы стенда](runner-protocol.md) определяет действия при потере связи и перезапуске. Здесь зафиксирован обмен для `/api/v1/runner`, протоколы `1.1` и `1.0`. [Сервер](../apps/server/src/crat_server/runner_http.py) реализует все 13 операций [OpenAPI](../packages/contracts/schemas/v1/openapi.json) для виртуальных стендов. [Регистрация и запуск сетевого клиента](network-runner.md) требуют отдельной лаборатории, опубликованной версии аппаратного профиля, доступа к HTTPS и приглашения инженера.
 
 ## Сервер виртуальных стендов
 
@@ -26,7 +26,7 @@
 | `POST /registrations` | `Registration` | 200 `RunnerCredentials` |
 | `GET /profiles/{id}` | — | 200, байты назначенного профиля |
 | `POST /heartbeats` | `Heartbeat` | 200 `HeartbeatAck` |
-| `POST /claims` | `Claim` | 200 `Assignment` или 204 |
+| `POST /claims` | `Claim` | 200 `Assignment` или 204 по [правилам очереди и меток](queue-cases.md#как-проверяется-очередь) |
 | `GET /runs/{id}` | — | 200 `RunSnapshot` |
 | `GET /runs/{id}/files/{kind}` | — | 200, байты `firmware`, `scenario` или `profile` |
 | `PUT /runs/{id}/progress` | `Progress` | 204 |

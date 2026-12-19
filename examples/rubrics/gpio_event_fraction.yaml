@@ -1,0 +1,11 @@
+schema_version: "1.0"
+kind: rubric
+metadata: {id: gpio_event_fraction, name: Доля обнаруженных фронтов PA5}
+criteria:
+  - id: detected
+    name: Доля окон с восходящим фронтом
+    points: 100
+    model: linear
+    value: "${metrics.fraction}"
+    zero_at: 0
+    full_at: 1
