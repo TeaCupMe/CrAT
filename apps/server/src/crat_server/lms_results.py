@@ -184,7 +184,9 @@ def delivery(
     pending = _pending(db, attempt_id)
     conflict_id = pending[0] if pending else None
     if isinstance(request, GradeConflict):
-        if request.grade.revision <= acknowledged or (
+        # Moodle can be edited *after* our most recent grade was acknowledged.
+        # Accept that conflict, but never reopen a superseded revision.
+        if request.grade.revision < acknowledged or (
             (pending and pending[1] != request) or (not pending and stored["conflict_id"])
         ):
             raise ApiProblem(409, "revision_conflict")

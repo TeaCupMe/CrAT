@@ -62,3 +62,29 @@ html=$(get "$lms" "$lmsport"/login/index.php)
 printf '%s\n' "$html" | grep -q 'name="logintoken"'
 printf '%s\n' "$html" | grep -q "https://$lms/login/index.php"
 echo 'OK Moodle login form (external HTTPS URL)'
+# A random, nonexistent resource should be invisible to a valid integration.
+# Invalid credentials, the wrong TLS peer or an uninstalled plugin must fail.
+docker compose exec -T cron php <<'PHP'
+<?php
+define('CLI_SCRIPT', true);
+require '/var/www/html/config.php';
+$task = \core\task\manager::get_scheduled_task(\local_cratprobe\task\deliver::class);
+if (!$task || $task->get_disabled() || empty($CFG->cratprobetoken) || empty($CFG->cratprobecafile)) {
+    throw new RuntimeException('Check Moodle plugin, credential and scheduled task');
+}
+$url = $CFG->cratprobeorigin . '/api/v1/lms/attempts/' . \core\uuid::generate()
+    . '?course_id=check&assignment_id=check&student_id=check';
+$handle = curl_init($url);
+curl_setopt_array($handle, [
+    CURLOPT_CAINFO => $CFG->cratprobecafile, CURLOPT_SSL_VERIFYHOST => 2,
+    CURLOPT_SSL_VERIFYPEER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => 15,
+    CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $CFG->cratprobetoken],
+    CURLOPT_RETURNTRANSFER => true,
+]);
+$result = curl_exec($handle);
+if (!$result || curl_getinfo($handle, CURLINFO_RESPONSE_CODE) !== 404 ||
+        empty(json_decode($result, true)['request_id'])) {
+    throw new RuntimeException('Moodle to CrAT API check failed');
+}
+echo "OK Moodle plugin + cron + authenticated K4 over TLS\n";
+PHP

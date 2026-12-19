@@ -1102,6 +1102,16 @@ def test_moodle_public_results_and_delivery_routes(
             confirmed = client.post(ack, json=msg)
             assert confirmed.json()["acknowledged_revision"] == 2
             assert confirmed.json()["conflict_id"] is None
+        manual = second | {
+            "reason": "manual_change",
+            "current_scale": {"maximum": "5"},
+            "observed": {"value": "4", "scale": {"maximum": "5"}},
+        }
+        late = client.post(conflicts, json=manual)
+        assert late.status_code == 200 and late.json()["conflict_id"]
+        assert late.json()["acknowledged_revision"] == 2
+        assert client.post(conflicts, json=manual).json() == late.json()
+        assert client.post(conflicts, json=conflict).status_code == 409
         with engine.begin() as db:
             assert db.scalar(text("SELECT count(*) FROM lms_results")) == 2
 

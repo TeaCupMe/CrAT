@@ -24,7 +24,11 @@ x-moodle: &moodle
     MOODLE_DB_PASSWORD: ${MOODLE_PASSWORD:?missing}
   volumes:
     - moodle-data:/var/moodledata
-    - exchange-key:/var/lib/crat/exchange:ro
+    - type: volume
+      source: exchange-key
+      target: /var/lib/crat/exchange
+      read_only: true
+      volume: {nocopy: true}
     - ./.exchange/exchange.pem:/etc/crat-exchange.pem:ro
 
 services:
@@ -142,8 +146,6 @@ services:
     depends_on:
       vpn-check: { condition: service_completed_successfully }
       moodle-init: { condition: service_completed_successfully }
-      enroll: { condition: service_completed_successfully }
-      crat-exchange: { condition: service_started }
     ports: ["${HOME_VPN_IP:?missing}:9899:80"]
 
   cron:
@@ -152,9 +154,7 @@ services:
     restart: unless-stopped
     depends_on:
       moodle-init: { condition: service_completed_successfully }
-      enroll: { condition: service_completed_successfully }
-      crat-exchange: { condition: service_started }
-    command: ["sh", "-c", "while true; do php admin/cli/cron.php; sleep 60; done"]
+    command: ["sh", "-c", "while true; do php admin/cli/cron.php --keep-alive=0; sleep 60; done"]
 
 networks:
   crat: {}
