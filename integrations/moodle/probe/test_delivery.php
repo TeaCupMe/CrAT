@@ -137,6 +137,7 @@ reject_response(fn() => delivery::confirmed($id, $pending, $f['delivery']));
 $confirmed = delivery::confirmed($id, $pending, ['conflict_id' => $id] + $f['delivery']);
 check_action('manual_change', $confirmed['block']['reason']);
 check_action($id, $confirmed['block']['id']);
+check_action('77', $confirmed['block']['observed']);
 $a = $first['address'];
 $new = $f['corrected'];
 $last = $first['grade'];

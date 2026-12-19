@@ -22,7 +22,7 @@ final class synchronizer {
                 }
             } catch (\Throwable $error) {
                 $action = 'deferred';
-                if ($error instanceof \RuntimeException) {
+                if ($error instanceof \RuntimeException && !$error instanceof \UnexpectedValueException) {
                     $delay = min(2147483647, max($delay, (int)$error->getCode()));
                 }
             }
