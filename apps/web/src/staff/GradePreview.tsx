@@ -18,7 +18,7 @@ function toggle(ids: string[], id: string, selected: boolean) {
 }
 
 function attempt(row: Row) {
-  return row.student + " · №" + row.attempt_number + " · " + new Date(row.submitted_at).toLocaleString("ru");
+  return row.student + " · №" + (row.attempt_number + 1) + " · " + new Date(row.submitted_at).toLocaleString("ru");
 }
 
 function Picker({ inputs, busy, submit }: {
