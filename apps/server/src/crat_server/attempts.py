@@ -105,7 +105,12 @@ def load_attempt(db: Connection, attempt_id: UUID) -> Attempt:
 def _view(db: Connection, attempt_id: UUID, submission: MoodleSubmission) -> LmsAttempt:
     state = (
         db.execute(
-            text("SELECT status, feedback, grade FROM attempts WHERE id=:id"),
+            text("""
+                SELECT a.status, a.feedback, a.grade, r.resolution_id
+                FROM attempts a LEFT JOIN lms_results r
+                ON r.attempt_id=a.id AND r.revision=(a.grade->>'revision')::bigint
+                WHERE a.id=:id
+            """),
             {"id": attempt_id},
         )
         .mappings()
@@ -119,6 +124,7 @@ def _view(db: Connection, attempt_id: UUID, submission: MoodleSubmission) -> Lms
         status=state["status"],
         grade=state["grade"],
         feedback=state["feedback"],
+        resolution_id=state["resolution_id"],
     )
 
 
