@@ -8,6 +8,7 @@ import { Logo, preferredTheme, themeProps } from "../brand";
 import "./panel.css";
 import "./session.css";
 
+const BenchPanel = lazy(() => import("./BenchPanel"));
 const Scenarios = lazy(() => import("./Scenarios"));
 
 export function StaffSession() {
@@ -15,6 +16,8 @@ export function StaffSession() {
   const [view, show] = useState<StaffView>();
   const [error, fail] = useState("");
   const request = useRef<AbortController | null>(null);
+  const [benchLab, setBenchLab] = useState("");
+  const benches = view?.labs.find((lab) => lab.id === benchLab && lab.permissions.includes("test_run"));
   const [journal, setJournal] = useState("");
   const active = view?.labs.find((lab) => lab.id === journal && lab.permissions.includes("read_attempts"));
   const [editor, setEditor] = useState("");
@@ -25,6 +28,7 @@ export function StaffSession() {
       request.current?.abort();
       const controller = new AbortController();
       request.current = controller;
+      setBenchLab("");
       setEditor("");
       setJournal("");
       show(undefined);
@@ -73,15 +77,22 @@ export function StaffSession() {
     };
   }, [api, editing, load, view]);
 
-  const theme = preferredTheme();
+  const [theme, setTheme] = useState(preferredTheme);
   return (
     <div className="panel" {...themeProps(theme)}>
-      <main className={editing ? "scenario-screen" : "staff-session"}>
+      <main className={editing ? "scenario-screen" : benches ? "bench-screen" : "staff-session"}>
         <header className="between">
           <div className="brand">
             <Logo theme={theme} compact />
           </div>
-          <span>Панель сотрудников</span>
+          <div className="actions">
+            <span>Панель сотрудников</span>
+            <button aria-label="Переключить тему" onClick={() => {
+              const next = theme === "light" ? "dark" : "light";
+              setTheme(next);
+              localStorage.setItem("crat-theme", next);
+            }}><Icon name={theme === "light" ? "moon" : "sun"} /></button>
+          </div>
         </header>
         {!secure ? (
           <section className="card box">
@@ -97,6 +108,10 @@ export function StaffSession() {
           </section>
         ) : !view ? (
           <p role="status">Проверяем сеанс…</p>
+        ) : benches ? (
+          <Suspense fallback={<p role="status">Загружаем стенды…</p>}>
+            <BenchPanel api={api} lab={benches} exit={() => void load()} key={benches.id} />
+          </Suspense>
         ) : editing ? (
           <Suspense fallback={<p role="status">Открываем сценарии…</p>}>
             <Scenarios key={editing.id} api={api} lab={editing} exit={() => void load()} />
@@ -134,6 +149,9 @@ export function StaffSession() {
                     <button onClick={() => setEditor(lab.id)}>
                       <Icon name="code" />Сценарии и материалы
                     </button>
+                  )}
+                  {lab.permissions.includes("test_run") && (
+                    <button onClick={() => setBenchLab(lab.id)}><Icon name="chip" />Стенды</button>
                   )}
                   {lab.permissions.includes("read_attempts") && (
                     <button aria-expanded={active?.id === lab.id} onClick={() => setJournal(active?.id === lab.id ? "" : lab.id)}>
