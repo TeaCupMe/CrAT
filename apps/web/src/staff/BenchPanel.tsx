@@ -5,6 +5,8 @@ import {
   type Bench, type Command, type Profile,
 } from "./benchControl";
 import { Icon, type ScreenProps } from "./ui";
+import { prepareDrain } from "./benchDrain";
+import BenchMonitor, { type Target } from "./BenchMonitor";
 import PiDiagnostics from "./PiDiagnostics";
 import BenchHealth from "./BenchHealth";
 import BenchOverview, { BenchState, Instruments } from "./BenchOverview";
@@ -13,7 +15,8 @@ import "./benches.css";
 
 type Directory = Awaited<ReturnType<typeof readBenches>>;
 type Invitation = Awaited<ReturnType<typeof invite>> & { bench: string };
-type Pending = { bench: string; action: Command; id: string };
+type Pending = { bench: string; action: Command | "drain"; id: string };
+const actionTitles = { ...commands, drain: "Обслуживание после запуска" };
 const profileName = (profile: Profile) => profile.name + " · v" + profile.published.version;
 
 function Settings({ profiles, bench, submit, cancel, busy }: {
@@ -76,7 +79,9 @@ function Ticket({ value, dismiss }: { value: Invitation; dismiss: () => void }) 
   );
 }
 
-function Card({ api, lab, bench, profiles }: ScreenProps & { bench: Bench; profiles: Profile[] }) {
+function Card({ api, lab, bench, profiles, instrument, incidents }: ScreenProps & {
+  bench: Bench; profiles: Profile[]; instrument?: string; incidents?: (name: string) => void;
+}) {
 
   return (
     <>
@@ -89,12 +94,13 @@ function Card({ api, lab, bench, profiles }: ScreenProps & { bench: Bench; profi
       <Instruments bench={bench} />
       <small>Последняя связь · {bench.last_seen ? new Date(bench.last_seen).toLocaleString("ru") : "Нет данных"}</small>
       {bench.problem && <p className="note">{bench.problem}</p>}
-      <BenchHealth api={api} lab={lab} bench={bench} />
+      <BenchHealth api={api} lab={lab} bench={bench} initial={instrument} incidents={incidents} />
     </>
   );
 }
 
 export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { actor: string; exit: () => void }) {
+  const [target, jump] = useState<Target>({ pane: "benches" });
   const [directory, show] = useState<Directory>();
   const [sequence, refresh] = useState(0);
   const [config, edit] = useState("");
@@ -104,6 +110,7 @@ export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { ac
   const [waiting, setWaiting] = useState<Pending>();
   const [ticket, setTicket] = useState<Invitation>();
   const [save] = useState(() => configureBenches(api));
+  const [drain] = useState(() => prepareDrain(api));
   const manage = mayManage(lab);
 
   const reload = useCallback(() => {
@@ -136,7 +143,7 @@ export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { ac
           timer = setTimeout(poll, 3000);
           return;
         }
-        if (result.status === "SUCCEEDED") notify("Выполнено · " + commands[waiting.action]);
+        if (result.status === "SUCCEEDED") notify("Выполнено · " + actionTitles[waiting.action]);
         else fail(result.errors?.[0]?.message ?? "Стенд не подтвердил выполнение.");
       } catch (error) {
         if (controller.signal.aborted) return;
@@ -202,14 +209,28 @@ export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { ac
           <button disabled={busy} onClick={exit}>К лабораториям</button>
         </div>
       </section>
-      {manage && <PiDiagnostics />}
+
       {error && <p className="note error" role="alert">{error}</p>}
       {message && <p className="note" role="status">{message}</p>}
-      {waiting && <p className="note" role="status">{commands[waiting.action]} · Ждём подтверждения от раннера
+      {waiting && <p className="note" role="status">{actionTitles[waiting.action]} · {waiting.action === "drain"
+        ? "Ждём завершения текущего запуска. Прекращение отслеживания не отменит обслуживание."
+        : "Ждём подтверждения от раннера"}
         {" "}<button onClick={() => { setWaiting(undefined); reload(); }}>Прекратить отслеживание</button>
       </p>}
       {!directory ? !error && <p role="status">Загружаем стенды…</p> : (
         <>
+          {manage && <BenchMonitor key={target.pane === "notices" && target.device
+            ? JSON.stringify(target.device) : "all"} target={target} jump={jump} api={api} lab={lab} benches={directory.items}
+            schedule={manage && lab.roles.includes("admin") && !busy && !waiting ? (bench, run, reason) => {
+              void perform(async () => {
+                const operation = await drain(lab, bench, run, reason, AbortSignal.timeout(15000));
+                setWaiting({ id: operation.id, action: "drain", bench: bench.id });
+                reload();
+              });
+            } : undefined}
+            locked={busy || !!config || !!ticket} />}
+          {(!manage || target.pane === "benches") && <>
+          {manage && <PiDiagnostics />}
           <div className="card box heading">
             <div>
               <b>Стендов · {directory.items.length}</b>
@@ -228,11 +249,17 @@ export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { ac
             <p>Используйте отдельную тестовую лабораторию. Физическое оборудование не подключается.</p>
             {settings()}
           </section>}
-          <BenchOverview actor={actor} lab={lab.id} items={directory.items} profiles={directory.profiles}
+          <BenchOverview initial={target.pane === "benches" ? target.bench : undefined}
+            actor={actor} lab={lab.id} items={directory.items} profiles={directory.profiles}
             locked={busy || !!config || !!ticket}>
             {(bench) => (
               <section className="card box bench" key={bench.id}>
-                <Card api={api} lab={lab} bench={bench} profiles={directory.profiles} />
+                <Card api={api} lab={lab} bench={bench} profiles={directory.profiles}
+                  instrument={target.pane === "benches" && target.bench === bench.id ? target.instrument : undefined}
+                  incidents={manage && !busy && !config && !ticket ? (instrument) => jump({
+                    pane: "notices", device: { bench: bench.id, instrument },
+                  }) : undefined}
+                />
                 {manage && ticket?.bench === bench.id && bench.state === "UNREGISTERED" &&
                   <Ticket value={ticket} dismiss={reload} />}
                 {manage && config === bench.id && settings(bench)}
@@ -277,6 +304,7 @@ export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { ac
               </section>
             )}
           </BenchOverview>
+          </>}
         </>
       )}
     </>

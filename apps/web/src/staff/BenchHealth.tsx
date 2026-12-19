@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { benchFailure, health, mayManage, type Bench } from "./benchControl";
 import type { Schema } from "./client";
 import { instrumentRows, readHealth } from "./runControl";
 import type { ScreenProps } from "./ui";
+
+const BenchDiagram = lazy(() => import("./BenchDiagram"));
 
 type Counters = Schema["BenchHealth"];
 function Counter({ item, limit }: {
@@ -17,8 +19,13 @@ function Counter({ item, limit }: {
   </div>;
 }
 
-export default function BenchHealth({ api, lab, bench }: ScreenProps & { bench: Bench }) {
-  const [open, expand] = useState(false);
+export default function BenchHealth({ api, lab, bench, initial, incidents }: ScreenProps & {
+  bench: Bench; initial?: string; incidents?: (name: string) => void;
+}) {
+  const [open, expand] = useState(!!initial);
+  const diagramButton = useRef<HTMLButtonElement>(null);
+  const [diagram, reveal] = useState(false);
+  const [selected, select] = useState(initial ?? "");
   const [status, show] = useState<Counters>();
   const [error, fail] = useState("");
   const [check, refresh] = useState(0);
@@ -38,11 +45,22 @@ export default function BenchHealth({ api, lab, bench }: ScreenProps & { bench: 
   const current = allowed && open ? status : undefined;
   const rows = instrumentRows(bench, current);
   const blocked = current?.quarantined || current?.instruments.some((counter) => counter.quarantined);
-  return <details onToggle={(event) => expand(event.currentTarget.open)}>
+  return <details open={open} onToggle={(event) => expand(event.currentTarget.open)}>
     <summary>Оборудование и диагностика · {rows.length}</summary>
     <small>Стенд · {bench.id}</small>
     <small>Профиль · {bench.profile.id}</small>
     <small>SHA-256 · {bench.profile.sha256}</small>
+    {mayManage(lab) && open && <>
+      <div className="actions">
+        <button ref={diagramButton} aria-expanded={diagram} onClick={() => { select(""); reveal(!diagram); }}>
+          {diagram ? "Скрыть схему" : "Схема профиля"}
+        </button>
+      </div>
+      {diagram && <Suspense fallback={<p role="status">Открываем схему…</p>}>
+        <BenchDiagram key={bench.profile.id} api={api} lab={lab} bench={bench} selected={selected}
+          select={select} incidents={incidents} />
+      </Suspense>}
+    </>}
     {allowed && <>
       <div className="heading">
         <h3>Блокировка стенда</h3>
@@ -55,7 +73,7 @@ export default function BenchHealth({ api, lab, bench }: ScreenProps & { bench: 
     </>}
     {!rows.length && <p>Нет данных диагностики по этой версии профиля.</p>}
     {rows.map(({ name, device, counter }) => (
-      <div className="instrument" key={name}>
+      <div className="instrument" data-selected={selected === name} key={name}>
         <div className="heading">
           <b>{name}</b>
           {device ? <span className={device.status === "AVAILABLE" ? "sync" : "miss"}>{health[device.status]}</span>
@@ -66,6 +84,10 @@ export default function BenchHealth({ api, lab, bench }: ScreenProps & { bench: 
           <small>{device.channels.join(" · ")}</small>
         </>}
         {counter && current && <Counter item={counter} limit={current.failure_limit} />}
+        {mayManage(lab) && <div className="actions">
+          <button onClick={() => { select(name); reveal(true); diagramButton.current?.focus(); }}>Связи · {name}</button>
+          {incidents && <button onClick={() => incidents(name)}>Инциденты · {name}</button>}
+        </div>}
       </div>
     ))}
     {rows.length > 0 && <small>Доступность и каналы взяты из последнего сообщения раннера.
