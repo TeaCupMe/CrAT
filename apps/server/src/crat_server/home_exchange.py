@@ -20,6 +20,7 @@ DEMO_LAB = UUID("15aee64c-147f-4bef-894b-fcfc58f9e3fa")
 DEMO_TITLE = "CrAT · BlackPill (симуляция)"
 NETWORK_LAB = UUID("b69b95a3-b196-47a4-a189-04714d45c5b0")
 NETWORK_TITLE = "CrAT · BlackPill (сетевой раннер)"
+NETWORK_CHECK = f"{NETWORK_TITLE} · PA1"
 TOKEN = Path("/var/lib/crat/exchange/token")
 
 
@@ -84,7 +85,7 @@ def publish_demo(db: Connection, staff: UUID, examples: Path, *, network: bool =
             params,
         )
     # Keep existing PA5 bindings intact when provisioning an upgraded installation.
-    check_title = f"{title} · PA1"
+    check_title = NETWORK_CHECK if network else f"{DEMO_TITLE} · PA1"
     existing = db.scalar(
         text("SELECT check_version_id FROM lms_checks WHERE lab_id=:lab AND name=:name"),
         {"lab": lab, "name": check_title},

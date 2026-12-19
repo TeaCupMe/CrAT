@@ -749,7 +749,14 @@ def test_network_lab_first_admin(engine: Engine, already_teacher: bool) -> None:
         other = create("another", bootstrap=True)
         with pytest.raises(ValueError, match="Provision"):
             home_exchange.bootstrap_network_admin(db, admin)
-        home_exchange.publish_demo(db, teacher, EXAMPLES, network=True)
+        published = home_exchange.publish_demo(db, teacher, EXAMPLES, network=True)
+        assert (
+            db.scalar(
+                text("SELECT check_version_id FROM lms_checks WHERE lab_id=:lab AND name=:name"),
+                {"lab": home_exchange.NETWORK_LAB, "name": home_exchange.NETWORK_CHECK},
+            )
+            == published
+        )
         if already_teacher:
             home_exchange.publish_demo(db, admin, EXAMPLES, network=True)
         for invalid in (teacher, uuid4()):
@@ -3120,7 +3127,9 @@ def test_recalculation(engine: Engine, tmp_path: Path, monkeypatch: pytest.Monke
             published.grade and published.grade.revision == 2 and published.grade.value == "86.36"
         )
         visible = client.get(public + "/report", params=address, headers=headers).json()
-        assert [row["name"] for row in visible["criteria"]] == ["Физическое переключение PA5"]
+        assert [row["name"] for row in visible["criteria"]] == [
+            "Физическое переключение выхода GPIO"
+        ]
         ack = {
             "schema_version": "1.0",
             "address": published.address.model_dump(mode="json"),

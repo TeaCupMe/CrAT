@@ -12,14 +12,14 @@ from pathlib import Path
 from uuid import UUID
 from sqlalchemy import text
 from crat_server.database import database
-from crat_server.home_exchange import NETWORK_LAB, NETWORK_TITLE, network_profile
+from crat_server.home_exchange import NETWORK_CHECK, NETWORK_LAB, network_profile
 from crat_server.runner_store import issue_invitation
 
 if sys.stdout.isatty():
     raise SystemExit("Invitation requires a pipe to the runner")
 with database().begin() as db:
     if not db.scalar(text("SELECT 1 FROM lms_checks WHERE lab_id=:lab AND name=:name"),
-                     {"lab": NETWORK_LAB, "name": NETWORK_TITLE}):
+                     {"lab": NETWORK_LAB, "name": NETWORK_CHECK}):
         raise SystemExit("Run crat_server.home_exchange network first")
     token = issue_invitation(db, UUID(sys.argv[1]), NETWORK_LAB, network_profile(db, Path("examples")))
 print(token)
