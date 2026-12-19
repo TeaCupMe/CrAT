@@ -1,4 +1,4 @@
-"""Bounded PA1 programming protocol. No physical backend or activation path."""
+"""Bounded PA1 programming protocol. The base class accepts only simulated transports."""
 
 import re
 from collections.abc import Callable
@@ -7,7 +7,7 @@ from enum import StrEnum, auto
 from hashlib import sha256 as digest
 from pathlib import Path
 from time import monotonic_ns
-from typing import Literal, Protocol
+from typing import Literal, Protocol, runtime_checkable
 from uuid import UUID
 
 from .f411_images import PAIR, validate_pair
@@ -85,6 +85,11 @@ class ProgramTransport(Protocol):
     def release(self) -> None: ...
 
 
+@runtime_checkable
+class _Reset(Protocol):
+    def reset_verified(self, run: bool, check: Callable[[], None]) -> None: ...
+
+
 class TrialProgrammer:
     """One attempt per object. Transport accepts neither paths nor command strings."""
 
@@ -99,7 +104,7 @@ class TrialProgrammer:
         timeout_seconds: int = 15,
         clock: Callable[[], int] = monotonic_ns,
     ):
-        if transport.simulated is not True:
+        if transport.simulated is not self.info.virtual:
             raise DriverError("probe", "admission", "physical_backend_disabled")
         if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 60:
             raise ValueError("Invalid model timeout")
@@ -108,6 +113,7 @@ class TrialProgrammer:
         self._authorize = authorize
         self._clock = clock
         self._timeout = timeout_seconds * 1_000_000_000
+        self._running = False
         self._failed = False
         self._stage = Stage.NEW
         self._owned = False
@@ -122,7 +128,10 @@ class TrialProgrammer:
         return Stage.FAULTED if self._failed else self._stage
 
     def discover(self) -> bool:
-        return self._port.simulated is True and self.stage not in (Stage.CLOSED, Stage.FAULTED)
+        return self._port.simulated is self.info.virtual and self.stage not in (
+            Stage.CLOSED,
+            Stage.FAULTED,
+        )
 
     def _error(self, reason: str) -> DriverError:
         return DriverError("probe", self.stage, reason)
@@ -299,10 +308,30 @@ class TrialProgrammer:
 
         self._run(verify_again)
 
+    def _reset(self, run: bool) -> None:
+        self._require(Stage.VERIFIED)
+        if not isinstance(self._port, _Reset):
+            raise self._error("reset_unavailable")
+        # Programming has its own deadline. The grant's expiry still bounds the
+        # entire session, including the last transition to the halted state.
+        self._deadline = self._time() + self._timeout
+        self._check()
+        self._port.reset_verified(run, self._check)
+        self._running = run
+        self._check()
+
+    def reset_run(self) -> None:
+        self._run(lambda: self._reset(True))
+
+    def reset_halt(self) -> None:
+        self._run(lambda: self._reset(False))
+
     def cancel(self) -> None:
         self._block()
 
     def safe_state(self) -> None:
+        if self.stage == Stage.VERIFIED and self._running:
+            self.reset_halt()
         if self.stage in (Stage.READY, Stage.VERIFIED):
             self.diagnose()
         elif self.stage not in (Stage.NEW, Stage.CLOSED):
@@ -312,6 +341,8 @@ class TrialProgrammer:
     def close(self) -> None:
         if self._owned:
             try:
+                if self.stage == Stage.VERIFIED and self._running:
+                    self.reset_halt()
                 if self.stage not in (Stage.READY, Stage.VERIFIED):
                     self._block()
             finally:

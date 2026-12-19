@@ -11,7 +11,8 @@ from typing import Protocol
 from uuid import UUID
 
 from . import jlink_program as jp
-from .instruments import DriverError
+from .instruments import DeviceInfo, DriverError
+from .openocd_pipe import OpenOcdPipe
 
 type Check = Callable[[], None]
 _ARGV = ("/usr/bin/openocd", "-f", "/proc/self/fd/4")
@@ -67,7 +68,11 @@ def _config(serial: str, programming: bool) -> bytes:
         "swd newdap pa1 cpu -expected-id 0x2ba01477\n"
         "dap create pa1.dap -chain-position pa1.cpu\n"
         "target create pa1.cpu cortex_m -endian little -dap pa1.dap\n"
-        + ("flash bank pa1.flash stm32f2x 0 0 0 0 pa1.cpu\n" if programming else "")
+        + (
+            "reset_config srst_only srst_nogate\nflash bank pa1.flash stm32f2x 0 0 0 0 pa1.cpu\n"
+            if programming
+            else ""
+        )
         + "init\n"
     ).encode("ascii")
 
@@ -178,6 +183,8 @@ def _reserve(path: Path) -> bool:
 class OpenOcdTransport:
     """One session. A pending marker survives process exit and any uncertain outcome."""
 
+    _model = True
+
     def __init__(self, settings: Bench, build: Path, pipe: Pipe, state_dir: Path):
         _require(type(settings) is Bench and settings.bootloader_absent is True, "invalid_bench")
         self._config = _config(settings.probe_serial, True)
@@ -202,7 +209,7 @@ class OpenOcdTransport:
 
     def claim(self, permit: jp.TrialPermit, check: Check) -> bool:
         check()
-        _require(self.simulated is True, "physical_backend_disabled")
+        _require(self.simulated is self._model, "physical_backend_disabled")
         _require(not self._closed and not self._fault and self._permit is None, "invalid_state")
         _require(
             type(permit) is jp.TrialPermit
@@ -241,7 +248,7 @@ class OpenOcdTransport:
 
     def _check_target(self, check: Check, *, halted: bool = False) -> None:
         permit = self._permit
-        if permit is None or self._closed or self._fault or self.simulated is not True:
+        if permit is None or self._closed or self._fault or self.simulated is not self._model:
             raise DriverError("probe", "openocd", "invalid_state")
         actual = _identity(self._pipe, check)
         _require(
@@ -330,6 +337,15 @@ class OpenOcdTransport:
         self._committed = True
         return True
 
+    def reset_verified(self, run: bool, check: Check) -> None:
+        _require(self._committed and type(run) is bool, "invalid_state")
+        self._check_target(check)
+        _rpc(self._pipe, "reset run" if run else "reset halt", check)
+        state = "running" if run else "halted"
+        _rpc(self._pipe, f"pa1.cpu arp_waitstate {state} 1000", check)
+        self._check_target(check)
+        _require(_rpc(self._pipe, "pa1.cpu curstate", check) == state, "wrong_reset_state")
+
     def block(self) -> None:
         self._fault = True
 
@@ -341,3 +357,46 @@ class OpenOcdTransport:
         if not self._fault and (self._committed or not self._armed):
             self._pending.unlink()
             _sync(self._pending.parent)
+
+
+class _IsolatedTransport(OpenOcdTransport):
+    _model = False
+
+    def __init__(self, settings: Bench, build: Path, state_dir: Path):
+        super().__init__(settings, build, OpenOcdPipe(), state_dir)
+
+
+class _PhysicalProgrammer(jp.TrialProgrammer):
+    info = DeviceInfo(
+        "probe", "linux.openocd_jlink", "0.12.0", frozenset({"flash", "reset"}), False
+    )
+
+    def __init__(
+        self,
+        settings: Bench,
+        build: Path,
+        state_dir: Path,
+        *,
+        authorize: Callable[[], jp.TrialPermit | None],
+        timeout_seconds: int,
+    ):
+        super().__init__(
+            _IsolatedTransport(settings, build, state_dir),
+            build,
+            authorize=authorize,
+            timeout_seconds=timeout_seconds,
+        )
+
+
+def physical_programmer(
+    settings: Bench,
+    build: Path,
+    state_dir: Path,
+    *,
+    authorize: Callable[[], jp.TrialPermit | None],
+    timeout_seconds: int = 60,
+) -> jp.TrialProgrammer:
+    """Explicit local assembly only. The caller owns the engineering grant and H2 lock."""
+    return _PhysicalProgrammer(
+        settings, build, state_dir, authorize=authorize, timeout_seconds=timeout_seconds
+    )
