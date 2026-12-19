@@ -15,7 +15,7 @@ def saved_source(db: Connection, attempt: Attempt) -> tuple[UUID | None, Analysi
     sources = db.execute(
         text("""
         SELECT run_id,analysis,evaluation FROM evaluations
-        WHERE attempt_id=:id AND revision=1 FOR SHARE
+        WHERE attempt_id=:id ORDER BY revision DESC LIMIT 1 FOR SHARE
     """),
         {"id": attempt.id},
     ).all()

@@ -204,6 +204,21 @@ ENDPOINTS = (
         "post", "staff/versions/{id}/restore", "restoreDraft", staff.Revision, staff.ContentDraft
     ),
     Endpoint("get", "staff/laboratories/{lab}/benches", "listBenches", None, staff.BenchPage),
+    Endpoint("get", "staff/laboratories/{lab}/queue", "listQueue", None, staff.QueuePage),
+    Endpoint(
+        "get",
+        "staff/laboratories/{lab}/notifications",
+        "listNotifications",
+        None,
+        staff.NotificationPage,
+    ),
+    Endpoint(
+        "post",
+        "staff/laboratories/{lab}/notifications/{notification}/read",
+        "markNotificationRead",
+        None,
+        staff.StaffNotification,
+    ),
     Endpoint(
         "post", "staff/laboratories/{lab}/benches", "createBench", staff.BenchConfig, staff.Bench
     ),
@@ -505,6 +520,24 @@ def operation(endpoint: Endpoint) -> Json:
                     if name == "cursor"
                     else {"type": "integer", "minimum": 0, "maximum": 2**53 - 1}
                 )
+                op["parameters"].append(
+                    {"name": name, "in": "query", "required": False, "schema": schema}
+                )
+        if endpoint.operation in ("listQueue", "listNotifications"):
+            filters = (
+                {
+                    "bench_id": {"type": "string", "format": "uuid"},
+                    "binding_id": {"type": "string", "format": "uuid"},
+                    "work_id": {"type": "string", "format": "uuid"},
+                    "state": {"type": "string", "enum": ["QUEUED", "ACTIVE", "HISTORY"]},
+                }
+                if endpoint.operation == "listQueue"
+                else {
+                    "severity": {"type": "string", "enum": ["WARNING", "CRITICAL"]},
+                    "unread": {"type": "boolean"},
+                }
+            )
+            for name, schema in filters.items():
                 op["parameters"].append(
                     {"name": name, "in": "query", "required": False, "schema": schema}
                 )
