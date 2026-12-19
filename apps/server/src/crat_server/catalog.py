@@ -224,6 +224,15 @@ ENDPOINTS = (
     ),
     Endpoint("put", "staff/benches/{id}", "updateBench", staff.UpdateBench, staff.Bench),
     Endpoint("get", "staff/benches/{id}/health", "getBenchHealth", None, staff.BenchHealth),
+    Endpoint("get", "staff/benches/{id}/profile", "getBenchProfile", None, staff.BenchProfile),
+    Endpoint(
+        "post",
+        "staff/benches/{id}/drain",
+        "scheduleMaintenance",
+        staff.BenchDrain,
+        api.Operation,
+        202,
+    ),
     Endpoint("get", "staff/attempts/{id}/run-budget", "getRunBudget", None, staff.RunBudget),
     Endpoint(
         "post",
@@ -490,6 +499,7 @@ def operation(endpoint: Endpoint) -> Json:
             "confirmRecalculation",
             "updateBench",
             "commandBench",
+            "scheduleMaintenance",
             "launchTest",
             "issueRegistrationToken",
         ):

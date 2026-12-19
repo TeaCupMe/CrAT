@@ -9,6 +9,7 @@ from pydantic import AwareDatetime, Field, StrictBool, model_validator
 from .api import InstrumentHealth
 from .attempts import AttemptStatus, AttemptSummary, Grade, GradeRevision, GradeScale, VersionRef
 from .common import Amount, Artifact, Contract, Count, Document, PositiveCount, Sha256, Text
+from .hardware import HardwareProfile
 from .moodle import GradeAction
 from .rest import Page
 from .runs import RunStatus
@@ -242,6 +243,18 @@ class StaffNotification(Document):
 
 class NotificationPage(Page[StaffNotification]):
     unread_count: Count
+
+
+class BenchProfile(Document):
+    bench_id: UUID
+    reference: VersionRef
+    profile: HardwareProfile
+    drain_run_id: UUID | None
+
+
+class BenchDrain(Revision):
+    run_id: UUID
+    reason: Annotated[Text, Field(max_length=1024)]
 
 
 class BenchHealth(Document):
