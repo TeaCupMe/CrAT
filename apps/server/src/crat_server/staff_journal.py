@@ -74,8 +74,7 @@ def attempts(
         """
                 + _ACCESS
                 + """
-        JOIN attempts a ON a.id=i.attempt_id LEFT JOIN submission_policies s ON s.attempt_id=a.id
-         LEFT JOIN virtual_runs v ON v.attempt_id=a.id
+        JOIN attempts a ON a.id=i.attempt_id LEFT JOIN virtual_runs v ON v.attempt_id=a.id
         WHERE b.lab_id=:lab
           AND (CAST(:assignment AS uuid) IS NULL OR i.binding_id=:assignment)
           AND (CAST(:status AS text) IS NULL OR a.status=:status)
