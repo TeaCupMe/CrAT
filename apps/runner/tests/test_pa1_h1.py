@@ -151,7 +151,7 @@ def test_cli_is_passive_and_redacted(
             "SECRET",
         )
     )
-    assert rig.gpio and rig.timers == [1, 0]
+    assert rig.gpio and rig.timers == [10, 0]
     assert PROBE + "/descriptors" in rig.monitored
     constructor.assert_not_called()
     kit.fake_process.Popen.assert_not_called()

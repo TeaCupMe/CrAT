@@ -123,6 +123,8 @@ class Commander:
                         code = process.wait(timeout=min(remaining, 0.1))
                     except subprocess.TimeoutExpired:
                         continue
+                    if monotonic() >= deadline:
+                        raise DriverError("probe", "read", "commander_timeout")
                     if code:
                         raise DriverError("probe", "read", "commander_failed")
                     return

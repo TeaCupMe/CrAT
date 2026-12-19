@@ -2,81 +2,39 @@
 
 import argparse
 import json
-import re
 import sys
 from hashlib import sha256
 from pathlib import Path
 
-from crat_runner.jlink_capture import PLATFORM, check_identity
-from crat_runner.pi_inventory import pinned
-from crat_scenario.image import MAX_FIRMWARE_BYTES, image_error
+from crat_runner.f411_images import (
+    PAIR,
+    parse_manifest,
+    read_bounded,
+    validate_pair,
+    verify_readback,
+)
+from crat_runner.f411_images import CheckError as CheckError
+from crat_runner.jlink_capture import PLATFORM
 
 BASELINE = Path(__file__).resolve().parents[1] / "firmware/f411/SHA256SUMS"
 TRIAL = BASELINE.parent / "pa1-brr136/SHA256SUMS"
-TRIAL_PREFIX = "pa1-brr136-"
-PAIR = ("reference", "partial")
 
 
-class CheckError(ValueError):
-    pass
-
-
-def _read(path: Path, limit: int) -> bytes:
-    if path.is_symlink():
-        raise CheckError("not_regular")
-    with pinned(path) as selected:
-        if not selected.is_file() or not 0 < selected.stat().st_size <= limit:
-            raise CheckError("invalid_size")
-        with selected.open("rb") as stream:
-            data = stream.read(limit + 1)
-    if not 0 < len(data) <= limit:
-        raise CheckError("invalid_size")
-    return data
+def _manifest(pa1_brr136: bool) -> bytes:
+    return read_bounded(TRIAL if pa1_brr136 else BASELINE, 4096)
 
 
 def baseline(*, pa1_brr136: bool = False) -> dict[str, str]:
-    # Use the reviewed digest file from the checkout, never one next to an input.
-    checksums: dict[str, str] = {}
-    manifest = TRIAL if pa1_brr136 else BASELINE
-    prefix = re.escape(TRIAL_PREFIX) if pa1_brr136 else ""
-    pattern = re.compile(r"([0-9a-f]{64})  " + prefix + r"([a-z]+)\.bin")
-    for row in _read(manifest, 4096).decode("ascii").splitlines():
-        match = pattern.fullmatch(row)
-        if not match or match[2] in checksums:
-            raise CheckError("invalid_baseline")
-        checksums[match[2]] = match[1]
-    if any(key not in checksums for key in PAIR) or len(set(checksums.values())) != len(checksums):
-        raise CheckError("invalid_baseline")
-    return checksums
+    return parse_manifest(_manifest(pa1_brr136), pa1_brr136=pa1_brr136)
 
 
 def known_pair(directory: Path, *, pa1_brr136: bool = False) -> dict[str, bytes]:
-    checksums = baseline(pa1_brr136=pa1_brr136)
-    prefix = TRIAL_PREFIX if pa1_brr136 else ""
-    pair: dict[str, bytes] = {}
-    for key in PAIR:
-        data = _read(directory / (prefix + key + ".bin"), MAX_FIRMWARE_BYTES)
-        if data[8:].startswith(b"CrAT SIMULATION ONLY"):
-            raise CheckError("virtual_image")
-        if image_error(data, PLATFORM):
-            raise CheckError("invalid_vectors")
-        if sha256(data).hexdigest() != checksums[key]:
-            raise CheckError("unknown_" + key)
-        pair[key] = data
-    return pair
+    return validate_pair(directory, _manifest(pa1_brr136), pa1_brr136=pa1_brr136)
 
 
 def verify_readbacks(pair: dict[str, bytes], records: Path) -> None:
-    """Compare two saved snapshots. Files cannot establish provenance, H1 or H3."""
     for key in PAIR:
-        idcode = _read(records / f"{key}.idcode.bin", 4)
-        size_kib = _read(records / f"{key}.flash-kib.bin", 2)
-        try:
-            check_identity(idcode, size_kib)
-        except ValueError as error:
-            raise CheckError("unexpected_target") from error
-        if _read(records / f"{key}.readback.bin", MAX_FIRMWARE_BYTES) != pair[key]:
-            raise CheckError("readback_mismatch_" + key)
+        verify_readback(key, pair[key], records)
 
 
 def main(argv: list[str] | None = None) -> int:
