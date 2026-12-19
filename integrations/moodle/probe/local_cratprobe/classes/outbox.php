@@ -7,7 +7,7 @@ final class outbox {
     private const TABLE = 'local_cratprobe_queue';
     private const ORDER = 'submittedat, id';
 
-    public static function enqueue(array $metadata, string $bytes): void {
+    public static function enqueue(array $metadata, string $bytes, int $teacherid = 0): void {
         global $DB;
         $key = ['submissionid' => (int)$metadata['external_attempt_id']];
         if ($DB->record_exists(self::TABLE, $key)) {
@@ -20,6 +20,7 @@ final class outbox {
             'size_bytes' => strlen($bytes),
         ];
         $DB->insert_record(self::TABLE, $key + [
+            'teacherid' => $teacherid,
             'assignmentid' => (int)$metadata['assignment_id'],
             'userid' => (int)$metadata['student_id'],
             'attemptnumber' => $metadata['attempt_number'],
@@ -98,7 +99,10 @@ final class outbox {
                 $DB->set_field(self::TABLE, 'blocked', $reply['code'], ['id' => $row->id]);
                 return 'blocked';
             }
-            $DB->set_field(self::TABLE, 'attemptuuid', $reply['id'], ['id' => $row->id]);
+            $DB->update_record(self::TABLE, [
+                'id' => $row->id, 'attemptuuid' => $reply['id'], 'nexttry' => 0,
+                'syncstate' => json_encode(['status' => $reply['status']], JSON_THROW_ON_ERROR),
+            ]);
             return 'registered';
         } finally {
             $lock->release();

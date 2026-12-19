@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<XMLDB PATH="local/cratprobe/db" VERSION="20261219" COMMENT="Durable CrAT submission outbox">
+<XMLDB PATH="local/cratprobe/db" VERSION="20261220" COMMENT="Durable CrAT submission outbox">
   <TABLES>
     <TABLE NAME="local_cratprobe_queue" COMMENT="One immutable snapshot per final submission">
       <FIELDS>
@@ -12,6 +12,8 @@
         <FIELD NAME="payload" TYPE="text" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="attemptuuid" TYPE="char" LENGTH="36" NOTNULL="false" SEQUENCE="false"/>
         <FIELD NAME="nexttry" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="teacherid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="syncstate" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
         <FIELD NAME="blocked" TYPE="char" LENGTH="32" NOTNULL="false" SEQUENCE="false"/>
       </FIELDS>
       <KEYS>
@@ -21,6 +23,19 @@
       <INDEXES>
         <INDEX NAME="studentattempts" UNIQUE="false" FIELDS="assignmentid, userid, submittedat, id"/>
       </INDEXES>
+    </TABLE>
+    <TABLE NAME="local_cratprobe_binding" COMMENT="CrAT assignment binding and recoverable pending request">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="assignmentid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="teacherid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="snapshot" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="pending" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+        <KEY NAME="assignment" TYPE="unique" FIELDS="assignmentid"/>
+      </KEYS>
     </TABLE>
   </TABLES>
 </XMLDB>
