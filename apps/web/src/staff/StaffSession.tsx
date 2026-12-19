@@ -148,7 +148,7 @@ export function StaffSession() {
           </Suspense>
         ) : benches ? (
           <Suspense fallback={<p role="status">Загружаем стенды…</p>}>
-            <BenchPanel api={api} lab={benches} exit={() => void load()} key={benches.id} />
+            <BenchPanel api={api} actor={view.user!.id} lab={benches} exit={() => void load()} key={benches.id} />
           </Suspense>
         ) : editing ? (
           <Suspense fallback={<p role="status">Открываем сценарии…</p>}>
