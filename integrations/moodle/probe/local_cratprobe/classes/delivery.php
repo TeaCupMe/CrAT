@@ -26,7 +26,7 @@ final class delivery {
         if ($isconflict) {
             $state['block'] = [
                 'id' => $reply['conflict_id'],
-                'observed' => $message['observed']['value'] ?? null,
+                'observed' => isset($message['observed']['value']) ? self::decimal($message['observed']['value']) : null,
                 'reason' => $message['reason'],
             ];
         } else {
