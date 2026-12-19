@@ -263,6 +263,23 @@ class ReportPolicy(Revision):
         return self
 
 
+class ReportCriterion(Contract):
+    id: Text
+    name: Text
+
+
+class ReportTiming(Contract):
+    id: Text
+    name: Text
+    criterion_ids: tuple[Text, ...]
+
+
+class AssignmentReportPolicy(Document):
+    policy: ReportPolicy
+    criteria: tuple[ReportCriterion, ...]
+    details: tuple[ReportTiming, ...]
+
+
 class AttemptRow(AttemptSummary):
     assignment_id: UUID
     student: Text
