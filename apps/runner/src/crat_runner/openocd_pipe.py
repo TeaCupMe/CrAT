@@ -14,6 +14,12 @@ from time import monotonic
 type Check = Callable[[], None]
 _COMMAND = ("/usr/bin/openocd", "-f", "/proc/self/fd/4")
 _MAX_REPLY = 32768
+# Linux UAPI <linux/fcntl.h>. Some standalone Python builds omit the
+# symbolic constants even when the host kernel implements file seals.
+_DUPFD_CLOEXEC = 1024 + 6
+_ADD_SEALS = 1024 + 9
+_GET_SEALS = 1024 + 10
+_SEALS = 0x01 | 0x02 | 0x04 | 0x08  # SEAL, SHRINK, GROW, WRITE
 # Only descriptor numbers appear in argv. Remap after close_fds in an isolated
 # interpreter, never via preexec_fn in a process that can have receiver threads.
 _BOOT = """
@@ -48,11 +54,10 @@ def _sealed(content: bytes) -> Generator[int]:
         if os.write(fd, content) != len(content):
             raise OSError("short_write")
         os.lseek(fd, 0, os.SEEK_SET)
-        seals = fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL
-        fcntl.fcntl(fd, fcntl.F_ADD_SEALS, seals)
-        if fcntl.fcntl(fd, fcntl.F_GET_SEALS) != seals:
+        fcntl.fcntl(fd, _ADD_SEALS, _SEALS)
+        if fcntl.fcntl(fd, _GET_SEALS) != _SEALS:
             raise OSError("unsealed")
-        source = fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 5)
+        source = fcntl.fcntl(fd, _DUPFD_CLOEXEC, 5)
         try:
             yield source
         finally:

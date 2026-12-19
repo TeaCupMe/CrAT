@@ -35,13 +35,18 @@ def test_private_descriptors_and_frames(tmp_path: Path, reply: bytes) -> None:
     child = tmp_path / "helper"
     child.write_text(
         f"""#!{sys.executable}
-import os, sys, fcntl
+import errno, os, sys
 assert os.listdir(".") == []
 assert sys.argv[1:] == ["-f", "/proc/self/fd/4"]
 assert "INHERITED" not in os.environ
 for fd, expected in [(3,b"image"),(4,b"config")]:
     assert os.read(fd, 10) == expected
-    assert fcntl.fcntl(fd,fcntl.F_GET_SEALS) & fcntl.F_SEAL_WRITE
+    try:
+        os.pwrite(fd, b"!", 0)
+    except OSError as error:
+        assert error.errno == errno.EPERM
+    else:
+        raise AssertionError("descriptor not sealed")
 assert os.read(0, 10) == b"test\\x1a"
 os.write(1, {reply!r})
 """
