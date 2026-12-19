@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   allowedCommands, benchFailure, canConfigure, canInvite, commands, configureBenches,
-  health, invite, localDemo, mayManage, readBenches, readOperation, requestCommand, states,
+  invite, localDemo, mayManage, readBenches, readOperation, requestCommand, states,
   type Bench, type Command, type Profile,
 } from "./benchControl";
 import { Icon, type ScreenProps } from "./ui";
+import BenchHealth from "./BenchHealth";
 import "./benches.css";
 
 type Directory = Awaited<ReturnType<typeof readBenches>>;
@@ -72,7 +73,7 @@ function Ticket({ value, dismiss }: { value: Invitation; dismiss: () => void }) 
   );
 }
 
-function Card({ bench, profiles }: { bench: Bench; profiles: Profile[] }) {
+function Card({ api, lab, bench, profiles }: ScreenProps & { bench: Bench; profiles: Profile[] }) {
   const known = profiles.find((profile) => profile.published.id === bench.profile.id);
   const color = bench.state === "READY" ? "COMPLETED"
     : ["OFFLINE", "FAULTED"].includes(bench.state) ? "TECHNICAL_ERROR"
@@ -86,23 +87,7 @@ function Card({ bench, profiles }: { bench: Bench; profiles: Profile[] }) {
       <p>{known ? profileName(known) : "Профиль v" + bench.profile.version} · r{bench.revision}</p>
       <small>Последняя связь · {bench.last_seen ? new Date(bench.last_seen).toLocaleString("ru") : "Нет данных"}</small>
       {bench.problem && <p className="note">{bench.problem}</p>}
-      <details>
-        <summary>Оборудование · {bench.instruments.length}</summary>
-        <small>Стенд · {bench.id}</small>
-        <small>Профиль · {bench.profile.id}</small>
-        <small>SHA-256 · {bench.profile.sha256}</small>
-        {!bench.instruments.length && <p>Нет данных диагностики по этой версии профиля.</p>}
-        {bench.instruments.map((item) => (
-          <div className="instrument" key={item.instrument}>
-            <div className="between">
-              <b>{item.instrument}</b>
-              <span className={item.status === "AVAILABLE" ? "sync" : "miss"}>{health[item.status]}</span>
-            </div>
-            <small>{item.driver} · {item.driver_version}</small>
-            <small>{item.channels.join(" · ")}</small>
-          </div>
-        ))}
-      </details>
+      <BenchHealth api={api} lab={lab} bench={bench} />
     </>
   );
 }
@@ -243,7 +228,7 @@ export default function BenchPanel({ api, lab, exit }: ScreenProps & { exit: () 
           <div className="tiles">
             {directory.items.map((bench) => (
               <section className="card box bench" key={bench.id}>
-                <Card bench={bench} profiles={directory.profiles} />
+                <Card api={api} lab={lab} bench={bench} profiles={directory.profiles} />
                 {manage && ticket?.bench === bench.id && bench.state === "UNREGISTERED" &&
                   <Ticket value={ticket} dismiss={reload} />}
                 {manage && config === bench.id && settings(bench)}

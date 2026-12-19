@@ -44,3 +44,17 @@
     }
   }
 }
+
+.panel .bench-screen .bench {
+  .instrument { padding-block: 10px; border-top: 1px solid var(--line); }
+  .failure-counter {
+    margin-top: 8px;
+    background: var(--bg);
+    border-left: 3px solid var(--muted);
+    border-radius: 3px;
+    padding: 8px 10px;
+    small { margin-top: 4px; }
+    &.quarantined { border-color: var(--red); }
+    &.quarantined strong { color: var(--red); }
+  }
+}

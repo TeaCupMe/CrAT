@@ -117,3 +117,16 @@
     strong { text-align: right; }
   }
 }
+
+.panel .staff-session .journal .run-budget {
+  background: var(--bg);
+  margin-block: 16px;
+  border-radius: 12px;
+  padding: 14px;
+  h3, form { margin: 0; }
+  p { margin-bottom: 8px; }
+  button[type="submit"] { margin-top: 12px; }
+  textarea { display: block; margin-top: 6px; width: 100%; resize: vertical; }
+  label.consent { display: flex; gap: 8px; align-items: center; }
+  input[type="checkbox"] { flex: 0 0 18px; margin: 0; height: 18px; accent-color: var(--link); }
+}
