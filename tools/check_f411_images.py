@@ -12,6 +12,8 @@ from crat_runner.pi_inventory import pinned
 from crat_scenario.image import MAX_FIRMWARE_BYTES, image_error
 
 BASELINE = Path(__file__).resolve().parents[1] / "firmware/f411/SHA256SUMS"
+TRIAL = BASELINE.parent / "pa1-brr136/SHA256SUMS"
+TRIAL_PREFIX = "pa1-brr136-"
 PAIR = ("reference", "partial")
 
 
@@ -32,11 +34,14 @@ def _read(path: Path, limit: int) -> bytes:
     return data
 
 
-def baseline() -> dict[str, str]:
+def baseline(*, pa1_brr136: bool = False) -> dict[str, str]:
     # Use the reviewed digest file from the checkout, never one next to an input.
     checksums: dict[str, str] = {}
-    for row in _read(BASELINE, 4096).decode("ascii").splitlines():
-        match = re.fullmatch(r"([0-9a-f]{64})  ([a-z]+)\.bin", row)
+    manifest = TRIAL if pa1_brr136 else BASELINE
+    prefix = re.escape(TRIAL_PREFIX) if pa1_brr136 else ""
+    pattern = re.compile(r"([0-9a-f]{64})  " + prefix + r"([a-z]+)\.bin")
+    for row in _read(manifest, 4096).decode("ascii").splitlines():
+        match = pattern.fullmatch(row)
         if not match or match[2] in checksums:
             raise CheckError("invalid_baseline")
         checksums[match[2]] = match[1]
@@ -45,11 +50,12 @@ def baseline() -> dict[str, str]:
     return checksums
 
 
-def known_pair(directory: Path) -> dict[str, bytes]:
-    checksums = baseline()
+def known_pair(directory: Path, *, pa1_brr136: bool = False) -> dict[str, bytes]:
+    checksums = baseline(pa1_brr136=pa1_brr136)
+    prefix = TRIAL_PREFIX if pa1_brr136 else ""
     pair: dict[str, bytes] = {}
     for key in PAIR:
-        data = _read(directory / (key + ".bin"), MAX_FIRMWARE_BYTES)
+        data = _read(directory / (prefix + key + ".bin"), MAX_FIRMWARE_BYTES)
         if data[8:].startswith(b"CrAT SIMULATION ONLY"):
             raise CheckError("virtual_image")
         if image_error(data, PLATFORM):
@@ -78,6 +84,11 @@ def main(argv: list[str] | None = None) -> int:
         description="Сверить образы H2 и сохранённые копии Flash STM32F411CEU6"
     )
     parser.add_argument("directory", type=Path, help="Каталог сборки CMake")
+    parser.add_argument(
+        "--pa1-brr136",
+        action="store_true",
+        help="Ожидать отдельную пару pa1-brr136-*.bin для проверенного комплекта CP2102",
+    )
     parser.add_argument("--readbacks", type=Path, help="Отдельный каталог ранее записанных файлов")
     args = parser.parse_args(argv)
     report: dict[str, object] = {
@@ -89,7 +100,9 @@ def main(argv: list[str] | None = None) -> int:
         "ok": False,
     }
     try:
-        pair = known_pair(args.directory)
+        if args.pa1_brr136:
+            report["image_set"] = "pa1-brr136"
+        pair = known_pair(args.directory, pa1_brr136=args.pa1_brr136)
         report["images"] = {
             key: {"size_bytes": len(data), "sha256": sha256(data).hexdigest()}
             for key, data in pair.items()

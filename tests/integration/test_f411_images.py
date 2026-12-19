@@ -33,6 +33,39 @@ def pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
 
 def test_baseline() -> None:
     assert set(images.baseline()) == {"reference", "partial", "empty", "fake", "selftest"}
+    trial = images.baseline(pa1_brr136=True)
+    assert trial.keys() == images.baseline().keys()
+    assert set(trial.values()).isdisjoint(images.baseline().values())
+
+
+def test_pa1_trial_is_opt_in_and_uses_its_own_hashes(
+    pair: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    build, copies = pair
+    manifest = build.parent / "trial"
+    monkeypatch.setattr(images, "TRIAL", manifest)
+    rows: list[str] = []
+    for role in images.PAIR:
+        filename = f"pa1-brr136-{role}.bin"
+        trial = (build / f"{role}.bin").read_bytes() + b"136"
+        (build / filename).write_bytes(trial)
+        rows.append(f"{sha256(trial).hexdigest()}  {filename}")
+    manifest.write_text("\n".join(rows), encoding="ascii")
+    args = [str(build), "--pa1-brr136", "--readbacks", str(copies)]
+    assert images.main(args) == 1
+    assert json.loads(capsys.readouterr().out)["problem"] == "readback_mismatch_reference"
+    for role in images.PAIR:
+        (copies / f"{role}.readback.bin").write_bytes(
+            (build / f"pa1-brr136-{role}.bin").read_bytes()
+        )
+    assert images.main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["image_set"] == "pa1-brr136" and report["readbacks"] == "matched"
+    assert not report["hardware_access"] and report["admission"] == "requires_engineer"
+    (build / "pa1-brr136-reference.bin").write_bytes((build / "reference.bin").read_bytes())
+    with pytest.raises(images.CheckError, match="unknown_reference"):
+        images.known_pair(build, pa1_brr136=True)
+    assert images.known_pair(build)["reference"] == (build / "reference.bin").read_bytes()
 
 
 def test_offline_only(pair: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
