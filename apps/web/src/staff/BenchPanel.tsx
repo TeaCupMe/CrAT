@@ -5,6 +5,7 @@ import {
   type Bench, type Command, type Profile,
 } from "./benchControl";
 import { Icon, type ScreenProps } from "./ui";
+import BenchMonitor, { type Target } from "./BenchMonitor";
 import PiDiagnostics from "./PiDiagnostics";
 import BenchHealth from "./BenchHealth";
 import BenchOverview, { BenchState, Instruments } from "./BenchOverview";
@@ -95,6 +96,7 @@ function Card({ api, lab, bench, profiles }: ScreenProps & { bench: Bench; profi
 }
 
 export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { actor: string; exit: () => void }) {
+  const [target, jump] = useState<Target>({ pane: "benches" });
   const [directory, show] = useState<Directory>();
   const [sequence, refresh] = useState(0);
   const [config, edit] = useState("");
@@ -202,7 +204,7 @@ export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { ac
           <button disabled={busy} onClick={exit}>К лабораториям</button>
         </div>
       </section>
-      {manage && <PiDiagnostics />}
+
       {error && <p className="note error" role="alert">{error}</p>}
       {message && <p className="note" role="status">{message}</p>}
       {waiting && <p className="note" role="status">{commands[waiting.action]} · Ждём подтверждения от раннера
@@ -210,6 +212,10 @@ export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { ac
       </p>}
       {!directory ? !error && <p role="status">Загружаем стенды…</p> : (
         <>
+          {manage && <BenchMonitor target={target} jump={jump} api={api} lab={lab} benches={directory.items}
+            locked={busy || !!config || !!ticket} />}
+          {(!manage || target.pane === "benches") && <>
+          {manage && <PiDiagnostics />}
           <div className="card box heading">
             <div>
               <b>Стендов · {directory.items.length}</b>
@@ -228,7 +234,8 @@ export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { ac
             <p>Используйте отдельную тестовую лабораторию. Физическое оборудование не подключается.</p>
             {settings()}
           </section>}
-          <BenchOverview actor={actor} lab={lab.id} items={directory.items} profiles={directory.profiles}
+          <BenchOverview initial={target.pane === "benches" ? target.bench : undefined}
+            actor={actor} lab={lab.id} items={directory.items} profiles={directory.profiles}
             locked={busy || !!config || !!ticket}>
             {(bench) => (
               <section className="card box bench" key={bench.id}>
@@ -277,6 +284,7 @@ export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { ac
               </section>
             )}
           </BenchOverview>
+          </>}
         </>
       )}
     </>

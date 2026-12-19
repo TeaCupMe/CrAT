@@ -1,0 +1,19 @@
+.panel .bench-screen {
+  .bench-tabs { margin-bottom: 18px; }
+  .monitor {
+    .queue-fields {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: end;
+      gap: 12px;
+      label { display: grid; gap: 6px; min-width: 0; flex: 1 1 200px; }
+      select { width: 100%; text-overflow: ellipsis; }
+    }
+    article { margin-block: 12px; padding: 14px; border-radius: 10px; background: var(--bg); }
+    article.WARNING { border-left: 4px solid var(--warning); }
+    article.CRITICAL { border-left: 4px solid var(--red); }
+    small { margin-block: 6px; }
+    .actions { margin-top: 12px; }
+    code { user-select: all; }
+  }
+}

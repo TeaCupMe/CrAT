@@ -4,7 +4,7 @@ import { available, defaults, labels, overview, preference, profileLabel, type F
 import { Icon } from "./ui";
 
 type Props = {
-  items: Bench[]; profiles: Profile[]; actor: string; lab: string; locked: boolean;
+  initial?: string; items: Bench[]; profiles: Profile[]; actor: string; lab: string; locked: boolean;
   children: (bench: Bench) => ReactNode;
 };
 
@@ -28,11 +28,11 @@ export function Instruments({ bench }: { bench: Bench }) {
 
 const columns = Object.keys(labels) as Order[];
 
-export default function BenchOverview({ items, profiles, actor, lab, locked, children }: Props) {
+export default function BenchOverview({ initial, items, profiles, actor, lab, locked, children }: Props) {
   const [choice] = useState(() => preference(actor, lab));
   const [mode, select] = useState(choice.read);
-  const [filter, update] = useState(defaults);
-  const [opened, expand] = useState("");
+  const [filter, update] = useState({ ...defaults, search: initial ?? "" });
+  const [opened, expand] = useState(initial ?? "");
   const visible = overview(items, profiles, filter);
 
   function change(next: Partial<Filter>) {
