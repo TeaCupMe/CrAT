@@ -148,6 +148,10 @@ export const staffRoutes = {
     "method": "GET",
     "path": "/api/v1/staff/versions/{id}"
   },
+  "publishMoodleCheck": {
+    "method": "POST",
+    "path": "/api/v1/staff/versions/{id}/moodle"
+  },
   "restoreDraft": {
     "method": "POST",
     "path": "/api/v1/staff/versions/{id}/restore"
