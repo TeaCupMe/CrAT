@@ -89,7 +89,8 @@ def upgrade() -> None:
                 AND b.profile_id=c.profile_id AND b.runner_id=NEW.runner_id
                 AND p.expires_at>clock_timestamp() AND a.lab_id='{_LAB}'
             )) OR (NEW.mode='virtual' AND EXISTS (
-                SELECT FROM submission_inputs i JOIN assignment_bindings a USING(instance_id,binding_id)
+                SELECT FROM submission_inputs i
+                JOIN assignment_bindings a USING(instance_id,binding_id)
                 WHERE i.attempt_id=NEW.attempt_id AND a.lab_id='{_LAB}'
             )) THEN
                 RAISE EXCEPTION 'Run outside admitted mode' USING ERRCODE='23514';

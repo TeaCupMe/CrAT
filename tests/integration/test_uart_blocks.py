@@ -99,6 +99,9 @@ def _fixture(
     return report, job, lab
 
 
+synthetic_capture = _fixture
+
+
 def _restore(bundle: Bundle, job: api.Assignment, lab: ParsedScenario) -> dict[str, Any]:
     return restore_physical_report(
         bundle, job, lab, PROFILE, manifest_sha256=sha256(bundle.manifest).hexdigest()

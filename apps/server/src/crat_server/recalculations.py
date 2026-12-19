@@ -9,6 +9,7 @@ from crat_contracts import api, staff
 from crat_contracts.attempts import GradeRevision
 from crat_contracts.jobs import JobRequest, JobSnapshot, StaffOperation
 
+from . import pa1
 from . import staff_access as access
 from .authorization import Principal
 from .grading import ENGINE_VERSION
@@ -20,6 +21,8 @@ from .staff_journal import assignment_scope
 def authorize(db: Connection, actor: Principal, attempts: tuple[UUID, ...], rubric: UUID) -> UUID:
     lab = assignment_scope(db, actor, attempts)
     access.require(db, actor, lab, "grade")
+    if lab == pa1.LAB:
+        raise ApiProblem(403, "forbidden")
     if not db.scalar(
         text("""
         SELECT 1 FROM published_versions p JOIN staff_content s USING(item_id)

@@ -15,6 +15,7 @@ from crat_contracts.bundle import requires_phase_journal
 from crat_contracts.hardware import HardwareRequirements
 from crat_contracts.scenario import Scenario
 
+from . import pa1
 from .attempts import record_binding, record_firmware_access
 from .content import Content
 from .database import database
@@ -47,6 +48,8 @@ def publish_check(
     public_criteria: tuple[str, ...] = (),
 ) -> None:
     """Expose one immutable version with an explicit allowlist of public criteria."""
+    if lab_id == pa1.LAB and not pa1.pinned(db, check_version_id):
+        raise ApiProblem(403, "forbidden")
     content = Content(db)
     check = content.check_version(check_version_id)
     rubric = content.version(check.rubric.id).document_jsonb

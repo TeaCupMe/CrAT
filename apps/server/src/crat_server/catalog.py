@@ -2,7 +2,7 @@
 
 import re
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from pydantic import BaseModel
@@ -83,7 +83,7 @@ class Endpoint:
 
 
 # The running FastAPI app exposes only implemented routes. Keep the rest design-only.
-ENDPOINTS = (
+_BASE_ENDPOINTS = (
     Endpoint("post", "lms/teacher-links", "linkTeacher", moodle.TeacherCode, moodle.TeacherLink),
     Endpoint(
         "post", "lms/check-catalog", "listLmsChecks", moodle.CourseAccess, moodle.CheckCatalog
@@ -416,6 +416,24 @@ ENDPOINTS = (
 )
 
 
+def physical_operation(operation: str) -> str:
+    return "physical" + operation[:1].upper() + operation[1:]
+
+
+_PHYSICAL = {
+    physical_operation(e.operation): e
+    for e in _BASE_ENDPOINTS
+    if e.path.startswith("runner/") and not e.path.startswith("runner/monitors/")
+}
+ENDPOINTS = (
+    *_BASE_ENDPOINTS,
+    *(
+        replace(e, operation=name, path=e.path.replace("runner/", "runner/physical/", 1))
+        for name, e in _PHYSICAL.items()
+    ),
+)
+
+
 def ref(model: Model) -> Json:
     return {"$ref": f"#/components/schemas/{model.__name__}"}
 
@@ -478,6 +496,13 @@ def runner_errors(endpoint: Endpoint) -> dict[str, int]:
 
 
 def operation(endpoint: Endpoint) -> Json:
+    if endpoint.operation in _PHYSICAL:
+        physical = operation(_PHYSICAL[endpoint.operation])
+        physical["operationId"] = endpoint.operation
+        for parameter in physical["parameters"]:
+            if parameter["name"] == api.PROTOCOL_HEADER:
+                parameter["schema"]["enum"] = ["1.1"]
+        return physical
     group = endpoint.path.split("/")[0]
     staff_command = group == "staff" and endpoint.method != "get"
     result: Json = {"description": "Success", "headers": REQUEST_HEADERS}

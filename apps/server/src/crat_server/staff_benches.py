@@ -13,7 +13,7 @@ from crat_contracts.attempts import VersionRef
 from crat_contracts.hardware import HardwareProfile
 from crat_contracts.rest import API_PREFIX, ErrorResponse, PageQuery
 
-from . import recalculations, run_budget, staff_journal, staff_trials
+from . import pa1, recalculations, run_budget, staff_journal, staff_trials
 from . import runner_store as runners
 from . import staff_access as access
 from .authorization import Principal
@@ -133,7 +133,7 @@ def _check(row: RowMapping, body: staff.Revision) -> None:
 
 
 def _profile(db: Connection, lab: UUID, name: str, id: UUID) -> None:
-    if lab == DEMO_LAB:
+    if lab in (DEMO_LAB, pa1.LAB):
         raise ApiProblem(403, "forbidden")
     if "\x00" in name or not name.strip():
         raise ApiProblem(422, "validation_error")

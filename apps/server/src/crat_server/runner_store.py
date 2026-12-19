@@ -19,7 +19,7 @@ from crat_contracts.rest import Audience
 from crat_contracts.runs import Run, RunStatus, StudentOrigin, TestOrigin
 from crat_scenario.hardware import HardwareError, check_hardware
 
-from . import instrument_health, run_budget
+from . import instrument_health, pa1, run_budget
 from .assignment_queue import available_channels, select_attempt
 from .authorization import Principal
 from .content import Content
@@ -30,7 +30,7 @@ from .rest import ApiProblem, negotiate
 from .runner_protocol import RegistrationGrant, RunProtocol, check_ready
 from .trial_queue import expire_pending, select_trial
 
-type Mode = Literal["virtual", "monitor"]
+type Mode = Literal["virtual", "monitor", "physical"]
 
 TIMING = api.RunnerTiming()
 ACTIVE = "status IN ('ASSIGNED','PREPARING','FLASHING','EXECUTING','UPLOADING')"
@@ -60,6 +60,8 @@ def issue_invitation(
     db: Connection, bench_id: UUID, lab_id: UUID, profile_id: UUID, *, mode: Mode = "virtual"
 ) -> str:
     """Provision one fixed mode and profile. Never repurpose another enrollment."""
+    if (mode == "physical") != (lab_id == pa1.LAB):
+        raise ValueError("Physical mode requires the dedicated PA1 lab")
     if lab_id == DEMO_LAB or not profile_allowed(db, lab_id, profile_id, trusted=True):
         raise ValueError("Expected a non-demo lab and published hardware profile")
     token = token_urlsafe(32)
@@ -86,7 +88,11 @@ def issue_invitation(
             "profile": profile_id,
             "mode": mode,
             "monitor": mode == "monitor",
-            "name": "Пассивное наблюдение" if mode == "monitor" else "Виртуальный стенд",
+            "name": "Контроль PA1"
+            if mode == "physical"
+            else "Пассивное наблюдение"
+            if mode == "monitor"
+            else "Виртуальный стенд",
             "digest": sha256(token.encode()).digest(),
         },
     )
@@ -126,6 +132,10 @@ def register(
     )
     if not bench:
         raise ApiProblem(401, "unauthenticated")
+    if mode == "physical":
+        if negotiate(request) != "1.1":
+            raise ApiProblem(409, "incompatible_version")
+        pa1.require_permit(db, bench["bench_id"])
     grant = RegistrationGrant(
         bench["bench_id"],
         Content(db).version(bench["profile_id"]).reference(),
@@ -199,7 +209,7 @@ def verify(
     runner = db.scalar(
         text("""
         SELECT runner_id FROM runner_benches WHERE token_digest=:digest
-          AND (CAST(:mode AS text) IS NULL OR mode=:mode) FOR UPDATE
+          AND ((CAST(:mode AS text) IS NULL AND mode<>'physical') OR mode=:mode) FOR UPDATE
     """),
         {"digest": sha256(token.encode()).digest(), "mode": mode},
     )
@@ -231,8 +241,20 @@ def _release(db: Connection, run_id: UUID, flashed: bool) -> None:
         text("UPDATE test_requests SET status='FAILED' WHERE id=:id AND status='RUNNING'"),
         {"id": run_id},
     )
-    attempt = db.scalar(text("SELECT attempt_id FROM runner_runs WHERE id=:id"), {"id": run_id})
-    if attempt:
+    attempt, mode = db.execute(
+        text("SELECT attempt_id,mode FROM runner_runs WHERE id=:id"), {"id": run_id}
+    ).one()
+    if mode == "physical":
+        db.execute(
+            text("""
+            UPDATE attempts SET status='TECHNICAL_ERROR',
+            feedback='Физический запуск не завершён. Автоматический повтор запрещён.',
+            assignment_losses=assignment_losses+:lost
+            WHERE id=:attempt AND status='RUNNING'
+        """),
+            {"attempt": attempt, "lost": int(not flashed)},
+        )
+    elif attempt:
         run_budget.load(db, attempt, lock=True).release(db, flashed=flashed)
     db.execute(
         text("""
@@ -246,6 +268,7 @@ def _release(db: Connection, run_id: UUID, flashed: bool) -> None:
 def expire_runs(db: Connection) -> int:
     """May be invoked by the scheduler or opportunistically before selecting work."""
     expire_pending(db)
+    pa1.expire_permits(db)
     rows = db.execute(
         text(f"""
         SELECT r.id,r.status FROM runner_runs r JOIN runner_benches b USING(bench_id)
@@ -418,7 +441,8 @@ class Runner:
             .mappings()
             .one()
         )
-        if self.bench["mode"] != "virtual":
+        self.physical = self.bench["mode"] == "physical"
+        if self.bench["mode"] == "monitor" or (self.physical and not self.bench["token_digest"]):
             raise ApiProblem(401, "unauthenticated")
         self.health = instrument_health.Health.model_validate(self.bench["faults"])
         self.profile = Content(db).version(self.bench["profile_id"]).reference()
@@ -556,6 +580,8 @@ class Runner:
         if not self.bench["heartbeat"]:
             raise ApiProblem(409, "bench_not_ready")
         check_ready(api.Heartbeat.model_validate(self.bench["heartbeat"]), self.profile, body)
+        if self.physical:
+            return None
         self.db.execute(
             text("""
             DELETE FROM runner_waiters WHERE bench_id=:bench AND
@@ -641,21 +667,38 @@ class Runner:
         ):
             raise ApiProblem(409, "bench_not_ready")
         heartbeat = api.Heartbeat.model_validate(self.bench["heartbeat"])
-        candidate = select_attempt(
-            self.db,
-            self.bench["lab_id"],
-            self.profile,
-            heartbeat,
-            body,
-            virtual_queue=True,
-            protocol_version=self.bench["protocol_version"],
-            bench_id=self.bench["bench_id"],
-            tags=frozenset(self.bench["queue_tags"]),
-            ticket=ticket,
-        )
+        if self.physical:
+            check_ready(heartbeat, self.profile, body)
+            candidate = pa1.require_permit(self.db, self.bench["bench_id"])
+            hardware = HardwareProfile.model_validate(
+                Content(self.db).version(self.profile.id).document_jsonb
+            )
+            channels = available_channels(hardware, self.health.effective(heartbeat), body)
+            check = Content(self.db).check_version(candidate.submission.check_version_id)
+            requirements = HardwareRequirements.model_validate(
+                Content(self.db).version(check.hardware_requirements.id).document_jsonb
+            )
+            if any(
+                b.channel not in channels.get(b.instrument, ())
+                for b in check_hardware(hardware, requirements)
+            ):
+                raise ApiProblem(409, "bench_not_ready")
+        else:
+            candidate = select_attempt(
+                self.db,
+                self.bench["lab_id"],
+                self.profile,
+                heartbeat,
+                body,
+                virtual_queue=True,
+                protocol_version=self.bench["protocol_version"],
+                bench_id=self.bench["bench_id"],
+                tags=frozenset(self.bench["queue_tags"]),
+                ticket=ticket,
+            )
         trial = None
         streak = self.bench["priority_streak"]
-        if (
+        if not self.physical and (
             candidate is None
             or choose_category({"TEST", "STUDENT"}, streak, priority_limit()) == "TEST"
         ):
@@ -727,9 +770,9 @@ class Runner:
             self.db.execute(
                 text("""
                 INSERT INTO runner_runs(id,runner_id,bench_id,attempt_id,test_id,number,assignment,
-                    expires_at,status,protocol_version)
+                    expires_at,status,protocol_version,mode,runner_version)
                 VALUES(:id,:runner,:bench,:attempt,:test,:number,CAST(:body AS jsonb),
-                       :expiry,'ASSIGNED',:protocol)
+                       :expiry,'ASSIGNED',:protocol,:mode,:version)
             """),
                 params
                 | {
@@ -740,6 +783,8 @@ class Runner:
                     "body": assignment.model_dump_json(),
                     "expiry": assignment.lease.expires_at,
                     "protocol": self.bench["protocol_version"],
+                    "mode": self.bench["mode"],
+                    "version": heartbeat.runner_version,
                 },
             )
         self.db.execute(
@@ -813,6 +858,15 @@ class Runner:
     def flashing(self, run_id: UUID, body: api.LeaseRequest) -> api.Lease:
         run = self.load(run_id)
         previous = run.status
+        if self.physical:
+            attempt = pa1.require_permit(self.db, self.bench["bench_id"], running=True)
+            origin = run.assignment.run.origin
+            if (
+                not isinstance(origin, StudentOrigin)
+                or origin.attempt_id != attempt.id
+                or run.assignment.firmware != attempt.submission.firmware
+            ):
+                raise ApiProblem(403, "forbidden")
         lease = run.start_flashing(now(self.db), body)
         if previous == RunStatus.PREPARING:
             self.db.execute(
