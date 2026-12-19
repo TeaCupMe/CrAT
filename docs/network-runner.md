@@ -46,6 +46,60 @@ sudo /usr/bin/python3 -I deploy/runner/install.py diagnose
 
 Установщик создаёт отдельную системную учётную запись без интерактивного входа и дополнительных групп. Исполняемые файлы принадлежат root. Приватный каталог `/var/lib/crat-runner` с правами 0700 принадлежит службе. [Файл службы](../deploy/runner/crat-runner.service) задаёт `UMask=0077`, изолированные устройства и временный каталог, запускает только `serve-virtual`. Сведения о параметрах приведены в [systemd.exec](https://man7.org/linux/man-pages/man5/systemd.exec.5.html) и [systemd.service для Ubuntu 24.04](https://manpages.ubuntu.com/manpages/noble/man5/systemd.service.5.html). До регистрации автоматического запуска нет.
 
+## Пассивная диагностика Raspberry Pi без DUT
+
+Локальная команда `diagnose-pi` работает отдельно от службы, без регистрации и заданий K2. Оставьте плату отключённой от программатора, USB-UART и GPIO. Для проверки понадобятся только Raspberry Pi, J-Link и CP2102, подключённые по USB к хосту. Порядок первичной инвентаризации и статус H1 приведены в [паспорте стенда](base-bench.md).
+
+Установите версию раннера с этой командой. Если служба уже установлена, используйте `sudo /usr/bin/python3 -I deploy/runner/install.py update` из доверенной копии репозитория. Проверьте наличие команды через `/opt/crat-runner/current/venv/bin/crat-runner diagnose-pi --help`.
+
+В [образце карты](../examples/bench/pi3-map.json) стоят учебные порты. Перед проверкой сверьте их с `python3 tools/bench_inventory.py`. Пример ниже подставляет порты из предыдущего прогона Raspberry Pi 3, где J-Link был на `1-1.5`, CP2102 на `1-1.4`. Если порт изменился, исправьте локальную копию. Канал BCM27 указывает на проектную привязку в профиле.
+
+```sh
+work=$(mktemp -d /tmp/crat-pi.XXXXXXXX)
+sed -e 's/"2-2[.]1"/"1-1.5"/' -e 's/"2-2[.]2"/"1-1.4"/' \
+  examples/bench/pi3-map.json > "$work/pi3-map.json"
+cp examples/scenarios/uart_gpio_control_f411.yaml "$work/lab.yaml"
+sudo chgrp crat-runner "$work" "$work/pi3-map.json" "$work/lab.yaml"
+chmod 0750 "$work"
+chmod 0640 "$work/pi3-map.json" "$work/lab.yaml"
+
+sudo -u crat-runner -- /opt/crat-runner/current/venv/bin/crat-runner \
+  diagnose-pi "$work/lab.yaml" \
+  --profile /opt/crat-runner/current/blackpill_basic.yaml \
+  --map "$work/pi3-map.json" --verify-jlink --timeout 10
+```
+
+В последующих проверках можно указать постоянный путь к проверенной карте, например `--map /etc/crat-runner/pi3-map.json`. Файлы должны быть обычными файлами до 1 МиБ и доступны служебной учётной записи. Символьные ссылки на входные документы отклоняются. Проверка не требует токена. По умолчанию отводится 10 секунд, допустимы целые значения 1–60.
+
+### Как прочитать результат
+
+Команда возвращает JSON формата `crat.runner.pi-diagnostics/1`. Код выхода 0 означает `ok=true` для выбранного набора проверок. Если проверка не пройдена, команда возвращает 1 и перечисляет причины в `problems`. Ошибка аргументов командной строки даёт 2.
+
+| Поле | Что проверено |
+| --- | --- |
+| `host` | Raspberry Pi 3 Model B, Ubuntu 24.04, ядро aarch64, 64-разрядный Python 3.12 и совпадение эффективного UID с локальной записью crat-runner |
+| `dependencies` | Заголовки ELF AArch64 и права запуска [J-Link Commander](https://kb.segger.com/J-Link_Commander), заголовки libjlinkarm.so и libusb-1.0.so.0. Дополнительно сообщается наличие кандидатов libgpiod.so.2 и pySerial. Нет запуска программ или загрузки библиотек приборов |
+| `inventory` | Отфильтрованный снимок выбранных приборов. В `usb_access` показаны актуальные узлы и права, в `gpio_info` только контроллер GPIO SoC. Серийные номера и названия USB-устройств не читаются |
+| `instruments`, `excluded` | Для каждой роли показаны каналы и причины исключения. Профиль и сценарий проверяются до обращения к приборам |
+| `jlink_verification` | При `--verify-jlink` дополнительно сверяются первые 18 байт дескриптора USB из sysfs с VID/PID карты. Успех даёт `matched`, пропуск из-за недоступности или неоднозначности даёт `skipped`. Без флага возвращается `not_requested` |
+| `snapshot_matches` | Совпадение снимка с картой и профилем. При этом могут оставаться проблемы окружения и учётной записи |
+
+Диагностика ищет `JLinkExe` в `/opt/SEGGER/JLink`, `/usr/bin`, `/usr/local/bin`, а `libjlinkarm.so` рядом с исполняемым файлом и в стандартных каталогах библиотек. Результат `arm64_elf` подтверждает формат файла. Версию Commander, работоспособность загрузчика и сеанс отладки предстоит проверить отдельно.
+
+| Код причины | Что проверить |
+| --- | --- |
+| `privileged_user`, `service_account_unverified` | Запуск от root блокируется. При запуске под другой непривилегированной учётной записью видны её собственные права. Повторите от имени crat-runner |
+| `host_architecture`, `host_model`, `host_os` | Данные хоста. До устранения несоответствия узлы устройств не проверяются |
+| `invalid_map`, `channel_not_observable`, `instrument_set_mismatch` | Имена приборов, роль GPIO и каналы наблюдения в локальной карте |
+| `probe_binding_mismatch`, `serial_binding_mismatch`, `probe_ambiguous`, `serial_ambiguous` | Порт и уникальность VID/PID. При нескольких одинаковых адаптерах автоматического выбора нет |
+| `probe_access_denied`, `serial_access_denied`, `gpio_access_denied` | Политику доступа именно к указанному устройству. Расширять права на все USB или GPIO для этой диагностики не требуется |
+| `probe_descriptor_mismatch`, `probe_changed`, `serial_changed` | Дескриптор, стабильность подключения и повторный снимок после переподключения |
+| `serial_driver_missing`, `serial_tty_unresolved` | Привязку драйвера cp210x и единственный ttyUSB, принадлежащий CP2102 |
+| `gpio_controller_unresolved`, `gpio_ambiguous`, `gpio_metadata_unavailable` | Однозначность контроллера с `brcm,bcm2835-gpio` в дереве устройств и доступность метаданных. Подбор по номеру gpiochip исключён |
+| `diagnostic_timeout` | Превышен общий срок. Проверьте доступность локальных файлов и стабильность USB перед повтором |
+
+Права USB и UART проверяются по метаданным без открытия узлов. Для GPIO выполняется только чтение [GPIO_GET_CHIPINFO_IOCTL](https://docs.kernel.org/userspace-api/gpio/gpio-get-chipinfo-ioctl.html) у однозначно выбранного контроллера. Линии не запрашиваются. Не выполняются управление DTR/RTS, передача UART, подключение SWD, программирование и сброс. Проверка от имени службы вне systemd не обходит и не проверяет `PrivateDevices=yes` действующей виртуальной службы. Даже при успехе сохраняются `admission=requires_engineer` и `dut_verified=false`. Допуск H1 остаётся отдельным решением инженера.
+
 ## Регистрация
 
 Администратор на сервере с настроенным `CRAT_DATABASE_URL` выдаёт
