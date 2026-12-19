@@ -64,6 +64,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/lms/attempts/{id}/conflict-observations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["updateGradeConflict"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/lms/attempts/{id}/conflicts": {
         parameters: {
             query?: never;
@@ -138,6 +154,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["approveGrade"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lms/resolution-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["approveResolution"];
         delete?: never;
         options?: never;
         head?: never;
@@ -375,7 +407,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["getReportPolicy"];
         put: operations["setReportPolicy"];
         post?: never;
         delete?: never;
@@ -426,6 +458,38 @@ export interface paths {
         get: operations["downloadFirmware"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/staff/attempts/{id}/grade-conflict": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getGradeConflict"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/staff/attempts/{id}/grade-resolutions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resolveGradeConflict"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1101,6 +1165,21 @@ export interface components {
              */
             schema_version: "1.0";
         };
+        /** AssignmentReportPolicy */
+        AssignmentReportPolicy: {
+            /** Criteria */
+            criteria: components["schemas"]["ReportCriterion"][];
+            /** Details */
+            details: components["schemas"]["ReportTiming"][];
+            /** Effective From */
+            effective_from: string | null;
+            policy: components["schemas"]["ReportPolicy"];
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "1.0";
+        };
         /** Attempt */
         Attempt: {
             /** @default null */
@@ -1635,6 +1714,28 @@ export interface components {
              */
             schema_version: "1.0";
         };
+        /** ConflictObservation */
+        ConflictObservation: {
+            address: components["schemas"]["AttemptAddress"];
+            current_scale: components["schemas"]["GradeScale"];
+            grade: components["schemas"]["GradeRevision"];
+            observed: components["schemas"]["Grade"] | null;
+            /**
+             * Previous Conflict Id
+             * Format: uuid
+             */
+            previous_conflict_id: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "manual_change" | "scale_changed";
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "1.0";
+        };
         /** ContentCard */
         ContentCard: {
             /** Editable */
@@ -2140,6 +2241,8 @@ export interface components {
              */
             schema_version: "1.0";
         };
+        /** @enum {string} */
+        GradeAction: "rescale_auto" | "accept_moodle" | "manual";
         /** GradeApproval */
         GradeApproval: {
             access: components["schemas"]["CourseAccess"];
@@ -2173,6 +2276,52 @@ export interface components {
              * @enum {string}
              */
             reason: "manual_change" | "scale_changed";
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "1.0";
+        };
+        /** GradeConflictView */
+        GradeConflictView: {
+            /** Approval Expires At */
+            approval_expires_at: string | null;
+            approved_action: components["schemas"]["GradeAction"] | null;
+            approved_grade: components["schemas"]["Grade"] | null;
+            automatic_proposal: components["schemas"]["Grade"] | null;
+            /**
+             * Conflict Id
+             * Format: uuid
+             */
+            conflict_id: string;
+            current_grade: components["schemas"]["GradeRevision"];
+            current_scale: components["schemas"]["GradeScale"];
+            disputed_grade: components["schemas"]["GradeRevision"];
+            observed: components["schemas"]["Grade"] | null;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "manual_change" | "scale_changed";
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "1.0";
+        };
+        /** GradeResolution */
+        GradeResolution: {
+            action: components["schemas"]["GradeAction"];
+            /**
+             * Conflict Id
+             * Format: uuid
+             */
+            conflict_id: string;
+            /** Expected Revision */
+            expected_revision: number;
+            grade: components["schemas"]["Grade"];
+            /** Reason */
+            reason: string;
             /**
              * Schema Version
              * @constant
@@ -2483,8 +2632,94 @@ export interface components {
             /** Transmissions */
             transmissions: number;
         };
+        /** JournalIndexV11 */
+        JournalIndexV11: {
+            /** Bindings */
+            bindings: components["schemas"]["JournalBinding"][];
+            /** Clock Id */
+            clock_id: string;
+            /** Devices */
+            devices: components["schemas"]["JournalDevice"][];
+            /** End Ns */
+            end_ns: number;
+            /** Error */
+            error: string | null;
+            /** Image Sha256 */
+            image_sha256: string;
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "journal_index";
+            /** Operations */
+            operations: number;
+            /** Report Sha256 */
+            report_sha256: string;
+            requirements: components["schemas"]["HardwareRequirements"];
+            /** Resets */
+            resets: number;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /** Runner Version */
+            runner_version: string;
+            /** Scenario */
+            scenario: string;
+            /** Scenario Sha256 */
+            scenario_sha256: string;
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "1.1";
+            /** Start Ns */
+            start_ns: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "completed" | "aborted" | "technical_error" | "limit_exceeded";
+            /** Steps */
+            steps: components["schemas"]["JournalStepV11"][];
+            /** Tests */
+            tests: components["schemas"]["JournalTest"][];
+            /** Transmissions */
+            transmissions: number;
+        };
         /** JournalStep */
         JournalStep: {
+            /** Detail */
+            detail: string | null;
+            /** End Ns */
+            end_ns: number;
+            /** Endpoint */
+            endpoint: string | null;
+            /** Iteration */
+            iteration: number;
+            late: components["schemas"]["RecordRef"] | null;
+            /** Measurement */
+            measurement: string | null;
+            /** Operation */
+            operation: string;
+            /** Path */
+            path: string;
+            /** Phase */
+            phase: string;
+            reading: components["schemas"]["RecordRef"] | null;
+            /** Start Ns */
+            start_ns: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "completed" | "skipped" | "timeout" | "interrupted" | "failed";
+            /** Test */
+            test: string | null;
+        };
+        /** JournalStepV11 */
+        JournalStepV11: {
             /** Detail */
             detail: string | null;
             /** End Ns */
@@ -3490,6 +3725,13 @@ export interface components {
             on_timeout?: ("continue" | "skip_iteration" | "skip_test" | "abort_scenario") | null;
             repeat: components["schemas"]["RepeatArgs"];
         };
+        /** ReportCriterion */
+        ReportCriterion: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** @enum {string} */
         ReportMode: "minimal" | "educational" | "extended";
         /** ReportPolicy */
@@ -3506,6 +3748,15 @@ export interface components {
             visible_criteria: string[];
             /** Visible Details */
             visible_details: string[];
+        };
+        /** ReportTiming */
+        ReportTiming: {
+            /** Criterion Ids */
+            criterion_ids: string[];
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** ResetLink */
         ResetLink: {
@@ -3535,6 +3786,29 @@ export interface components {
              */
             on_timeout?: ("continue" | "skip_iteration" | "skip_test" | "abort_scenario") | null;
             reset: components["schemas"]["EmptyArgs"];
+        };
+        /** ResolutionApproval */
+        ResolutionApproval: {
+            access: components["schemas"]["CourseAccess"];
+            action: components["schemas"]["GradeAction"];
+            /**
+             * Attempt Id
+             * Format: uuid
+             */
+            attempt_id: string;
+            /**
+             * Conflict Id
+             * Format: uuid
+             */
+            conflict_id: string;
+            /** Expected Revision */
+            expected_revision: number;
+            grade: components["schemas"]["Grade"];
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "1.0";
         };
         /** ResultManifest */
         ResultManifest: {
@@ -4856,6 +5130,56 @@ export interface operations {
             };
         };
     };
+    updateGradeConflict: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConflictObservation"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryState"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            422: components["responses"]["Error422"];
+            429: components["responses"]["Error429"];
+            500: components["responses"]["Error500"];
+            503: components["responses"]["Error503"];
+            /** @description Request failed */
+            default: {
+                headers: {
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     reportGradeConflict: {
         parameters: {
             query?: never;
@@ -5100,6 +5424,54 @@ export interface operations {
             };
         };
     };
+    approveResolution: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolutionApproval"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessReceipt"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            422: components["responses"]["Error422"];
+            429: components["responses"]["Error429"];
+            500: components["responses"]["Error500"];
+            503: components["responses"]["Error503"];
+            /** @description Request failed */
+            default: {
+                headers: {
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     linkTeacher: {
         parameters: {
             query?: never;
@@ -5152,7 +5524,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                "X-Runner-Protocol": "1.0";
+                "X-Runner-Protocol": "1.1" | "1.0";
             };
             path?: never;
             cookie?: never;
@@ -5210,7 +5582,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                "X-Runner-Protocol": "1.0";
+                "X-Runner-Protocol": "1.1" | "1.0";
             };
             path?: never;
             cookie?: never;
@@ -5260,7 +5632,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                "X-Runner-Protocol": "1.0";
+                "X-Runner-Protocol": "1.1" | "1.0";
             };
             path: {
                 id: string;
@@ -5358,7 +5730,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                "X-Runner-Protocol": "1.0";
+                "X-Runner-Protocol": "1.1" | "1.0";
             };
             path: {
                 id: string;
@@ -5406,7 +5778,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                "X-Runner-Protocol": "1.0";
+                "X-Runner-Protocol": "1.1" | "1.0";
             };
             path: {
                 id: string;
@@ -5458,7 +5830,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                "X-Runner-Protocol": "1.0";
+                "X-Runner-Protocol": "1.1" | "1.0";
             };
             path: {
                 id: string;
@@ -5511,7 +5883,7 @@ export interface operations {
             query?: never;
             header: {
                 "X-Lease-ID": string;
-                "X-Runner-Protocol": "1.0";
+                "X-Runner-Protocol": "1.1" | "1.0";
             };
             path: {
                 id: string;
@@ -5562,7 +5934,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                "X-Runner-Protocol": "1.0";
+                "X-Runner-Protocol": "1.1" | "1.0";
             };
             path: {
                 id: string;
@@ -5616,7 +5988,7 @@ export interface operations {
             header: {
                 "X-Content-SHA256": string;
                 "X-Lease-ID": string;
-                "X-Runner-Protocol": "1.0";
+                "X-Runner-Protocol": "1.1" | "1.0";
             };
             path: {
                 id: string;
@@ -5670,7 +6042,7 @@ export interface operations {
             header: {
                 "X-Content-SHA256": string;
                 "X-Lease-ID": string;
-                "X-Runner-Protocol": "1.0";
+                "X-Runner-Protocol": "1.1" | "1.0";
             };
             path: {
                 id: string;
@@ -5722,7 +6094,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                "X-Runner-Protocol": "1.0";
+                "X-Runner-Protocol": "1.1" | "1.0";
             };
             path: {
                 id: string;
@@ -5772,7 +6144,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                "X-Runner-Protocol": "1.0";
+                "X-Runner-Protocol": "1.1" | "1.0";
             };
             path: {
                 id: string;
@@ -5794,6 +6166,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Lease"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            422: components["responses"]["Error422"];
+            429: components["responses"]["Error429"];
+            500: components["responses"]["Error500"];
+            503: components["responses"]["Error503"];
+            /** @description Request failed */
+            default: {
+                headers: {
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getReportPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignmentReportPolicy"];
                 };
             };
             400: components["responses"]["Error400"];
@@ -5994,6 +6412,105 @@ export interface operations {
                 };
                 content: {
                     "application/octet-stream": string;
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            422: components["responses"]["Error422"];
+            429: components["responses"]["Error429"];
+            500: components["responses"]["Error500"];
+            503: components["responses"]["Error503"];
+            /** @description Request failed */
+            default: {
+                headers: {
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getGradeConflict: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GradeConflictView"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            422: components["responses"]["Error422"];
+            429: components["responses"]["Error429"];
+            500: components["responses"]["Error500"];
+            503: components["responses"]["Error503"];
+            /** @description Request failed */
+            default: {
+                headers: {
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    resolveGradeConflict: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                "X-CSRF-Token": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GradeResolution"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GradeRevision"];
                 };
             };
             400: components["responses"]["Error400"];

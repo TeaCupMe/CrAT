@@ -13,17 +13,24 @@ from crat_contracts.common import Contract
 from crat_scenario import ParsedScenario
 from crat_scenario.values import quantity
 
+from .digital import DigitalPlan, observe, plan_digital
 from .functions import GpioWindow as GpioWindow
 from .functions import Outcome, gpio_window, uart_line
 from .journal import Journal, Records
 from .observations import Reception, Sample, Trace, Transmission
+from .series import REDUCTIONS, reduce_series, validate_reduction
 from .signals import FUNCTIONS, Acquisition, calculate_signal, plan_signal
 
 VERSIONS = {
     name: AnalysisVersion(function=name, version="1.0.0") for name in ("gpio_window", "uart_line")
 }
 # The online grading path accepts only algorithms supported by its rubric engine.
-REPLAY_VERSIONS = VERSIONS | FUNCTIONS
+SINGLE_VERSIONS = VERSIONS | FUNCTIONS
+REPLAY_VERSIONS = (
+    SINGLE_VERSIONS
+    | REDUCTIONS
+    | {"identity": AnalysisVersion(function="identity", version="1.0.0")}
+)
 
 
 class MetricResult(Outcome):
@@ -65,6 +72,7 @@ class Plan:
     at: int = 0
     duration: int = 0
     acquisition: Acquisition | None = None
+    digital: DigitalPlan | None = None
 
 
 def _plan(parsed: ParsedScenario, metric: dsl.Metric) -> Plan:
@@ -74,6 +82,20 @@ def _plan(parsed: ParsedScenario, metric: dsl.Metric) -> Plan:
         raise ValueError(f"Не поддерживается метрика {metric.id} ({metric.function})")
     doc = parsed.model
     test = next(t for t in doc.tests if t.id == source.test)
+    if metric.function == "identity":
+        digital = plan_digital(parsed, test, metric, source.measurement)
+        return Plan(
+            metric,
+            source,
+            "",
+            digital.position,
+            "",
+            "",
+            test.iterations or doc.defaults.iterations,
+            digital=digital,
+        )
+    if metric.function in REDUCTIONS:
+        raise ValueError(f"{metric.id}: агрегат ожидает ссылку на метрику")
     prefix, _, name = source.measurement.rpartition(".")
     if metric.function in FUNCTIONS:
         collection = test.steps
@@ -156,6 +178,8 @@ def _plan(parsed: ParsedScenario, metric: dsl.Metric) -> Plan:
 
 def _calculate(records: Records, plan: Plan, iteration: int) -> Outcome:
     test = plan.source.test
+    if plan.digital is not None:
+        return observe(records, test, iteration, plan.digital)
     key = (test, iteration, plan.source.measurement)
     if plan.acquisition is not None:
         return calculate_signal(records, key, plan.acquisition)
@@ -175,7 +199,13 @@ def _calculate(records: Records, plan: Plan, iteration: int) -> Outcome:
 def metric_plans(parsed: ParsedScenario) -> list[Plan]:
     """Resolve the same measurement and timing requirements before and after a run."""
     definitions = {m.id: m for m in parsed.model.metrics}
-    plans = [_plan(parsed, definitions[name]) for name in parsed.metric_order]
+    plans: list[Plan] = []
+    for name in parsed.metric_order:
+        metric = definitions[name]
+        if isinstance(metric.source, dsl.MetricSource):
+            validate_reduction(metric, definitions[metric.source.metric].function)
+        else:
+            plans.append(_plan(parsed, metric))
     if not plans:
         raise ValueError("Сценарий не содержит метрик")
     return plans
@@ -250,6 +280,28 @@ def analyze(parsed: ParsedScenario, data: dict[str, Any]) -> Analysis:
                     **outcome.model_dump(),
                 )
             )
+    by_id = {m.id: m for m in parsed.model.metrics}
+    groups: dict[str, list[Outcome]] = {}
+    for row in results:
+        groups.setdefault(row.id, []).append(row)
+    for name in parsed.metric_order:
+        metric = by_id[name]
+        if not isinstance(metric.source, dsl.MetricSource):
+            continue
+        original = by_id[metric.source.metric]
+        if not isinstance(original.source, dsl.ObservationSource):
+            raise ValueError(f"{name}: исходная серия не является наблюдением")
+        outcome = reduce_series(metric, original.function, groups[original.id])
+        results.append(
+            MetricResult(
+                id=name,
+                test=original.source.test,
+                iteration=1,
+                measurement=original.id,
+                algorithm=REPLAY_VERSIONS[metric.function],
+                **outcome.model_dump(),
+            )
+        )
     status = journal.status
     if status == "completed":
         if any(r.status == "technical_error" for r in results):

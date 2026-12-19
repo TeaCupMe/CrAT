@@ -29,6 +29,7 @@ final class delivery {
                 'proposal' => $message['grade'],
                 'observed' => isset($message['observed']['value']) ? self::decimal($message['observed']['value']) : null,
                 'reason' => $message['reason'],
+                'current_scale' => $message['current_scale'],
             ];
         } else {
             $state['ack'] = $revision;
@@ -56,18 +57,26 @@ final class delivery {
                 $grade['scale']['maximum'] !== $last['scale']['maximum'])) {
             return 'revision_conflict';
         }
-        if (self::decimal($maximum) !== self::decimal($grade['scale']['maximum'])) {
-            return 'scale_changed';
-        }
+        $maximum = self::decimal($maximum);
+        $scalechanged = $maximum !== self::decimal($grade['scale']['maximum']);
         $actual = $observed === null ? null : self::decimal($observed);
         if ($block) {
+            $recorded = $block['current_scale']['maximum'] ?? $block['proposal']['scale']['maximum'] ?? $maximum;
+            $changed = $actual !== $block['observed'] || self::decimal($recorded) !== $maximum;
             if (($attempt['resolution_id'] ?? null) !== $block['id']) {
-                return 'blocked';
+                if (!$changed && ($block['proposal']['revision'] ?? $grade['revision']) === $grade['revision']) {
+                    return 'blocked';
+                }
+                return $scalechanged ? 'scale_changed' : 'manual_change';
             }
-            if ($actual !== $block['observed']) {
-                return 'manual_change';
+            if ($changed) {
+                return $scalechanged ? 'scale_changed' : 'manual_change';
             }
-        } else if ($actual !== ($last ? self::decimal($last['value']) : null)) {
+        }
+        if ($scalechanged) {
+            return 'scale_changed';
+        }
+        if (!$block && $actual !== ($last ? self::decimal($last['value']) : null)) {
             return 'manual_change';
         }
         return $same ? 'repeat' : 'apply';

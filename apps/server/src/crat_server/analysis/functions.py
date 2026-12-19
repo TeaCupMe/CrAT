@@ -1,6 +1,9 @@
 """First-lab measurement functions. All time comparisons use integer nanoseconds."""
 
+from fractions import Fraction
 from typing import Literal
+
+from pydantic import Field
 
 from crat_contracts.common import Contract
 
@@ -34,9 +37,18 @@ class PwmStats(Contract):
     aggregate_frequency_hz: float | None
 
 
+class AggregateValue(Contract):
+    source_metric: str
+    count: int = Field(gt=0)
+    quantity: str
+    percentile: int | float | None = Field(default=None, ge=0, le=100)
+    value: Fraction = Field(ge=0)
+    error: Fraction = Field(ge=0)
+
+
 class Outcome(Contract):
     status: Literal["ok", "timeout", "skipped", "uncertain", "technical_error"]
-    value: GpioWindow | PwmStats | str | float | bool | None = None
+    value: GpioWindow | PwmStats | AggregateValue | str | float | bool | None = None
     reason: str | None = None
     uncertainty_ns: int | None = None
     elapsed_ns: int | None = None

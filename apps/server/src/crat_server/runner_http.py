@@ -50,7 +50,9 @@ def _authorize(db: Connection, request: Request) -> UUID:
 
 
 @contextmanager
-def _command(request: Request, response: Response) -> Generator[Runner, None, None]:
+def _command(
+    request: Request, response: Response, ticket: int | None = None
+) -> Generator[Runner, None, None]:
     _https(request, response)
     error = None
     with staff_engine().begin() as db:
@@ -62,6 +64,13 @@ def _command(request: Request, response: Response) -> Generator[Runner, None, No
                 yield Runner(db, runner_id)
         except ApiProblem as exc:
             error = exc
+        if ticket is not None:
+            db.execute(
+                text("""
+                DELETE FROM runner_waiters WHERE ticket=:ticket AND runner_id=:id
+            """),
+                {"ticket": ticket, "id": runner_id},
+            )
     if error:
         raise error
 
@@ -122,7 +131,9 @@ def profile(request: Request, response: Response, id: UUID) -> Response:
 @router.post("/claims", operation_id="claimRun", response_model=api.Assignment)
 def claim(request: Request, response: Response, body: api.Claim) -> api.Assignment | Response:
     with _command(request, response) as runner:
-        return runner.claim(body) or Response(status_code=204, headers=PRIVATE)
+        ticket = runner.announce(body)
+    with _command(request, response, ticket) as runner:
+        return runner.claim(body, ticket=ticket) or Response(status_code=204, headers=PRIVATE)
 
 
 @router.get("/runs/{id}", operation_id="getRunnerRun")

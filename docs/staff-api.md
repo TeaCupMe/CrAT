@@ -84,6 +84,8 @@ uv run --no-sync python -m crat_server.sessions create teacher "Преподав
 | `GET /attempts/{id}/firmware` | `downloadFirmware` | — | 200 `binary` |
 | `GET /attempts/{id}` | `getStaffAttempt` | — | 200 `StaffAttempt` |
 | `POST /attempts/{id}/extra-runs` | `requestExtraRun` | `Reason` | 202 `Operation` |
+| `GET /attempts/{id}/grade-conflict` | `getGradeConflict` | — | 200 `GradeConflictView` |
+| `POST /attempts/{id}/grade-resolutions` | `resolveGradeConflict` | `GradeResolution` | 200 `GradeRevision` |
 | `POST /attempts/{id}/manual-grades` | `setManualGrade` | `ManualGrade` | 200 `GradeRevision` |
 | `POST /recalculations` | `previewRecalculation` | `Recalculation` | 202 `Operation` |
 | `POST /recalculations/{id}/confirm` | `confirmRecalculation` | `Confirmation` | 202 `Operation` |
@@ -170,6 +172,13 @@ uv run --no-sync python -m crat_server.sessions create teacher "Преподав
 4. При 409 или `FAILED` с кодом `revision_conflict` проверьте текущие решения и запросите новый предпросмотр. Если истёк доступ к заданию, обновите его из Moodle. При отказе хотя бы по одной выбранной строке оценки всего набора остаются прежними.
 
 [Обработчик K6](jobs.md#перерасчёт-оценок) повторно проверяет роль преподавателя и доступ к заданию. Конфликт с Moodle и ручное решение исключают автоматическую замену балла. Для студента применяется [снимок политики сдачи](moodle-api.md#чтение-и-видимость). Критерий и связанные с ним времена можно показать, только если сохранились его идентификатор, название, максимум, условия и общий допуск рубрики. Новые и изменённые критерии остаются в отчёте сотрудника.
+
+## Согласование оценки с Moodle
+
+1. В настройках CrAT конкретного задания Moodle откройте список конфликтов. В журнале CrAT запросите `GET /attempts/{id}/grade-conflict`. Сравните оценку Moodle `observed`, текущий максимум `current_scale.maximum`, оспоренную и действующую ревизии. Если номера различаются, запустите синхронизацию и обновите карточку.
+2. Выберите в Moodle способ решения и балл в действующей шкале. `accept_moodle` принимает существующий балл в текущей шкале. `manual` задаёт балл вручную с точностью до пяти знаков после точки. `rescale_auto` разрешает ровно значение `automatic_proposal`. При отсутствии проверенных исходных данных и после ручного решения автоматическое предложение недоступно.
+3. За 60 секунд перечитайте карточку в CrAT и подтвердите тем же преподавателем. Передайте `conflict_id`, `expected_revision` из `current_grade.revision`, `action`, `grade`, непустую причину `reason` до 1000 символов и `schema_version` в POST с CSRF и ключом идемпотентности. Поля `approved_action`, `approved_grade`, `approval_expires_at` доступны только для действующего одобрения текущего преподавателя. При ошибке или истечении срока проверьте актуальное состояние спора.
+4. После решения дождитесь подтверждения Moodle. До него новая ревизия защищена от автоматического перерасчёта. Ручные решения сохраняют эту защиту и после доставки. Для автоматического пересчёта шкалы сохраняется прежний публичный отчёт с новым номером ревизии. При ручном решении отчёт минимальный.
 
 ## Ошибки и проверка
 

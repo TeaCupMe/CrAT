@@ -16,6 +16,15 @@ type Address = tuple[str, int, str]
 class Step(BaseModel):
     test: str | None
     iteration: Count
+    phase: Literal[
+        "scenario.setup",
+        "test.setup",
+        "before_each",
+        "steps",
+        "after_each",
+        "test.teardown",
+        "scenario.teardown",
+    ] = "steps"
     operation: Text
     path: Text
     status: Text
@@ -46,7 +55,13 @@ class Records:
             raise ValueError("Неоднозначные привязки приборов")
         self.measurements: dict[Address, Step] = {}
         self.calls: dict[Address, Step] = {}
-        for step in journal.steps:
+        # K3 1.1 addresses setup/teardown by journal position. Keep those records
+        # separate, even when the last iteration has the same local call path.
+        self.phases: dict[int, Step] = {}
+        for position, step in enumerate(journal.steps):
+            if step.phase in ("scenario.setup", "test.setup", "test.teardown", "scenario.teardown"):
+                self.phases[position] = step
+                continue
             if step.test is None:
                 continue
             if step.operation == "call":

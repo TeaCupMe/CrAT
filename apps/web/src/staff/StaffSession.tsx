@@ -2,29 +2,43 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { createStaffClient } from "./client";
 import { readStaff, type Command, type StaffView } from "./session";
 import { Icon, roles } from "./ui";
+import { canEditPolicy } from "./reportPolicies";
+import Members from "./Members";
 import { Journal } from "./Journal";
 import { MoodleLink } from "./MoodleLink";
 import { Logo, preferredTheme, themeProps } from "../brand";
 import "./panel.css";
 import "./session.css";
 
+const Assignments = lazy(() => import("./Assignments"));
+const BenchPanel = lazy(() => import("./BenchPanel"));
 const Scenarios = lazy(() => import("./Scenarios"));
 
 export function StaffSession() {
   const [api] = useState(() => createStaffClient());
   const [view, show] = useState<StaffView>();
   const [error, fail] = useState("");
+  const [feedback, notify] = useState("");
   const request = useRef<AbortController | null>(null);
+  const [benchLab, setBenchLab] = useState("");
+  const benches = view?.labs.find((lab) => lab.id === benchLab && lab.permissions.includes("test_run"));
+  const [assignmentLab, setAssignmentLab] = useState("");
+  const assignments = view?.labs.find((lab) => lab.id === assignmentLab && canEditPolicy(lab));
+  const [binding, setBinding] = useState<string>();
   const [journal, setJournal] = useState("");
   const active = view?.labs.find((lab) => lab.id === journal && lab.permissions.includes("read_attempts"));
   const [editor, setEditor] = useState("");
   const editing = view?.labs.find((lab) => lab.id === editor && lab.permissions.includes("edit_scenarios"));
   const secure = location.protocol === "https:";
   const load = useCallback(
-    async (command?: Command) => {
+    async (command?: Command, message = "") => {
+      notify(message);
       request.current?.abort();
       const controller = new AbortController();
       request.current = controller;
+      setAssignmentLab("");
+      setBinding(undefined);
+      setBenchLab("");
       setEditor("");
       setJournal("");
       show(undefined);
@@ -52,9 +66,18 @@ export function StaffSession() {
     const controller = new AbortController();
     const identity = view.user.id;
     const refresh = async () => {
-      if (!editing) return load();
+      const members = view.members;
+      if (!editing && !assignments && !members && !active) return load();
       try {
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+        if ((members || active) && !editing && !assignments) {
+          const current = await readStaff(api, signal, members ? { membersOf: members.lab } : undefined);
+          if (!controller.signal.aborted) {
+            if (current.user?.id !== identity) return load();
+            show(current);
+          }
+          return;
+        }
         const session = await api("getSession", { signal });
         if (controller.signal.aborted) return;
         if (session.user?.id !== identity) return load();
@@ -71,17 +94,24 @@ export function StaffSession() {
       clearTimeout(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [api, editing, load, view]);
+  }, [api, editing, assignments, active, load, view]);
 
-  const theme = preferredTheme();
+  const [theme, setTheme] = useState(preferredTheme);
   return (
     <div className="panel" {...themeProps(theme)}>
-      <main className={editing ? "scenario-screen" : "staff-session"}>
+      <main className={editing ? "scenario-screen" : benches ? "bench-screen" : "staff-session"}>
         <header className="between">
           <div className="brand">
             <Logo theme={theme} compact />
           </div>
-          <span>Панель сотрудников</span>
+          <div className="actions">
+            <span>Панель сотрудников</span>
+            <button aria-label="Переключить тему" onClick={() => {
+              const next = theme === "light" ? "dark" : "light";
+              setTheme(next);
+              localStorage.setItem("crat-theme", next);
+            }}><Icon name={theme === "light" ? "moon" : "sun"} /></button>
+          </div>
         </header>
         {!secure ? (
           <section className="card box">
@@ -97,6 +127,20 @@ export function StaffSession() {
           </section>
         ) : !view ? (
           <p role="status">Проверяем сеанс…</p>
+        ) : assignments ? (
+          <Suspense fallback={<p role="status">Загружаем задания…</p>}>
+            <Assignments key={assignments.id} actor={view.user!.id} api={api} lab={assignments} exit={() => void load()}
+              openJournal={(id) => {
+                setBinding(id);
+                setJournal(assignments.id);
+                setAssignmentLab("");
+              }}
+            />
+          </Suspense>
+        ) : benches ? (
+          <Suspense fallback={<p role="status">Загружаем стенды…</p>}>
+            <BenchPanel api={api} lab={benches} exit={() => void load()} key={benches.id} />
+          </Suspense>
         ) : editing ? (
           <Suspense fallback={<p role="status">Открываем сценарии…</p>}>
             <Scenarios key={editing.id} api={api} lab={editing} exit={() => void load()} />
@@ -116,6 +160,7 @@ export function StaffSession() {
                 </button>
               </div>
             </section>
+            {feedback && <p role="status" className="note">{feedback}</p>}
             {view.warning && (
               <p role="alert" className="note">
                 {view.warning}
@@ -135,8 +180,17 @@ export function StaffSession() {
                       <Icon name="code" />Сценарии и материалы
                     </button>
                   )}
+                  {lab.permissions.includes("test_run") && (
+                    <button onClick={() => setBenchLab(lab.id)}><Icon name="chip" />Стенды</button>
+                  )}
+                  {canEditPolicy(lab) && (
+                    <button onClick={() => setAssignmentLab(lab.id)}><Icon name="cap" />Задания Moodle</button>
+                  )}
                   {lab.permissions.includes("read_attempts") && (
-                    <button aria-expanded={active?.id === lab.id} onClick={() => setJournal(active?.id === lab.id ? "" : lab.id)}>
+                    <button aria-expanded={active?.id === lab.id} onClick={() => {
+                      setBinding(undefined);
+                      setJournal(active?.id === lab.id ? "" : lab.id);
+                    }}>
                       <Icon name="list" />{active?.id === lab.id ? "Скрыть журнал" : "Журнал сдач"}
                     </button>
                   )}
@@ -152,22 +206,13 @@ export function StaffSession() {
                   )}
                   </div>
                   {view.members?.lab === lab.id && (
-                    <div className="lab-members">
-                      <h3>Участники · {view.members.items.length}</h3>
-                      <ul>
-                        {view.members.items.map((member) => (
-                          <li key={member.staff_id}>
-                            <strong>{member.name}</strong>
-                            <span>{member.roles.map((role) => roles[role]).join(" · ")}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
+                    <Members api={api} lab={lab} actor={view.user!.id} items={view.members.items}
+                      refresh={(message) => void load({ membersOf: lab.id }, message)} />
                   )}
                 </section>
               ))}
             </div>
-            {active && <Journal api={api} lab={active} key={active.id} />}
+            {active && <Journal api={api} lab={active} key={active.id} initialAssignment={binding} />}
             {!view.labs.length && !view.warning && (
               <p>Нет доступных лабораторий. Обратитесь к администратору.</p>
             )}

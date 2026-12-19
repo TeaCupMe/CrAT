@@ -145,7 +145,8 @@ def catalog(db: Connection, instance: UUID, access: m.CourseAccess) -> m.CheckCa
     rows = (
         db.execute(
             text("""
-        SELECT c.lab_id,l.name AS laboratory,c.name,p.item_id,p.id,p.version_number,p.sha256,
+        SELECT c.lab_id,c.queue_tags,l.name AS laboratory,c.name,p.item_id,p.id,
+               p.version_number,p.sha256,
                r.document_jsonb AS requirements, s.document_jsonb AS scenario
         FROM lms_checks c JOIN laboratories l ON l.id=c.lab_id
         JOIN lab_members m ON m.lab_id=c.lab_id
@@ -168,6 +169,7 @@ def catalog(db: Connection, instance: UUID, access: m.CourseAccess) -> m.CheckCa
             row["lab_id"],
             requirements,
             phase_journal=requires_phase_journal(Scenario.model_validate(row["scenario"])),
+            required_tags=frozenset(row["queue_tags"]),
         )
         items.append(
             m.CheckOption(

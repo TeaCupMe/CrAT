@@ -148,9 +148,28 @@ def test_reviewed_v1_survives_regeneration() -> None:
     assert set(differences(original, signatures(documents))) == {
         "changed: components/securitySchemes/staff",
         "changed: operation/claimRun",
+        "changed: runner-1.1/operation/claimRun",
         "changed: JournalIndex.schema.json",
         "changed: operation/acknowledgeGrade",
         "changed: components/schemas/SaveDraft",
         "removed: JobSnapshot.schema.json",
         "changed: WorkerEvent.schema.json",
     }
+
+
+@pytest.mark.parametrize("versions", [["1.0"], ["1.1"], ["1.0", "1.1", "1.2"], []])
+def test_runner_header_keeps_both_reviewed_protocols(versions: list[str]) -> None:
+    documents = export()
+    operation = documents["openapi.json"]["paths"]["/api/v1/runner/claims"]["post"]
+    schema = next(
+        item["schema"]
+        for item in operation["parameters"]
+        if item.get("name") == "X-Runner-Protocol"
+    )
+    assert sorted(schema["enum"]) == ["1.0", "1.1"]
+    original = signatures(documents)
+    assert sorted(schema["enum"]) == ["1.0", "1.1"]
+    schema["enum"] = versions
+    problems = differences(original, signatures(documents))
+    assert "removed: runner-1.1/operation/claimRun" in problems
+    assert ("changed: operation/claimRun" in problems) == (versions != ["1.0"])

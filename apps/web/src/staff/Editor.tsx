@@ -13,6 +13,8 @@ type Props = ScreenProps & {
 };
 type Draft = Schema["ContentDraft"];
 
+const VersionComparison = lazy(() => import("./VersionComparison"));
+const RubricEditor = lazy(() => import("./RubricEditor"));
 const VisualEditor = lazy(() => import("./VisualEditor"));
 
 export function Editor({ api, lab, demo }: Props) {
@@ -155,7 +157,9 @@ export function DraftEditor({ api, demo, initial, back, lab }: DraftProps) {
     setDiagnostics(result.diagnostics);
     const ok = !result.diagnostics.some((item) => item.severity === "error");
     setValid(ok);
-    if (ok) setMessage(["rubric", "hardware_profile"].includes(draft.kind) ? "Ошибок нет."
+    if (ok) setMessage(draft.kind === "rubric"
+      ? "Структура рубрики проверена. Совместимость со сценарием проверяется отдельно."
+      : draft.kind === "hardware_profile" ? "Ошибок нет."
       : "Ошибок нет. Совместимых стендов — " + result.compatible_benches.length + ".");
   }
   async function publish() {
@@ -243,6 +247,9 @@ export function DraftEditor({ api, demo, initial, back, lab }: DraftProps) {
       </div>
       <div className="actions draft-controls">
         <button aria-pressed={!visual} onClick={() => setVisual(false)}>YAML</button>
+        {draft.kind === "rubric" && lab && (
+          <button aria-pressed={visual} disabled={blocked} onClick={() => setVisual(true)}>Конструктор</button>
+        )}
         {draft.kind === "scenario" && <button aria-pressed={visual} disabled={blocked} onClick={() => setVisual(true)}>Блоки</button>}
         {!demo && <>
           <button disabled={blocked || !dirty} onClick={() => run(async () => { await save(); })}>
@@ -257,10 +264,12 @@ export function DraftEditor({ api, demo, initial, back, lab }: DraftProps) {
       {visual && !locked && <div inert={busy}>
         {message && <p role="status">{message}</p>}
         <Suspense fallback={<p>Загружаем редактор…</p>}>
-          <VisualEditor source={text} edit={edit} jump={line => {
-            setVisual(false);
-            requestAnimationFrame(() => locate(line));
-          }} />
+          {draft.kind === "rubric" && lab
+            ? <RubricEditor source={text} edit={edit} api={api} lab={lab} visibility={draft.visibility} />
+            : <VisualEditor source={text} edit={edit} jump={line => {
+              setVisual(false);
+              requestAnimationFrame(() => locate(line));
+            }} />}
         </Suspense>
       </div>}
       <div className={visual && !locked ? "visual-history" : "split"}>
@@ -419,6 +428,12 @@ export function DraftEditor({ api, demo, initial, back, lab }: DraftProps) {
               <pre className="revision" tabIndex={0}>
                 {version.source_yaml}
               </pre>
+              {versions && (
+                <Suspense fallback={<p>Готовим сравнение…</p>}>
+                  <VersionComparison api={api} base={version} versions={versions}
+                    draft={text} key={version.reference.id} />
+                </Suspense>
+              )}
               {eligible && (
                 <div className="note">
                   <p>Доступ получат преподаватели исходной лаборатории проверки. Назначьте проверку заданию отдельно в Moodle.</p>
