@@ -307,7 +307,9 @@ class Library:
 
     def _requirements(self, item: Item, source: str) -> HardwareRequirements | None:
         if item.kind == "scenario":
-            return parse_scenario(source).requirements
+            parsed = parse_scenario(source)
+            parsed.check_execution()
+            return parsed.requirements
         document = validate_document(item.kind, source)
         if isinstance(document, HardwareRequirements):
             return document
@@ -337,6 +339,7 @@ class Library:
             if VERSIONS.get(algorithm.function) != algorithm:
                 raise ValueError(f"Недоступная версия {algorithm.function} {algorithm.version}")
         scenario = parse_scenario(self.content.version(document.scenario_version_id).source_yaml)
+        scenario.check_execution()
         plans = metric_plans(scenario)
         if any(plan.iterations != 1 for plan in plans):
             raise ValueError("Для оценивания нужна одна итерация измерения")

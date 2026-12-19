@@ -7,6 +7,7 @@ import os
 import subprocess
 import time
 from decimal import Decimal
+from hashlib import sha256
 from http.client import HTTPConnection
 from http.cookies import SimpleCookie
 from pathlib import Path
@@ -118,19 +119,36 @@ class Staff:
         *,
         method: str = "POST",
         key: str | None = None,
+        firmware: bytes | None = None,
     ) -> dict:
         conn = HTTPConnection("127.0.0.1", 9898, timeout=15)
         try:
             meta = self.headers.copy()
             if self.session:
                 meta["Cookie"] = self.session.output(header="", sep=";").strip()
+            payload = None if body is None else json.dumps(body).encode()
             if body is not None:
                 meta["Content-Type"] = "application/json"
                 meta["Idempotency-Key"] = key or str(uuid4())
+                if firmware is not None:
+                    boundary = uuid4().hex
+                    meta["Content-Type"] = f"multipart/form-data; boundary={boundary}"
+                    payload = (
+                        (
+                            f'--{boundary}\r\nContent-Disposition: form-data; name="metadata"; '
+                            'filename="trial.json"\r\nContent-Type: application/json\r\n\r\n'
+                            f"{json.dumps(body)}\r\n--{boundary}\r\n"
+                            'Content-Disposition: form-data; name="firmware"; '
+                            'filename="trial.bin"\r\n'
+                            "Content-Type: application/octet-stream\r\n\r\n"
+                        ).encode()
+                        + firmware
+                        + f"\r\n--{boundary}--\r\n".encode()
+                    )
             conn.request(
                 "GET" if body is None else method,
                 "/api/v1/staff/" + path,
-                None if body is None else json.dumps(body),
+                payload,
                 headers=meta,
             )
             reply = conn.getresponse()
@@ -159,10 +177,10 @@ class Staff:
         ):
             raise RuntimeError("Report policy was not saved")
 
-    def operation(self, path: str, body: dict) -> str:
+    def operation(self, path: str, body: dict, *, firmware: bytes | None = None) -> str:
         key = str(uuid4())
-        started = self.request(path, body, status=202, key=key)
-        if self.request(path, body, status=202, key=key) != started:
+        started = self.request(path, body, status=202, key=key, firmware=firmware)
+        if self.request(path, body, status=202, key=key, firmware=firmware) != started:
             raise RuntimeError("Duplicate operation")
         operation = str(UUID(started["id"]))
         for _ in range(60):
@@ -170,9 +188,9 @@ class Staff:
             if state["status"] == "SUCCEEDED" and state["processed"] == started["total"]:
                 return operation
             if state["status"] == "FAILED":
-                raise RuntimeError("Recalculation failed")
+                raise RuntimeError(f"Operation failed at {path}")
             time.sleep(2)
-        raise RuntimeError("Worker did not complete recalculation")
+        raise RuntimeError(f"Operation did not finish at {path}")
 
     def publish(self, lab: str, kind: str, source: str) -> str:
         draft = self.request(
@@ -192,6 +210,49 @@ class Staff:
             raise RuntimeError(f"Invalid {kind} draft")
         version = self.request(path + "/versions", {**revision, "comment": "Trial"})
         return str(UUID(version["reference"]["id"]))
+
+
+def staff_trial(login: dict, lab: str, images: list[str]) -> None:
+    staff = Staff(login)
+    root = f"laboratories/{UUID(lab)}"
+    examples = HERE.parents[1] / "examples"
+    image = next(bytes.fromhex(s) for s in images if bytes.fromhex(s).endswith(b" reference"))
+    for _ in range(30):
+        benches = staff.request(root + "/benches")["items"]
+        ready = [b for b in benches if b["state"] == "READY"]
+        if ready:
+            break
+        time.sleep(2)
+    else:
+        raise RuntimeError("No ready virtual bench for TEST")
+    scenario = (examples / "scenarios/uart_gpio_control_f411.yaml").read_text("utf8")
+    rubric = (examples / "rubrics/uart_gpio_models.yaml").read_text("utf8")
+    metadata = {
+        "schema_version": "1.0",
+        "bench_id": ready[0]["id"],
+        "scenario_version_id": staff.publish(lab, "scenario", scenario),
+        "rubric_version_id": staff.publish(lab, "rubric", rubric),
+        "firmware": {
+            "object_id": str(uuid4()),
+            "size_bytes": len(image),
+            "sha256": sha256(image).hexdigest(),
+        },
+    }
+    key = staff.operation(root + "/test-runs", metadata, firmware=image)
+    run = staff.request(f"test-runs/{key}")
+    score = staff.request(f"test-runs/{key}/score")
+    if (
+        run["origin"]["type"] != "TEST"
+        or run["status"] != "COMPLETED"
+        or score["test_id"] != key
+        or score["status"] != "COMPLETED"
+        or score["rubric"]["id"] != metadata["rubric_version_id"]
+        or score["grade"]["value"] != "100.00"
+        or len(score["criteria"]) != 4
+        or any(c["visible"] for c in score["criteria"])
+    ):
+        raise RuntimeError("Invalid TEST score or visibility")
+    print("OK BlackPill TEST, same request replayed, K3 and private score 100/100", flush=True)
 
 
 def publish_check(staff: Staff, lab: str) -> str:
@@ -376,6 +437,7 @@ def resolve_grade(login: dict, course: dict, attempt: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--network", action="store_true", help="Require K2/K3 and S6")
+    parser.add_argument("--trial", action="store_true", help="Test staff launch and private score")
     parser.add_argument("--policies", action="store_true", help="Change report visibility offline")
     parser.add_argument("--recalculate", action="store_true", help="Check saved-run grade changes")
     parser.add_argument("--rebind", action="store_true", help="Change the check and grade scale")
@@ -383,6 +445,8 @@ def main() -> None:
         "--resolve", action="store_true", help="Confirm a manual grade through K4 and K5"
     )
     options = parser.parse_args()
+    if options.trial and not options.network:
+        parser.error("--trial requires --network")
     if options.rebind and (
         not options.network or options.policies or options.resolve or options.recalculate
     ):
@@ -410,6 +474,8 @@ def main() -> None:
     images = settings.pop("images")
     course = moodle("configure", **settings)
     print("K4 teacher linked, catalog read, assignment configured", flush=True)
+    if options.trial:
+        staff_trial(login, lab, images)
     if options.rebind:
         rebind(login, lab, course, images, settings["version"])
         return

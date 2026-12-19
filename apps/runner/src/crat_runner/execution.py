@@ -37,10 +37,15 @@ class _Execution:
         self.report = report
         self.clock = bench.clock
         self.ops = Operations(bench, report.start_ns + ns(doc.limits.timeout))
+        self._anonymous: set[tuple[str | None, int, str]] = set()
         self.test: str | None = None
         self.iteration = 0
 
     def reset(self) -> None:
+        if self.observer:
+            self.observer.check()
+        if self.clock.now_ns >= self.ops.deadline:
+            raise TimeoutError("Исчерпан лимит времени сценария")
         self.bench.reset()
         self.report.resets += 1
         self.ops.wait(self.clock.now_ns + ns(self.doc.defaults.startup_delay))
@@ -50,6 +55,8 @@ class _Execution:
         try:
             action = self.block(self.doc.sequences[args.sequence].steps, child, record.phase)
             local = record.path.removeprefix(parent.prefix)
+            if local.startswith("@"):
+                return action
             for key, value in child.names.items():
                 if key.startswith("iteration."):
                     parent.names[f"iteration.{local}.{key.removeprefix('iteration.')}"] = value
@@ -73,6 +80,12 @@ class _Execution:
             if self.observer:
                 self.observer.check()
             path = scope.prefix + (step.id or f"@{index}")
+            if not step.id:
+                address = (self.test, self.iteration, path)
+                if address in self._anonymous:
+                    # Nested branches and hooks both restart local indexing at zero.
+                    path += f"#{len(self.report.steps)}"
+                self._anonymous.add(address)
             now = self.clock.now_ns
             result = StepResult(self.test, self.iteration, phase, step.operation, path, now, now)
             self.report.steps.append(result)
@@ -104,8 +117,6 @@ class _Execution:
                 ):
                     result.status = "interrupted"
                     result.detail = action
-                if isinstance(result.reading, Transmission):
-                    self.report.transmissions += 1
                 if step.id:
                     # Sending may return after the last byte. Anchor at the instrument timestamp.
                     tx = result.reading if isinstance(result.reading, Transmission) else None
@@ -116,6 +127,8 @@ class _Execution:
                 result.detail = str(exc)
                 raise
             finally:
+                if isinstance(result.reading, Transmission):
+                    self.report.transmissions += 1
                 result.end_ns = self.clock.now_ns
         return action
 
@@ -194,6 +207,7 @@ def execute(
     observer: ExecutionObserver | None = None,
 ) -> RunReport:
     """Flash once, execute in declaration order and close the bench on every exit."""
+    parsed.check_execution()
     doc = parsed.model
     if parsed.requirements != bench.requirements:
         raise ValueError("Стенд подготовлен для других требований сценария")

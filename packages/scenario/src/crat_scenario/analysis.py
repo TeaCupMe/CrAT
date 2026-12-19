@@ -32,7 +32,10 @@ class Scope:
 
 
 class Analyzer:
-    def __init__(self, doc: dsl.Scenario, source: Source):
+    def __init__(self, doc: dsl.Scenario, source: Source, *, for_execution: bool = False):
+        self.for_execution = for_execution
+        self.in_test = False
+        self.in_iteration = False
         self.doc = doc
         self.source = source
         self.hardware = Requirements(doc, source)
@@ -79,7 +82,7 @@ class Analyzer:
                     (*path, "save_as"),
                 )
 
-    def _call(self, step: dsl.CallStep, scope: Scope, path: Address, index: int) -> None:
+    def _call(self, step: dsl.CallStep, scope: Scope, path: Address) -> None:
         name = step.args.sequence
         seq = self.doc.sequences[name]
         local = Scope(
@@ -93,9 +96,15 @@ class Analyzer:
         local.active = {f"@{k}": v for k, v in scope.active.items()}
         self.block(seq.steps, ("sequences", name, "steps"), local)
         self.closed(local)
-        prefix = step.id or f"@{index}"
+        if not step.id:
+            # Anonymous call paths are journal addresses, not valid identifiers in expressions.
+            return
         for key, value in local.observations.items():
-            self._save(scope, f"{prefix}.{key}", value, path)
+            self._save(scope, f"{step.id}.{key}", value, path)
+            if self.for_execution and f"iteration.{key}" not in local.names:
+                # A measurement in just one branch remains visible to result/metric lookup,
+                # but a caller cannot require an absent value unconditionally.
+                scope.names.pop(f"iteration.{step.id}.{key}")
 
     def block(self, steps: tuple[dsl.Step, ...], path: Address, scope: Scope) -> None:
         for i, step in enumerate(steps):
@@ -115,8 +124,15 @@ class Analyzer:
                 self.source.fail(
                     (*path, i, "on_timeout"), "timeout_policy", "У операции нет ожидания ответа"
                 )
+            if self.for_execution:
+                action = step.operation if isinstance(step.args, dsl.ExitArgs) else step.on_timeout
+                if (action == "skip_iteration" and not self.in_iteration) or (
+                    action == "skip_test" and not self.in_test
+                ):
+                    at = p if isinstance(step.args, dsl.ExitArgs) else (*path, i, "on_timeout")
+                    self.source.fail(at, "exit_scope", f"{action} недоступен на этом этапе")
             if isinstance(step, dsl.CallStep):
-                self._call(step, scope, p, i)
+                self._call(step, scope, p)
             elif isinstance(step, dsl.BranchStep):
                 condition(self.source, (*p, "condition"), step.args.condition, scope.names)
                 left, right = scope.branch(), scope.branch()
@@ -282,7 +298,9 @@ class Analyzer:
             local = Scope(names.copy())
             local.active = {f"@{key}": value for key, value in root.active.items()}
             local.names.update({f"test.{k}": literal(v) for k, v in test.variables.items()})
+            self.in_test = True
             self.block(test.setup, (*p, "setup"), local)
+            self.in_iteration = True
             setup_handles = local.active.copy()
             self.block(test.before_each, (*p, "before_each"), local)
             self.block(test.steps, (*p, "steps"), local)
@@ -293,7 +311,9 @@ class Analyzer:
                 self.source.fail(
                     (*p, "steps"), "iteration_handles", "Повтор меняет набор активных операций"
                 )
+            self.in_iteration = False
             self.block(test.teardown, (*p, "teardown"), local)
+            self.in_test = False
             self.closed(local)
             self.results[test.id] = local.observations
             names.update(

@@ -42,6 +42,8 @@ class PendingRead:
         try:
             port.clock.advance(deadline_ns, lambda: self._boundary(len(port.buffer)) is not None)
             port.check_operation("receive_result")
+            if port.reader is not self:
+                raise DriverError(port.info.instrument, "wait", "inactive_receiver")
             count = bisect_right(port.times, deadline_ns)
             boundary = self._boundary(count)
             return port.take(
@@ -60,11 +62,14 @@ class VirtualUart(VirtualInstrument):
         self.buffer = bytearray()
         self.times: list[int] = []
         self.reader: PendingRead | None = None
-        self.lost = 0
-        self._first_loss: int | None = None
-        self._last_loss: int | None = None
+        self._loss_times: list[int] = []
+        self._epoch = 0
         self._last_rx_ns = 0
         self._generation = dut.generation
+
+    @property
+    def lost(self) -> int:
+        return len(self._loss_times)
 
     def configure(self, mode: UartMode) -> None:
         self.check_operation("configure")
@@ -96,22 +101,25 @@ class VirtualUart(VirtualInstrument):
         elif deadline is not None:
             end = deadline
         # A later overflow cannot invalidate a message already completed before it.
-        lost = self.lost if self._first_loss is not None and self._first_loss <= end else 0
-        first, last = self._first_loss, self._last_loss
-        if lost:
-            self.lost = 0
-            self._first_loss = self._last_loss = None
+        lost = bisect_right(self._loss_times, end)
+        if times:
+            start = min(start, times[0])
+        first = self._loss_times[0] if lost else None
+        last = self._loss_times[lost - 1] if lost else None
+        if first is not None:
+            start = min(start, first)
+            del self._loss_times[:lost]
         return Reception(
             source=self.source(self.interface),
             clock_id=self.clock.clock_id,
-            start_ns=min(start, times[0]) if times else start,
+            start_ns=start,
             end_ns=end,
             status="incomplete" if lost else status,
             data=data,
             byte_times_ns=times,
             deadline_ns=deadline,
-            first_loss_ns=first if lost else None,
-            last_loss_ns=last if lost else None,
+            first_loss_ns=first,
+            last_loss_ns=last,
             quality=Quality(
                 complete=not lost,
                 lost_events=lost,
@@ -139,14 +147,13 @@ class VirtualUart(VirtualInstrument):
         self.reader = PendingRead(self, until, length)
         return self.reader
 
-    def _arrive(self, byte: int) -> None:
-        if self.mode is None or not self.discover():
+    def _arrive(self, byte: int, epoch: int) -> None:
+        if epoch != self._epoch or self.mode is None or not self.discover():
             return
         if len(self.buffer) >= self.dut.model.uart_capacity:
-            if not self.lost:
-                self._first_loss = self.clock.now_ns
-            self._last_loss = self.clock.now_ns
-            self.lost += 1
+            if len(self._loss_times) >= 65536:
+                raise DriverError(self.info.instrument, "receive", "loss_history_exhausted")
+            self._loss_times.append(self.clock.now_ns)
             return
         self.buffer.append(byte)
         self.times.append(self.clock.now_ns)
@@ -157,7 +164,9 @@ class VirtualUart(VirtualInstrument):
         if interval_ns < 0 or first_ns < self.clock.now_ns or len(data) > 65536:
             raise ValueError("Недопустимые параметры входного потока")
         for i, byte in enumerate(data):
-            self.clock.schedule(first_ns + i * interval_ns, partial(self._arrive, byte))
+            self.clock.schedule(
+                first_ns + i * interval_ns, partial(self._arrive, byte, self._epoch)
+            )
 
     def send(self, data: bytes, *, deadline_ns: int | None = None) -> Transmission:
         mode = self._ready("send")
@@ -193,7 +202,7 @@ class VirtualUart(VirtualInstrument):
             )
             for i, byte in enumerate(reply, 1):
                 self._last_rx_ns = origin + duration(i)
-                self.clock.schedule(self._last_rx_ns, partial(self._arrive, byte))
+                self.clock.schedule(self._last_rx_ns, partial(self._arrive, byte, self._epoch))
         result = Transmission(
             source=self.source(self.interface),
             clock_id=self.clock.clock_id,
@@ -217,6 +226,6 @@ class VirtualUart(VirtualInstrument):
         self.mode = None
         self.buffer.clear()
         self.times.clear()
-        self.lost = 0
-        self._first_loss = self._last_loss = None
+        self._epoch += 1
+        self._loss_times.clear()
         self._last_rx_ns = 0

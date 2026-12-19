@@ -32,6 +32,14 @@ export const staffRoutes = {
     "method": "POST",
     "path": "/api/v1/staff/attempts/{id}/manual-grades"
   },
+  "getAttemptMeasurements": {
+    "method": "GET",
+    "path": "/api/v1/staff/attempts/{id}/measurements"
+  },
+  "getMeasurementFragment": {
+    "method": "GET",
+    "path": "/api/v1/staff/attempts/{id}/measurements/{fragment}"
+  },
   "getStaffReport": {
     "method": "GET",
     "path": "/api/v1/staff/attempts/{id}/report"
@@ -155,6 +163,18 @@ export const staffRoutes = {
   "getTestRun": {
     "method": "GET",
     "path": "/api/v1/staff/test-runs/{id}"
+  },
+  "getTestMeasurements": {
+    "method": "GET",
+    "path": "/api/v1/staff/test-runs/{id}/measurements"
+  },
+  "getTestMeasurementFragment": {
+    "method": "GET",
+    "path": "/api/v1/staff/test-runs/{id}/measurements/{fragment}"
+  },
+  "getTestScore": {
+    "method": "GET",
+    "path": "/api/v1/staff/test-runs/{id}/score"
   },
   "getVersion": {
     "method": "GET",

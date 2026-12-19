@@ -44,6 +44,7 @@ class RunFiles:
         _check(self.profile, len(self.profile), assignment.profile.sha256)
         _check(self.firmware, assignment.firmware.size_bytes, assignment.firmware.sha256)
         lab = self.lab
+        lab.check_execution()
         if protocol_version not in ("1.0", "1.1") or (
             requires_phase_journal(lab.model) and protocol_version != "1.1"
         ):
@@ -89,6 +90,7 @@ def load_resources(request: Prepare) -> tuple[ParsedScenario, HardwareProfile, b
     _check(scenario, request.scenario_bytes, request.scenario.sha256)
     _check(profile_data, request.profile_bytes, request.profile.sha256)
     lab = parse_scenario(scenario.decode())
+    lab.check_execution()
     profile = parse_document(profile_data.decode(), HardwareProfile)
     if _bindings(lab, profile, request.profile.version, request.firmware_bytes) != request.bindings:
         raise ValueError("Different instrument bindings")

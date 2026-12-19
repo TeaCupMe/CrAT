@@ -211,6 +211,20 @@ def metric_plans(parsed: ParsedScenario) -> list[Plan]:
     return plans
 
 
+def scalar_algorithms(parsed: ParsedScenario) -> dict[str, AnalysisVersion]:
+    """Only explicit reductions of repeated observations can appear in a rubric."""
+    plans = metric_plans(parsed)
+    aggregated = {
+        metric.source.metric
+        for metric in parsed.model.metrics
+        if isinstance(metric.source, dsl.MetricSource)
+    }
+    repeated = {p.metric.id for p in plans if p.iterations > 1}
+    if repeated - aggregated:
+        raise ValueError("Для повторных наблюдений требуется агрегат")
+    return {m.id: REPLAY_VERSIONS[m.function] for m in parsed.model.metrics if m.id not in repeated}
+
+
 def analyze(parsed: ParsedScenario, data: dict[str, Any]) -> Analysis:
     journal = Journal.model_validate(data)
     digest = hashlib.sha256(parsed.source.text.encode()).hexdigest()

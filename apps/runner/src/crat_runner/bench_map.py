@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from crat_contracts.hardware import HardwareProfile
 from crat_scenario import ParsedScenario
-from crat_scenario.hardware import BCM_CHANNELS
+from crat_scenario.hardware import BCM_CHANNELS, Binding
 
 Port = Annotated[str, Field(pattern=r"^[1-9][0-9]{0,2}-[1-9][0-9]?(?:\.[1-9][0-9]?)*$")]
 Chip = Annotated[str, Field(pattern=r"^gpiochip[0-9]+$")]
@@ -187,6 +187,37 @@ def _gpio(snapshot: Inventory, selector: _Controller) -> tuple[list[str], list[s
     return [], [f"{chip}_access_denied" for chip in sorted(denied)]
 
 
+def _roles(selectors: BenchMap) -> tuple[tuple[str, str, str, str], ...]:
+    return (
+        ("probe", selectors.probe.instrument, "jlink", "J-Link"),
+        ("serial", selectors.serial.instrument, "usb_uart", "CP2102"),
+        ("gpio", selectors.gpio.instrument, "rpi_gpio", "Raspberry Pi 3 Model B"),
+    )
+
+
+def map_issues(
+    profile: HardwareProfile,
+    bindings: tuple[Binding, ...],
+    selectors: BenchMap,
+) -> list[str]:
+    """Check all profile constraints before a live diagnostic can access GPIO metadata."""
+    issues: list[str] = []
+    roles = _roles(selectors)
+    if {name for _, name, *_ in roles} != set(profile.instruments):
+        issues.append("instrument_set_mismatch")
+    for role, name, driver, model in roles:
+        instrument = profile.instruments.get(name)
+        if not instrument or (instrument.driver, instrument.model) != (driver, model):
+            issues.append(f"{role}_profile_mismatch")
+    for binding in bindings:
+        if binding.instrument == selectors.gpio.instrument and (
+            binding.channel not in selectors.gpio.observe or binding.capability == "digital_output"
+        ):
+            issues.append("channel_not_observable")
+            break
+    return issues
+
+
 def inspect(
     profile: HardwareProfile, lab: ParsedScenario, selectors: BenchMap, snapshot: Inventory
 ) -> dict[str, object]:
@@ -207,37 +238,21 @@ def inspect(
         global_issues.append("partial_gpio_inventory")
     if set(snapshot.warnings) - set(warnings):
         global_issues.append("inventory_reported_warnings")
-    for b in bindings:
-        if b.instrument == selectors.gpio.instrument and (
-            b.channel not in selectors.gpio.observe or b.capability == "digital_output"
-        ):
-            gpio_issues.append("channel_not_observable")
-
-    checks = (
-        (
-            "probe",
-            selectors.probe.instrument,
-            "jlink",
-            "J-Link",
-            _usb(snapshot, "probe", selectors.probe),
-        ),
-        (
-            "serial",
-            selectors.serial.instrument,
-            "usb_uart",
-            "CP2102",
-            _usb(snapshot, "serial", selectors.serial),
-        ),
-        ("gpio", selectors.gpio.instrument, "rpi_gpio", "Raspberry Pi 3 Model B", gpio_issues),
-    )
-    names = {name for _, name, *_ in checks}
-    if names != set(profile.instruments):
+    conflicts = map_issues(profile, bindings, selectors)
+    if "channel_not_observable" in conflicts:
+        gpio_issues.append("channel_not_observable")
+    if "instrument_set_mismatch" in conflicts:
         global_issues.append("instrument_set_mismatch")
+    by_role = {
+        "probe": _usb(snapshot, "probe", selectors.probe),
+        "serial": _usb(snapshot, "serial", selectors.serial),
+        "gpio": gpio_issues,
+    }
     instruments: dict[str, object] = {}
     blocked: list[str] = []
-    for role, name, driver, model, issues in checks:
-        instrument = profile.instruments.get(name)
-        if not instrument or (instrument.driver, instrument.model) != (driver, model):
+    for role, name, _, _ in _roles(selectors):
+        issues = by_role[role]
+        if f"{role}_profile_mismatch" in conflicts:
             issues.append("profile_mismatch")
         conflicting = any(
             issue.startswith(role + "_") or (role == "serial" and issue == "tty_unresolved")

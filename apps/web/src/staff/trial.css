@@ -10,5 +10,11 @@
   small { margin-top: 4px; }
   select, input { display: block; width: 100%; margin-top: 6px; text-overflow: ellipsis; }
   code { user-select: all; }
+  .trial-score {
+    margin-block: 16px;
+    dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding-block: 8px; }
+    dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+    small { display: block; }
+  }
   aside code { display: block; padding: 12px; background: var(--bg); border-radius: 8px; }
 }

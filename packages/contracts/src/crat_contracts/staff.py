@@ -433,6 +433,31 @@ class CriterionScore(Contract):
         return self
 
 
+class TestScore(Document):
+    test_id: UUID
+    rubric: VersionRef | None
+    engine_version: Text
+    status: Literal[
+        "NO_RUBRIC", "COMPLETED", "INCONCLUSIVE", "TECHNICAL_ERROR", "CONFIGURATION_ERROR"
+    ]
+    grade: Grade | None
+    criteria: tuple[CriterionScore, ...]
+
+    @model_validator(mode="after")
+    def preview_only(self) -> Self:
+        if (self.status == "NO_RUBRIC") != (self.rubric is None):
+            raise ValueError("Inconsistent test rubric")
+        if (self.status == "COMPLETED") != (self.grade is not None):
+            raise ValueError("Only a successful calculation has a grade")
+        if (self.status == "COMPLETED") != bool(self.criteria):
+            raise ValueError("Only a successful calculation has criteria")
+        if any(c.visible for c in self.criteria):
+            raise ValueError("Test results cannot be published to students")
+        if len({c.id for c in self.criteria}) != len(self.criteria):
+            raise ValueError("Duplicate criterion")
+        return self
+
+
 class StaffReport(Document):
     attempt_id: UUID
     evaluation_id: UUID

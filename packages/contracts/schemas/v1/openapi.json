@@ -5368,6 +5368,491 @@
         "description": "One tagged observation, serialized without an extra wrapper.",
         "title": "Measurement"
       },
+      "MeasurementChannel": {
+        "additionalProperties": false,
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/MeasurementEdge"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "initial": {
+            "title": "Initial",
+            "type": "boolean"
+          },
+          "name": {
+            "pattern": "\\S",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "initial",
+          "edges"
+        ],
+        "title": "MeasurementChannel",
+        "type": "object"
+      },
+      "MeasurementEdge": {
+        "additionalProperties": false,
+        "properties": {
+          "at_ns": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "At Ns",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "at_ns",
+          "value"
+        ],
+        "title": "MeasurementEdge",
+        "type": "object"
+      },
+      "MeasurementFragment": {
+        "additionalProperties": false,
+        "properties": {
+          "channels": {
+            "items": {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "title": "Channels",
+            "type": "array"
+          },
+          "clock": {
+            "pattern": "\\S",
+            "title": "Clock",
+            "type": "string"
+          },
+          "criteria_ids": {
+            "items": {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "title": "Criteria Ids",
+            "type": "array"
+          },
+          "end_ns": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "End Ns",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "iteration": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Iteration",
+            "type": "integer"
+          },
+          "limits": {
+            "items": {
+              "$ref": "#/components/schemas/MeasurementLimit"
+            },
+            "title": "Limits",
+            "type": "array"
+          },
+          "measurement": {
+            "pattern": "\\S",
+            "title": "Measurement",
+            "type": "string"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/MeasurementMetric"
+            },
+            "title": "Metrics",
+            "type": "array"
+          },
+          "start_ns": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Start Ns",
+            "type": "integer"
+          },
+          "test": {
+            "pattern": "\\S",
+            "title": "Test",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "test",
+          "iteration",
+          "measurement",
+          "start_ns",
+          "end_ns",
+          "clock",
+          "channels",
+          "criteria_ids",
+          "metrics",
+          "limits"
+        ],
+        "title": "MeasurementFragment",
+        "type": "object"
+      },
+      "MeasurementIndex": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt Id"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "evaluation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluation Id"
+          },
+          "fragments": {
+            "items": {
+              "$ref": "#/components/schemas/MeasurementFragment"
+            },
+            "title": "Fragments",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "scenario_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Scenario Sha256",
+            "type": "string"
+          },
+          "schema_version": {
+            "const": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "test_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Id"
+          }
+        },
+        "required": [
+          "schema_version",
+          "attempt_id",
+          "test_id",
+          "run_id",
+          "evaluation_id",
+          "scenario_sha256",
+          "available",
+          "reason",
+          "fragments"
+        ],
+        "title": "MeasurementIndex",
+        "type": "object"
+      },
+      "MeasurementLimit": {
+        "additionalProperties": false,
+        "properties": {
+          "criterion_id": {
+            "anyOf": [
+              {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criterion Id"
+          },
+          "max_inclusive": {
+            "title": "Max Inclusive",
+            "type": "boolean"
+          },
+          "max_ns": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Ns"
+          },
+          "metric_id": {
+            "pattern": "\\S",
+            "title": "Metric Id",
+            "type": "string"
+          },
+          "min_inclusive": {
+            "title": "Min Inclusive",
+            "type": "boolean"
+          },
+          "min_ns": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Ns"
+          },
+          "origin_ns": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Origin Ns",
+            "type": "integer"
+          },
+          "quantity": {
+            "pattern": "\\S",
+            "title": "Quantity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "criterion_id",
+          "metric_id",
+          "quantity",
+          "origin_ns",
+          "min_ns",
+          "max_ns",
+          "min_inclusive",
+          "max_inclusive"
+        ],
+        "title": "MeasurementLimit",
+        "type": "object"
+      },
+      "MeasurementMetric": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "\\S",
+            "title": "Id",
+            "type": "string"
+          },
+          "quantity": {
+            "pattern": "\\S",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "timeout",
+              "skipped",
+              "uncertain",
+              "technical_error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "uncertainty_ns": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uncertainty Ns"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "id",
+          "quantity",
+          "unit",
+          "value",
+          "uncertainty_ns",
+          "status"
+        ],
+        "title": "MeasurementMetric",
+        "type": "object"
+      },
+      "MeasurementPage": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt Id"
+          },
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/MeasurementChannel"
+            },
+            "title": "Channels",
+            "type": "array"
+          },
+          "clock": {
+            "pattern": "\\S",
+            "title": "Clock",
+            "type": "string"
+          },
+          "end_ns": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "End Ns",
+            "type": "integer"
+          },
+          "fragment_id": {
+            "format": "uuid",
+            "title": "Fragment Id",
+            "type": "string"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "schema_version": {
+            "const": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "start_ns": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Start Ns",
+            "type": "integer"
+          },
+          "test_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Id"
+          },
+          "uart": {
+            "items": {
+              "$ref": "#/components/schemas/MeasurementUart"
+            },
+            "title": "Uart",
+            "type": "array"
+          }
+        },
+        "required": [
+          "schema_version",
+          "attempt_id",
+          "test_id",
+          "run_id",
+          "fragment_id",
+          "clock",
+          "start_ns",
+          "end_ns",
+          "channels",
+          "uart",
+          "next_cursor"
+        ],
+        "title": "MeasurementPage",
+        "type": "object"
+      },
       "MeasurementSource": {
         "additionalProperties": false,
         "properties": {
@@ -5394,6 +5879,37 @@
           "instrument"
         ],
         "title": "MeasurementSource",
+        "type": "object"
+      },
+      "MeasurementUart": {
+        "additionalProperties": false,
+        "properties": {
+          "at_ns": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "At Ns",
+            "type": "integer"
+          },
+          "direction": {
+            "enum": [
+              "tx",
+              "rx"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "hex": {
+            "pattern": "^([a-f0-9]{2})+$",
+            "title": "Hex",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at_ns",
+          "direction",
+          "hex"
+        ],
+        "title": "MeasurementUart",
         "type": "object"
       },
       "Member": {
@@ -9328,6 +9844,75 @@
         "title": "TestOrigin",
         "type": "object"
       },
+      "TestScore": {
+        "additionalProperties": false,
+        "properties": {
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/CriterionScore"
+            },
+            "title": "Criteria",
+            "type": "array"
+          },
+          "engine_version": {
+            "pattern": "\\S",
+            "title": "Engine Version",
+            "type": "string"
+          },
+          "grade": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Grade"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rubric": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersionRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "schema_version": {
+            "const": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "NO_RUBRIC",
+              "COMPLETED",
+              "INCONCLUSIVE",
+              "TECHNICAL_ERROR",
+              "CONFIGURATION_ERROR"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "test_id": {
+            "format": "uuid",
+            "title": "Test Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema_version",
+          "test_id",
+          "rubric",
+          "engine_version",
+          "status",
+          "grade",
+          "criteria"
+        ],
+        "title": "TestScore",
+        "type": "object"
+      },
       "TimePoint": {
         "additionalProperties": false,
         "properties": {
@@ -10083,6 +10668,11 @@
         ],
         "title": "WaitUntilStep",
         "type": "object"
+      },
+      "WindowBoundary": {
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "type": "integer"
       },
       "WriteArgs": {
         "additionalProperties": false,
@@ -14474,6 +15064,269 @@
         }
       }
     },
+    "/api/v1/staff/attempts/{id}/measurements": {
+      "get": {
+        "operationId": "getAttemptMeasurements",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeasurementIndex"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request failed",
+            "headers": {
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          }
+        ],
+        "tags": [
+          "staff"
+        ],
+        "x-idempotency": "safe",
+        "x-staff-errors": {
+          "forbidden": 403,
+          "not_found": 404
+        }
+      }
+    },
+    "/api/v1/staff/attempts/{id}/measurements/{fragment}": {
+      "get": {
+        "operationId": "getMeasurementFragment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "fragment",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from_ns",
+            "required": false,
+            "schema": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to_ns",
+            "required": false,
+            "schema": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 1024,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeasurementPage"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request failed",
+            "headers": {
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          }
+        ],
+        "tags": [
+          "staff"
+        ],
+        "x-idempotency": "safe",
+        "x-staff-errors": {
+          "forbidden": 403,
+          "not_found": 404
+        }
+      }
+    },
     "/api/v1/staff/attempts/{id}/report": {
       "get": {
         "operationId": "getStaffReport",
@@ -17644,7 +18497,6 @@
           "staff"
         ],
         "x-idempotency": "staff-key",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
@@ -18639,7 +19491,381 @@
           "staff"
         ],
         "x-idempotency": "safe",
-        "x-implementation-status": "planned",
+        "x-staff-errors": {
+          "forbidden": 403,
+          "not_found": 404
+        }
+      }
+    },
+    "/api/v1/staff/test-runs/{id}/measurements": {
+      "get": {
+        "operationId": "getTestMeasurements",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeasurementIndex"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request failed",
+            "headers": {
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          }
+        ],
+        "tags": [
+          "staff"
+        ],
+        "x-idempotency": "safe",
+        "x-staff-errors": {
+          "forbidden": 403,
+          "not_found": 404
+        }
+      }
+    },
+    "/api/v1/staff/test-runs/{id}/measurements/{fragment}": {
+      "get": {
+        "operationId": "getTestMeasurementFragment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "fragment",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from_ns",
+            "required": false,
+            "schema": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to_ns",
+            "required": false,
+            "schema": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 1024,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeasurementPage"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request failed",
+            "headers": {
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          }
+        ],
+        "tags": [
+          "staff"
+        ],
+        "x-idempotency": "safe",
+        "x-staff-errors": {
+          "forbidden": 403,
+          "not_found": 404
+        }
+      }
+    },
+    "/api/v1/staff/test-runs/{id}/score": {
+      "get": {
+        "operationId": "getTestScore",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestScore"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request failed",
+            "headers": {
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          }
+        ],
+        "tags": [
+          "staff"
+        ],
+        "x-idempotency": "safe",
         "x-staff-errors": {
           "forbidden": 403,
           "not_found": 404
