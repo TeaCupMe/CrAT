@@ -4,6 +4,7 @@ import sys
 from argparse import ArgumentParser
 from importlib.metadata import version
 from pathlib import Path
+from uuid import UUID
 
 from crat_contracts.hardware import HardwareProfile
 from crat_scenario import load_scenario
@@ -12,8 +13,9 @@ from crat_scenario.check_hardware import read_document
 from .bench import VirtualBench
 from .diagnostic import CASES, diagnose
 from .execution import execute
-from .service import register, serve
+from .service import protect_result, register, serve
 from .simulation import Firmware, Simulation
+from .storage import MIB, StoragePolicy
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -45,6 +47,16 @@ def main(argv: list[str] | None = None) -> int:
     registration.add_argument("--origin", required=True)
     service = commands.add_parser("serve-virtual", help="Выполнять задания K2 на симуляторе")
     service.add_argument("--once", action="store_true")
+    service.add_argument("--retention-hours", type=int, default=24)
+    service.add_argument("--max-result-mib", type=int, default=16)
+    service.add_argument("--disk-warning-percent", type=int, default=80)
+    service.add_argument("--disk-critical-percent", type=int, default=95)
+    hold = commands.add_parser(
+        "protect-result", help="Защитить локальный результат от автоматической очистки"
+    )
+    hold.add_argument("--state", type=Path, required=True)
+    hold.add_argument("--run-id", type=UUID, required=True)
+    hold.add_argument("--release", action="store_true", help="Снять защиту локального результата")
     for command in (registration, service):
         command.add_argument("--state", required=True, type=Path)
         command.add_argument("--ca-file")
@@ -52,7 +64,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "register-virtual":
         return register(args.state, args.origin, args.ca_file)
     if args.command == "serve-virtual":
-        return serve(args.state, args.ca_file, args.once)
+        try:
+            policy = StoragePolicy(
+                args.retention_hours,
+                args.max_result_mib * MIB,
+                args.disk_warning_percent,
+                args.disk_critical_percent,
+            )
+        except ValueError:
+            print("Проверьте срок хранения и лимиты диска", file=sys.stderr)
+            return 2
+        return serve(args.state, args.ca_file, args.once, storage=policy)
+    if args.command == "protect-result":
+        return protect_result(args.state, args.run_id, release=args.release)
     if args.command is None:
         parser.print_help()
         return 0

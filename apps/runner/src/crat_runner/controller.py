@@ -1,7 +1,6 @@
 """K2 controller for a deliberately virtual bench. No credential crosses the K7 boundary."""
 
 import asyncio
-import json
 import sqlite3
 from collections.abc import Callable
 from hashlib import sha256
@@ -13,20 +12,19 @@ from uuid import UUID
 from crat_contracts import api, ipc
 from crat_contracts.bundle import Bundle
 from crat_contracts.hardware import HardwareProfile
-from crat_contracts.measurements import ResultManifest
 from crat_contracts.rest import SUPPORTED
 from crat_contracts.runs import RunStatus
 from crat_scenario.check_hardware import parse_document
 from crat_scenario.hardware import get_platform
 
 from .bench import VirtualBench
-from .claims import ClaimClient, ClaimError, HTTPSClaims, Rejected, Reservation
+from .claims import ClaimClient, ClaimError, Expired, HTTPSClaims, Rejected, Reservation
 from .demo import identify
 from .diagnostic import diagnose, lab_requirements
 from .resources import RunFiles
+from .storage import DEFAULT_POLICY, Pressure, Spool, StoragePolicy
 from .supervisor import LocalRun, recover_bench, restart_action
 
-MAX_RESULT = 16 * 1024 * 1024
 NS = 1_000_000_000
 
 
@@ -74,6 +72,7 @@ class Controller:
         remote: HTTPSClaims,
         *,
         save_identity: Callable[[api.RunnerCredentials], None] | None = None,
+        storage: StoragePolicy = DEFAULT_POLICY,
     ):
         self.save_identity = save_identity
         self.db = db
@@ -81,39 +80,19 @@ class Controller:
         self.remote = remote
         self.client = ClaimClient(db, auth, remote)
         self.timing = auth.timing
-        with db:
-            db.execute("""CREATE TABLE IF NOT EXISTS uploads(
-                run TEXT PRIMARY KEY, job TEXT NOT NULL, manifest BLOB NOT NULL
-            )""")
-            db.execute("""CREATE TABLE IF NOT EXISTS upload_objects(
-                run TEXT NOT NULL, object TEXT NOT NULL, data BLOB NOT NULL,
-                PRIMARY KEY (run, object)
-            )""")
+        self.spool = Spool(db, storage)
+        self.pressure: Pressure = "normal"
 
     def store(self, job: api.Assignment, bundle: Bundle) -> None:
-        # Never persist credentials, lease IDs or a deadline from the previous boot.
-        with self.db:
-            key = str(job.run.id)
-            self.db.execute(
-                "INSERT INTO uploads VALUES (?,?,?)",
-                (key, job.model_dump_json(exclude={"lease"}), bundle.manifest),
-            )
-            self.db.executemany(
-                "INSERT INTO upload_objects VALUES (?,?,?)",
-                ((key, str(obj), data) for obj, data in bundle.objects.items()),
-            )
+        self.spool.store(job, bundle)
 
     def finish(self, state: api.RunSnapshot) -> str:
-        key = (str(state.run.id),)
-        if state.receipt:
-            row = self.db.execute("SELECT manifest FROM uploads WHERE run=?", key).fetchone()
-            if not row or sha256(row[0]).hexdigest() != state.receipt.manifest_sha256:
-                raise ClaimError("Receipt does not match local result")
-            with self.db:
-                self.db.execute("DELETE FROM upload_objects WHERE run=?", key)
-                self.db.execute("DELETE FROM uploads WHERE run=?", key)
-                self.client.confirm_terminal(state)
-        else:
+        with self.db:
+            if state.receipt:
+                try:
+                    self.spool.acknowledge(state.receipt)
+                except ValueError as error:
+                    raise ClaimError("Receipt does not match local result") from error
             self.client.confirm_terminal(state)
         return state.run.status.value
 
@@ -140,12 +119,23 @@ class Controller:
         if active:
             return self._resume(active)
         try:
+            self.spool.purge()
+            self.pressure = self.spool.pressure()
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode != sqlite3.SQLITE_FULL:
+                raise
+            self.pressure = "critical"
+        try:
             profile, ready = self._diagnose(self.auth)
         except Rejected as error:
             if error.status != 404:
                 raise
             # The operator may have reassigned the bench while the service was offline.
             profile, ready = None, _heartbeat(self.auth)
+        if profile is not None and self.pressure == "critical":
+            ready = ready.model_copy(
+                update={"state": "FAULTED", "self_test": "FAILED", "instruments": ()}
+            )
         ack = self.remote.heartbeat(self.auth, ready)
         self.timing = ack.timing
         if ack.action != "CONTINUE":
@@ -161,6 +151,8 @@ class Controller:
             return ack.action
         if profile is None or ack.profile != self.auth.profile:
             raise ClaimError("No verified profile for this heartbeat")
+        if self.pressure == "critical":
+            return "STORAGE_FULL"
         if not poll:
             return "READY"
         reservation = self.client.poll(ready, ack)
@@ -173,23 +165,18 @@ class Controller:
         state = self.remote.snapshot(self.auth, run_id)
         if state.lease is None:
             return self.finish(state)
-        key = (str(run_id),)
-        row = self.db.execute("SELECT job,manifest FROM uploads WHERE run=?", key).fetchone()
-        if not row:
+        if monotonic_ns() >= state.lease.local_deadline_ns(sent):
+            raise Expired("Stale run snapshot")
+        try:
+            stored = self.spool.load(state.lease)
+        except ValueError:
+            return self.fail(state.lease, state.run.status.value, "UPLOAD_FAILED")
+        if stored is None:
             return self.fail(state.lease, state.run.status.value, "RUNNER_RESTARTED")
-        job = api.Assignment.model_validate(json.loads(row[0]) | {"lease": state.lease})
-        digest = sha256(row[1]).hexdigest()
+        job, bundle = stored
+        digest = sha256(bundle.manifest).hexdigest()
         if restart_action(job, state, digest, sent_ns=sent) != "resume_upload":
             raise ClaimError("Cannot resume this upload")
-        rows = self.db.execute("SELECT object,data FROM upload_objects WHERE run=?", key)
-        bundle = Bundle(row[1], {UUID(obj): data for obj, data in rows})
-        manifest = ResultManifest.model_validate_json(bundle.manifest)
-        if manifest.run_id != run_id or any(
-            item.object_id not in bundle.objects
-            or sha256(bundle.objects[item.object_id]).hexdigest() != item.sha256
-            for item in manifest.objects
-        ):
-            return self.fail(state.lease, state.run.status.value, "UPLOAD_FAILED")
         profile = parse_document(
             self.remote.file(self.auth, job, "profile").decode(), HardwareProfile
         )
@@ -267,7 +254,7 @@ class _Active:
                 self.reservation.assignment,
                 start,
                 files,
-                max_result_bytes=MAX_RESULT,
+                max_result_bytes=self.owner.spool.policy.max_result_bytes,
                 timeout_seconds=120,
             )
         except ValueError:
@@ -279,7 +266,12 @@ class _Active:
             if not state.lease:
                 return self.owner.finish(state)
             return self.owner.fail(state.lease, state.run.status.value, "EXECUTION_FAILED")
-        self.owner.store(self.job, bundle)
+        try:
+            self.owner.store(self.job, bundle)
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode != sqlite3.SQLITE_FULL:
+                raise
+            return self.owner.fail(self.job.lease, "EXECUTING", "UPLOAD_FAILED")
         return self.upload(bundle, True)
 
     async def _run(self, local: LocalRun, bench: VirtualBench) -> Bundle | None:
@@ -327,8 +319,8 @@ class _Active:
             self.maintain()
             self.remote.part(self.auth, lease, key, index, bundle.objects[key][start:end])
         self.maintain()
-        self.remote.complete(self.auth, lease, sha256(bundle.manifest).hexdigest())
+        receipt = self.remote.complete(self.auth, lease, sha256(bundle.manifest).hexdigest())
         state = self.remote.snapshot(self.auth, lease.run_id)
-        if not state.receipt:
-            raise ClaimError("Missing terminal receipt")
+        if state.receipt != receipt:
+            raise ClaimError("Inconsistent terminal receipt")
         return self.owner.finish(state)
