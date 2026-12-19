@@ -13879,7 +13879,6 @@
           "staff"
         ],
         "x-idempotency": "safe",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "forbidden": 403,
           "not_found": 404
@@ -14019,7 +14018,6 @@
           "staff"
         ],
         "x-idempotency": "staff-key",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
@@ -14164,7 +14162,6 @@
           "staff"
         ],
         "x-idempotency": "staff-key",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
@@ -14302,7 +14299,6 @@
           "staff"
         ],
         "x-idempotency": "safe",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "forbidden": 403,
           "not_found": 404
@@ -14442,7 +14438,6 @@
           "staff"
         ],
         "x-idempotency": "staff-key",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
@@ -15686,7 +15681,6 @@
           "staff"
         ],
         "x-idempotency": "safe",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "forbidden": 403,
           "not_found": 404
@@ -15826,7 +15820,6 @@
           "staff"
         ],
         "x-idempotency": "staff-key",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
@@ -17521,7 +17514,6 @@
           "staff"
         ],
         "x-idempotency": "safe",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "forbidden": 403,
           "not_found": 404
@@ -17663,7 +17655,6 @@
           "staff"
         ],
         "x-idempotency": "staff-key",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
