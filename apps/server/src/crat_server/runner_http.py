@@ -1,4 +1,4 @@
-"""K2 over HTTPS. Credentials identify a single virtual bench."""
+"""K2 over HTTPS. Each credential identifies one mode and bench."""
 
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -34,8 +34,10 @@ def _https(request: Request, response: Response) -> None:
     response.headers.update(PRIVATE)
 
 
-def _authorize(db: Connection, request: Request) -> UUID:
-    principal = authorize(request, "runner", partial(runner_store.verify, db))
+def _authorize(
+    db: Connection, request: Request, *, mode: runner_store.Mode | None = "virtual"
+) -> UUID:
+    principal = authorize(request, "runner", partial(runner_store.verify, db, mode=mode))
     versions = request.headers.getlist(api.PROTOCOL_HEADER)
     if (
         len(versions) != 1
@@ -117,6 +119,25 @@ def register(request: Request, response: Response, body: api.Registration) -> ap
         return runner_store.register(db, body)
 
 
+@router.post("/monitors/registrations", operation_id="registerMonitor")
+def register_monitor(
+    request: Request, response: Response, body: api.Registration
+) -> api.RunnerCredentials:
+    _https(request, response)
+    with staff_engine().begin() as db:
+        return runner_store.register(db, body, mode="monitor")
+
+
+@router.post("/monitors/heartbeats", operation_id="reportMonitorHeartbeat")
+def report_monitor(
+    request: Request, response: Response, body: api.MonitorHeartbeat
+) -> api.HeartbeatAck:
+    _https(request, response)
+    with staff_engine().begin() as db:
+        runner = _authorize(db, request, mode="monitor")
+        return runner_store.monitor_heartbeat(db, runner, body)
+
+
 @router.post("/heartbeats", operation_id="reportHeartbeat")
 def heartbeat(request: Request, response: Response, body: api.Heartbeat) -> api.HeartbeatAck:
     with _command(request, response) as runner:
@@ -125,10 +146,14 @@ def heartbeat(request: Request, response: Response, body: api.Heartbeat) -> api.
 
 @router.get("/profiles/{id}", operation_id="downloadProfile")
 def profile(request: Request, response: Response, id: UUID) -> Response:
-    with _command(request, response) as runner:
-        if runner.profile.id != id:
+    _https(request, response)
+    with staff_engine().begin() as db:
+        runner = _authorize(db, request, mode=None)
+        if id != db.scalar(
+            text("SELECT profile_id FROM runner_benches WHERE runner_id=:id"), {"id": runner}
+        ):
             raise ApiProblem(404, "not_found")
-        return _file(runner.db, runner.profile)
+        return _file(db, Content(db).version(id).reference())
 
 
 @router.post("/claims", operation_id="claimRun", response_model=api.Assignment)

@@ -75,7 +75,7 @@ def _profile(db: Connection, lab: UUID, body: staff.TestLaunch, phases: bool) ->
     rows = db.execute(
         text("""
         SELECT profile_id,protocol_version,maintenance,token_digest IS NOT NULL AS registered
-        FROM runner_benches WHERE lab_id=:lab
+        FROM runner_benches WHERE lab_id=:lab AND mode='virtual'
           AND (bench_id=:bench OR profile_id=:profile)
     """),
         {"lab": lab, "bench": body.bench_id, "profile": body.profile_version_id},

@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 from starlette.middleware.base import RequestResponseEndpoint
 
-from crat_contracts.api import Heartbeat, Registration
+from crat_contracts.api import Heartbeat, MonitorHeartbeat, Registration
 from crat_contracts.rest import REQUEST_ID, SUPPORTED, ErrorResponse, FieldIssue, select_protocol
 
 REQUEST_HEADERS = {REQUEST_ID: {"required": True, "schema": {"type": "string", "format": "uuid"}}}
@@ -58,7 +58,7 @@ class ApiProblem(HTTPException):
         self.code = code
 
 
-def negotiate(registration: Registration | Heartbeat) -> str:
+def negotiate(registration: Registration | Heartbeat | MonitorHeartbeat) -> str:
     protocol = select_protocol(registration.supported_protocols)
     if protocol is None or SUPPORTED.schema_version not in registration.supported_schemas:
         raise ApiProblem(409, "incompatible_version")

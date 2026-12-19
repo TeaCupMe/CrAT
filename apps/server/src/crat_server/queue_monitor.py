@@ -30,7 +30,7 @@ def _observe(db: Connection, lab: UUID, stamp: datetime, wait: int) -> str:
     for bench, raw in db.execute(
         text("""
         SELECT bench_id,faults FROM runner_benches WHERE lab_id=:lab AND token_digest IS NOT NULL
-            AND faults<>'{}'::jsonb
+            AND mode='virtual' AND faults<>'{}'::jsonb
     """),
         {"lab": lab},
     ):
@@ -105,7 +105,7 @@ def observe(engine: Engine) -> None:
         labs = list(
             db.scalars(
                 text("""
-            SELECT lab_id FROM runner_benches WHERE token_digest IS NOT NULL
+            SELECT lab_id FROM runner_benches WHERE token_digest IS NOT NULL AND mode='virtual'
             UNION SELECT lab_id FROM queue_incidents
             UNION SELECT lab_id FROM test_requests WHERE status='PENDING'
             UNION SELECT lab_id FROM submission_inputs i JOIN attempts a ON a.id=i.attempt_id

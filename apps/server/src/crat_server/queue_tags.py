@@ -30,7 +30,7 @@ def configure(
         updated = db.scalar(
             text("""
             UPDATE runner_benches SET queue_tags=:tags,revision=revision+1
-            WHERE lab_id=:lab AND bench_id=:id RETURNING 1
+            WHERE lab_id=:lab AND bench_id=:id AND mode='virtual' RETURNING 1
         """),
             values,
         )

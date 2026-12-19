@@ -35,6 +35,7 @@ router = APIRouter(
 # Never include the credential digests or lease IDs in the staff projection.
 BENCHES = f"""
     SELECT b.bench_id,b.lab_id,b.name,b.revision,b.created_at,b.profile_id,b.maintenance,b.faults,
+        b.mode,b.monitor_heartbeat,
         b.heartbeat,b.heartbeat_at,b.registered_at,b.token_digest IS NOT NULL AS registered,
         b.invite_expires>statement_timestamp() AS invited,p.version_number,p.sha256,
         EXISTS(SELECT 1 FROM runner_runs WHERE bench_id=b.bench_id AND {runners.ACTIVE}) AS busy,
@@ -114,8 +115,12 @@ def _row(db: Connection, id: UUID, *, lock: bool = False) -> RowMapping:
     return row
 
 
-def _authorized(db: Connection, actor: Principal, id: UUID) -> RowMapping:
+def _authorized(
+    db: Connection, actor: Principal, id: UUID, *, mode: runners.Mode = "virtual"
+) -> RowMapping:
     row = _row(db, id, lock=True)
+    if row["mode"] != mode:
+        raise ApiProblem(404, "not_found")
     access.require(db, actor, row["lab_id"], "manage_benches")
     return row
 
@@ -136,43 +141,112 @@ def _profile(db: Connection, lab: UUID, name: str, id: UUID) -> None:
         raise ApiProblem(404, "not_found")
 
 
+def _monitor(row: RowMapping) -> staff.BenchMonitor:
+    registered = row["registered"]
+    stamp = row["heartbeat_at"]
+    online = bool(
+        registered
+        and stamp
+        and (row["observed"] - stamp).total_seconds() < runners.TIMING.offline_seconds
+    )
+    snap = row["monitor_heartbeat"]
+    return staff.BenchMonitor(
+        schema_version="1.0",
+        bench_id=row["bench_id"],
+        name=row["name"],
+        profile=VersionRef(
+            id=row["profile_id"], version=row["version_number"], sha256=row["sha256"]
+        ),
+        revision=row["revision"],
+        registered=registered,
+        invitation_pending=bool(row["invited"]),
+        state="UNREGISTERED" if not registered else "MAINTENANCE" if online else "OFFLINE",
+        online=online,
+        last_seen=stamp,
+        instruments=tuple(
+            api.MonitorInstrument.model_validate(i) for i in (snap["instruments"] if snap else ())
+        ),
+    )
+
+
+def _page(
+    db: Connection, actor: Principal, lab: UUID, query: PageQuery, mode: runners.Mode
+) -> tuple[tuple[RowMapping, ...], str | None]:
+    access.require(db, actor, lab, "manage_benches" if mode == "monitor" else "test_run")
+    operation = "listMonitors" if mode == "monitor" else "listBenches"
+    page = Pagination(access.cursor_secret(), actor, operation, {"lab": str(lab)})
+    point = page.after(query)
+    rows = (
+        db.execute(
+            text(
+                BENCHES
+                + """
+        WHERE b.lab_id=:lab AND b.mode=:mode AND
+          (CAST(:time AS timestamptz) IS NULL OR (b.created_at,b.bench_id)<(:time,:id))
+        ORDER BY b.created_at DESC,b.bench_id DESC LIMIT :limit
+    """
+            ),
+            {
+                "lab": lab,
+                "mode": mode,
+                "limit": query.limit + 1,
+                "time": point.created_at if point else None,
+                "id": point.id if point else None,
+            },
+        )
+        .mappings()
+        .all()
+    )
+    chunk = page.page(
+        query, rows, lambda row: Position(created_at=row["created_at"], id=row["bench_id"])
+    )
+
+    return chunk.items, chunk.next_cursor
+
+
+@router.get("/laboratories/{lab}/monitors", operation_id="listMonitors")
+def list_monitors(
+    request: Request, lab: UUID, query: Annotated[PageQuery, Query()]
+) -> staff.BenchMonitorPage:
+    with session(request) as (db, actor):
+        rows, cursor = _page(db, actor, lab, query, "monitor")
+        return staff.BenchMonitorPage(
+            schema_version="1.0", items=tuple(map(_monitor, rows)), next_cursor=cursor
+        )
+
+
 @router.get("/laboratories/{lab}/benches", operation_id="listBenches")
 def list_benches(
     request: Request, lab: UUID, query: Annotated[PageQuery, Query()]
 ) -> staff.BenchPage:
     with session(request) as (db, actor):
-        # All three laboratory roles have test_run and may view virtual benches.
-        access.require(db, actor, lab, "test_run")
-        page = Pagination(access.cursor_secret(), actor, "listBenches", {"lab": str(lab)})
-        point = page.after(query)
-        rows = (
-            db.execute(
-                text(
-                    BENCHES
-                    + """
-            WHERE b.lab_id=:lab AND
-              (CAST(:time AS timestamptz) IS NULL OR (b.created_at,b.bench_id)<(:time,:id))
-            ORDER BY b.created_at DESC,b.bench_id DESC LIMIT :limit
-        """
-                ),
-                {
-                    "lab": lab,
-                    "limit": query.limit + 1,
-                    "time": point.created_at if point else None,
-                    "id": point.id if point else None,
-                },
-            )
-            .mappings()
-            .all()
-        )
-        chunk = page.page(
-            query, rows, lambda row: Position(created_at=row["created_at"], id=row["bench_id"])
-        )
+        rows, cursor = _page(db, actor, lab, query, "virtual")
         return staff.BenchPage(
-            schema_version="1.0",
-            items=tuple(map(_bench, chunk.items)),
-            next_cursor=chunk.next_cursor,
+            schema_version="1.0", items=tuple(map(_bench, rows)), next_cursor=cursor
         )
+
+
+def _create(
+    db: Connection, actor: Principal, lab: UUID, body: staff.BenchConfig, mode: runners.Mode
+) -> RowMapping:
+    id = uuid4()
+    db.execute(
+        text("""
+        INSERT INTO runner_benches(bench_id,lab_id,name,profile_id,mode,maintenance)
+        VALUES(:id,:lab,:name,:profile,:mode,:maintenance)
+    """),
+        {
+            "id": id,
+            "lab": lab,
+            "name": body.name,
+            "profile": body.profile_version_id,
+            "mode": mode,
+            "maintenance": mode == "monitor",
+        },
+    )
+    operation = "createMonitor" if mode == "monitor" else "createBench"
+    access.audit(db, actor, lab, operation, id, str(body.profile_version_id))
+    return _row(db, id)
 
 
 @router.post("/laboratories/{lab}/benches", operation_id="createBench")
@@ -180,21 +254,32 @@ def create(request: Request, lab: UUID, body: staff.BenchConfig) -> staff.Bench:
     with session(request) as (db, actor):
         access.require(db, actor, lab, "manage_benches")
         _profile(db, lab, body.name, body.profile_version_id)
-
-        def apply() -> staff.Bench:
-            id = uuid4()
-            db.execute(
-                text("""
-                INSERT INTO runner_benches(bench_id,lab_id,name,profile_id)
-                VALUES(:id,:lab,:name,:profile)
-            """),
-                {"id": id, "lab": lab, "name": body.name, "profile": body.profile_version_id},
-            )
-            access.audit(db, actor, lab, "createBench", id, str(body.profile_version_id))
-            return _bench(_row(db, id))
-
         return execute_once(
-            db, actor, "createBench", command_key(request), lab, body, staff.Bench, apply
+            db,
+            actor,
+            "createBench",
+            command_key(request),
+            lab,
+            body,
+            staff.Bench,
+            lambda: _bench(_create(db, actor, lab, body, "virtual")),
+        )
+
+
+@router.post("/laboratories/{lab}/monitors", operation_id="createMonitor")
+def create_monitor(request: Request, lab: UUID, body: staff.BenchConfig) -> staff.BenchMonitor:
+    with session(request) as (db, actor):
+        access.require(db, actor, lab, "manage_benches")
+        _profile(db, lab, body.name, body.profile_version_id)
+        return execute_once(
+            db,
+            actor,
+            "createMonitor",
+            command_key(request),
+            lab,
+            body,
+            staff.BenchMonitor,
+            lambda: _monitor(_create(db, actor, lab, body, "monitor")),
         )
 
 
@@ -202,6 +287,8 @@ def create(request: Request, lab: UUID, body: staff.BenchConfig) -> staff.Bench:
 def bench_health(request: Request, id: UUID) -> staff.BenchHealth:
     with session(request) as (db, actor):
         row = _row(db, id)
+        if row["mode"] != "virtual":
+            raise ApiProblem(404, "not_found")
         access.require(db, actor, row["lab_id"], "manage_benches")
         hardware = HardwareProfile.model_validate(
             Content(db).version(row["profile_id"]).document_jsonb
@@ -248,29 +335,48 @@ def update(request: Request, id: UUID, body: staff.UpdateBench) -> staff.Bench:
 
 @router.post("/benches/{id}/registration-tokens", operation_id="issueRegistrationToken")
 def invite(request: Request, id: UUID, body: staff.Revision) -> staff.RegistrationToken:
+    return _invite(request, id, body, "virtual")
+
+
+@router.post(
+    "/benches/{id}/monitor-registration-tokens", operation_id="issueMonitorRegistrationToken"
+)
+def invite_monitor(request: Request, id: UUID, body: staff.Revision) -> staff.RegistrationToken:
+    return _invite(request, id, body, "monitor")
+
+
+def _invite(
+    request: Request, id: UUID, body: staff.Revision, mode: runners.Mode
+) -> staff.RegistrationToken:
+    operation = "issueMonitorRegistrationToken" if mode == "monitor" else "issueRegistrationToken"
     with session(request) as (db, actor):
-        row = _authorized(db, actor, id)
+        row = _authorized(db, actor, id, mode=mode)
         # Reserve a one-shot command key. A replay must never return or mint a secret.
         if not db.scalar(
             text("""
             INSERT INTO staff_command_results(actor_id,operation,request_key,fingerprint,response)
-            VALUES(:actor,'issueRegistrationToken',:key,:target,'{}')
+            VALUES(:actor,:operation,:key,:target,'{}')
             ON CONFLICT DO NOTHING RETURNING 1
         """),
-            {"actor": actor.id, "key": command_key(request), "target": str(id)},
+            {
+                "operation": operation,
+                "actor": actor.id,
+                "key": command_key(request),
+                "target": str(id),
+            },
         ):
             raise ApiProblem(409, "idempotency_conflict")
         _check(row, body)
         if row["invited"] or row["registered"]:
             raise ApiProblem(409, "bench_busy")
         try:
-            token = runners.issue_invitation(db, id, row["lab_id"], row["profile_id"])
+            token = runners.issue_invitation(db, id, row["lab_id"], row["profile_id"], mode=mode)
         except ValueError:
             raise ApiProblem(409, "bench_busy") from None
         expires = db.execute(
             text("SELECT invite_expires FROM runner_benches WHERE bench_id=:id"), {"id": id}
         ).scalar_one()
-        access.audit(db, actor, row["lab_id"], "issueRegistrationToken", id, "virtual")
+        access.audit(db, actor, row["lab_id"], operation, id, mode)
         return staff.RegistrationToken(schema_version="1.0", token=token, expires_at=expires)
 
 

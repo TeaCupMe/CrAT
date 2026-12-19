@@ -88,6 +88,7 @@ def _waiting(db: Connection, lab: UUID, bench: UUID, platform: str) -> list[Part
         FROM runner_waiters w JOIN runner_benches b USING(bench_id,runner_id,heartbeat_at)
         JOIN published_versions p ON p.id=b.profile_id
         WHERE b.lab_id=:lab AND b.bench_id<>:bench AND b.token_digest IS NOT NULL
+          AND b.mode='virtual'
           AND NOT b.maintenance AND p.document_jsonb->'target'->>'platform'=:platform
           AND w.expires_at>clock_timestamp() AND w.heartbeat_at+:ttl>clock_timestamp()
           AND NOT EXISTS (SELECT FROM runner_claims c WHERE c.runner_id=w.runner_id

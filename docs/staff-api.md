@@ -69,6 +69,9 @@ uv run --no-sync python -m crat_server.sessions create teacher "Преподав
 | `GET /laboratories/{lab}/queue` | `listQueue` | фильтры и курсор | 200 `QueuePage` |
 | `GET /laboratories/{lab}/notifications` | `listNotifications` | фильтры и курсор | 200 `NotificationPage` |
 | `POST /laboratories/{lab}/notifications/{notification}/read` | `markNotificationRead` | — | 200 `StaffNotification` |
+| `GET /laboratories/{lab}/monitors` | `listMonitors` | — | 200 `BenchMonitorPage` |
+| `POST /laboratories/{lab}/monitors` | `createMonitor` | `BenchConfig` | 200 `BenchMonitor` |
+| `POST /benches/{id}/monitor-registration-tokens` | `issueMonitorRegistrationToken` | `Revision` | 200 `RegistrationToken` |
 | `GET /laboratories/{lab}/benches` | `listBenches` | — | 200 `BenchPage` |
 | `POST /laboratories/{lab}/benches` | `createBench` | `BenchConfig` | 200 `Bench` |
 | `PUT /benches/{id}` | `updateBench` | `UpdateBench` | 200 `Bench` |
@@ -177,6 +180,22 @@ uv run --no-sync python -m crat_server.sessions create teacher "Преподав
 Для попытки со статусом `TECHNICAL_ERROR` или `INCONCLUSIVE` запросите `getRunBudget`. Если `can_request_extra` равно `false`, поле `reason_code` объясняет отказ. Возможные значения — `invalid_status`, `already_granted` и `not_virtual`. До допуска физического оборудования доступны только контрольные образы для виртуальных сетевых стендов вне лаборатории локального симулятора. При чтении лимита, выдаче разрешения и просмотре операции сервер проверяет полномочия преподавателя по конкретному заданию Moodle.
 
 Вызовите `requestExtraRun` с непустой причиной до 1024 символов без NUL, CSRF и ключом идемпотентности. Операция `SUCCEEDED` в ответе 202 подтверждает выдачу разрешения и постановку той же попытки в очередь. Результат испытания отслеживайте по самой попытке. Действие записывается в аудит. Потерянный ответ можно восстановить с тем же ключом. Повторная выдача с новым ключом даёт 409. Одна попытка получает одно разрешение за всё время.
+
+## Пассивные мониторы
+
+Операции требуют `manage_benches` в выбранной лаборатории. У мониторов и виртуальных стендов раздельные списки. Для [пассивной инвентаризации](runner-api.md#пассивная-инвентаризация-raspberry-pi) выберите опубликованный профиль, доступный лаборатории, и вызовите `createMonitor`. Действуют те же ограничения видимости, что и при создании виртуального стенда. Профиль по UUID монитора читает `getBenchProfile`. Для нового приглашения используйте `issueMonitorRegistrationToken` с актуальной ревизией, CSRF и новым ключом идемпотентности. Команда фиксируется в аудите, токен возвращается один раз. Пока `invitation_pending=true`, дождитесь обмена или истечения приглашения. Отзыв доступен с доверенной консоли.
+
+`listMonitors` поддерживает курсоры. До регистрации состояние `UNREGISTERED`. До первого сообщения и после 60 секунд без обновления оно равно `OFFLINE`. В этом случае `last_seen` и приборы, если есть, относятся к последнему снимку. Свежий отчёт даёт `online=true` и `MAINTENANCE`. За текущим состоянием J-Link, CP2102 и GPIO следите по `instruments` и `presence`.
+
+| Значение | Наблюдение |
+| --- | --- |
+| `DETECTED` | Обнаружен кандидат. Работоспособность не подтверждена |
+| `MISSING` | Прибор не обнаружен |
+| `AMBIGUOUS` | Несколько кандидатов |
+| `INACCESSIBLE` | Доступ к данным прибора ограничен |
+| `UNKNOWN` | Данных для определения состояния недостаточно |
+
+Монитор не принимает команды стенда, не входит в совместимость редактора, каталога Moodle или очереди, не назначается для `STUDENT` и `TEST`. Даже когда все приборы обнаружены, монитор остаётся в режиме наблюдения.
 
 ## Управление виртуальными стендами
 
