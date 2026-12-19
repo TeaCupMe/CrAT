@@ -20,9 +20,11 @@ from crat_scenario.hardware import HardwareError, check_hardware
 
 from . import lms_catalog
 from . import staff_access as access
+from .analysis import VERSIONS, metric_plans
 from .authorization import Principal
 from .content import Content, Draft, RevisionConflict, Version
-from .documents import Check, validate_document
+from .documents import Check, Rubric, validate_document
+from .grading.conditions import validate_rubric
 from .idempotency import command_key, execute_once
 from .pagination import Pagination, Position
 from .rest import ApiProblem
@@ -331,6 +333,18 @@ class Library:
         if visible != 3:
             raise ValueError("Проверьте доступность и видимость всех трёх версий")
         self.content.validate_check(document)
+        for algorithm in document.analysis:
+            if VERSIONS.get(algorithm.function) != algorithm:
+                raise ValueError(f"Недоступная версия {algorithm.function} {algorithm.version}")
+        scenario = parse_scenario(self.content.version(document.scenario_version_id).source_yaml)
+        plans = metric_plans(scenario)
+        if any(plan.iterations != 1 for plan in plans):
+            raise ValueError("Для оценивания нужна одна итерация измерения")
+        rubric = validate_document(
+            "rubric", self.content.version(document.rubric_version_id).source_yaml
+        )
+        assert isinstance(rubric, Rubric)
+        validate_rubric(rubric, {plan.metric.id: VERSIONS[plan.metric.function] for plan in plans})
         return HardwareRequirements.model_validate(
             self.content.version(document.requirements_version_id).document_jsonb
         )

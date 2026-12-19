@@ -141,6 +141,15 @@ def _calculate(records: Records, plan: Plan, iteration: int) -> Outcome:
     return uart_line(tx, rx, plan.timeout, late)
 
 
+def metric_plans(parsed: ParsedScenario) -> list[Plan]:
+    """Resolve the same measurement and timing requirements before and after a run."""
+    definitions = {m.id: m for m in parsed.model.metrics}
+    plans = [_plan(parsed, definitions[name]) for name in parsed.metric_order]
+    if not plans:
+        raise ValueError("Сценарий не содержит метрик")
+    return plans
+
+
 def analyze(parsed: ParsedScenario, data: dict[str, Any]) -> Analysis:
     journal = Journal.model_validate(data)
     digest = hashlib.sha256(parsed.source.text.encode()).hexdigest()
@@ -151,10 +160,7 @@ def analyze(parsed: ParsedScenario, data: dict[str, Any]) -> Analysis:
     ):
         raise ValueError("Отчёт не соответствует сценарию или требованиям")
     records = Records(journal)
-    definitions = {m.id: m for m in parsed.model.metrics}
-    plans = [_plan(parsed, definitions[name]) for name in parsed.metric_order]
-    if not plans:
-        raise ValueError("Сценарий не содержит метрик")
+    plans = metric_plans(parsed)
     # Determine skip causes independently of the declaration order of metrics.
     causes: dict[tuple[str, int], tuple[int, Outcome]] = {}
     outcomes: dict[tuple[str, int], Outcome] = {}

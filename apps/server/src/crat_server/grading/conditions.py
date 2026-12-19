@@ -1,12 +1,15 @@
 """Evaluate typed rubric conditions without executing user code."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from crat_contracts import scenario as dsl
+from crat_contracts.attempts import AnalysisVersion
 from crat_contracts.common import Contract
 from crat_scenario.values import REF
 
 from ..analysis import GpioWindow, MetricResult
+from ..documents import Proportional, Rubric, WeightedCheck
 
 
 class MissingData(ValueError):
@@ -31,7 +34,10 @@ class Operand:
     reason: str | None = None
 
 
-def _operand(raw: object, metrics: dict[str, MetricResult]) -> Operand:
+type Metrics = Mapping[str, MetricResult] | Mapping[str, AnalysisVersion]
+
+
+def _operand(raw: object, metrics: Metrics) -> Operand:
     if isinstance(raw, bool):
         return Operand(raw, bool)
     if not isinstance(raw, str):
@@ -48,21 +54,29 @@ def _operand(raw: object, metrics: dict[str, MetricResult]) -> Operand:
     item = metrics.get(name)
     if item is None:
         raise MissingData(f"Нет обязательной метрики {name}")
-    if item.algorithm.function == "gpio_window":
+    algorithm = item if isinstance(item, AnalysisVersion) else item.algorithm
+    if algorithm.function == "gpio_window":
         if len(fields) != 1 or fields[0] not in GpioWindow.model_fields:
             raise ValueError(f"Неизвестное поле {reference}")
         kind = bool
-    elif item.algorithm.function == "uart_line" and not fields:
+    elif algorithm.function == "uart_line" and not fields:
         kind = str
     else:
         raise ValueError(f"Неверный тип ссылки {reference}")
+    if isinstance(item, AnalysisVersion):
+        # Validate operand types without manufacturing measurements or issuing a grade.
+        return Operand(None, kind, reference)
     if item.status == "uncertain":
         raise Inconclusive(f"{name}: {item.reason}")
     if item.status == "technical_error":
         raise MissingData(f"{name}: {item.reason}")
     if item.status == "skipped":
         cause = metrics.get(item.reason or "")
-        if cause is None or cause.status != "timeout" or cause.test != item.test:
+        if (
+            not isinstance(cause, MetricResult)
+            or cause.status != "timeout"
+            or cause.test != item.test
+        ):
             raise MissingData(f"Не подтверждена причина пропуска {name}")
         return Operand(None, kind, reference, "skipped")
     if item.status == "timeout":
@@ -76,12 +90,30 @@ def _operand(raw: object, metrics: dict[str, MetricResult]) -> Operand:
     raise MissingData(f"Неверное значение {name}")
 
 
+def validate_rubric(rubric: Rubric, algorithms: Mapping[str, AnalysisVersion]) -> None:
+    """Check all conditions, including ones which may be skipped during grading."""
+    if rubric.gate is not None:
+        _inspect(rubric.gate, algorithms)
+    for rule in rubric.criteria:
+        if not isinstance(rule, Proportional):
+            raise ValueError(f"Модель {rule.model} пока не поддерживается")
+        for predicate in (rule.applies_if, rule.requires):
+            if predicate is not None:
+                _inspect(predicate, algorithms)
+        for check in rule.checks:
+            _inspect(check.condition if isinstance(check, WeightedCheck) else check, algorithms)
+
+
 def decide(expr: dsl.Condition, metrics: dict[str, MetricResult]) -> Decision:
+    return _inspect(expr, metrics)
+
+
+def _inspect(expr: dsl.Condition, metrics: Metrics) -> Decision:
     if isinstance(expr, (dsl.AllOf, dsl.AnyOf)):
         conjunction = isinstance(expr, dsl.AllOf)
         parts = expr.all if isinstance(expr, dsl.AllOf) else expr.any
         # Inspect every operand: a true sibling must not mask a damaged required record.
-        decisions = [decide(part, metrics) for part in parts]
+        decisions = [_inspect(part, metrics) for part in parts]
         passed = (all if conjunction else any)(item.passed for item in decisions)
         refs = tuple(ref for item in decisions for ref in item.references)
         reasons = {item.reason for item in decisions}
