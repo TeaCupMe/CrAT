@@ -74,7 +74,8 @@ def attempts(
         """
                 + _ACCESS
                 + """
-        JOIN attempts a ON a.id=i.attempt_id LEFT JOIN virtual_runs v ON v.attempt_id=a.id
+        JOIN attempts a ON a.id=i.attempt_id LEFT JOIN submission_policies s ON s.attempt_id=a.id
+         LEFT JOIN virtual_runs v ON v.attempt_id=a.id
         WHERE b.lab_id=:lab
           AND (CAST(:assignment AS uuid) IS NULL OR i.binding_id=:assignment)
           AND (CAST(:status AS text) IS NULL OR a.status=:status)
@@ -159,9 +160,11 @@ def report(db: Connection, attempt_id: UUID) -> staff.StaffReport:
                AND c.conflict_id IS NOT NULL AND NOT EXISTS(
                  SELECT FROM lms_results s WHERE s.resolution_id=c.conflict_id
                )) AS blocked,
-             e.id AS evaluation_id, e.run_id, coalesce(e.evaluation,v.evaluation) AS evaluation
+             s.criteria AS allowed, e.id AS evaluation_id, e.run_id,
+             coalesce(e.evaluation,v.evaluation) AS evaluation
          FROM attempts a JOIN lms_results r ON r.attempt_id=a.id
            AND r.revision=(a.grade->>'revision')::bigint
+         LEFT JOIN submission_policies s ON s.attempt_id=a.id
          LEFT JOIN virtual_runs v ON v.attempt_id=a.id
          LEFT JOIN LATERAL (
              SELECT id,run_id,evaluation FROM evaluations WHERE attempt_id=a.id
@@ -198,7 +201,7 @@ def report(db: Connection, attempt_id: UUID) -> staff.StaffReport:
                 earned=format(c.earned, "f"),
                 maximum=format(c.maximum, "f"),
                 explanation=c.reason or "Выполнено",
-                visible=c.name in public,
+                visible=c.applicable and c.id in (row["allowed"] or ()) and c.name in public,
             )
             for c in evaluation.criteria
         ),

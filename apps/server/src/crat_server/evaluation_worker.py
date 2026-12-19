@@ -115,7 +115,7 @@ def _persist(
         db,
         attempt.id,
         GradeRevision(value=result.grade.value, scale=result.grade.scale, revision=1),
-        public_report(db, attempt, result),
+        public_report(db, attempt, result, analysis),
         feedback="Расчёт по измерениям виртуального раннера. Прошивка не исполнялась.",
     )
 
