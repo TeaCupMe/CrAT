@@ -7,9 +7,9 @@ from typing import Any, Literal
 from crat_contracts.hardware import HardwareRequirements
 from crat_scenario.hardware import Binding
 
-from .instruments import DeviceInfo, Level, Reception, Trace, Transmission
+from .instruments import DeviceInfo, Level, Reception, Samples, Trace, Transmission
 
-type Reading = Level | Trace | Transmission | Reception
+type Reading = Level | Trace | Transmission | Reception | Samples
 
 
 @dataclass

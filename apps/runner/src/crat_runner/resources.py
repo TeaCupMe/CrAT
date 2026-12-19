@@ -13,8 +13,6 @@ from crat_scenario.check_hardware import parse_document
 from crat_scenario.hardware import get_platform
 from crat_scenario.image import MAX_FIRMWARE_BYTES, image_error
 
-from .steps import validate_subset
-
 
 def _check(data: bytes, size: int, digest: str) -> None:
     if len(data) != size or sha256(data).hexdigest() != digest:
@@ -69,7 +67,6 @@ def _check_image(lab: ParsedScenario, firmware: bytes) -> None:
 def _bindings(
     lab: ParsedScenario, profile: HardwareProfile, version: int, size: int
 ) -> tuple[JournalBinding, ...]:
-    validate_subset(lab.model)
     if profile.version != version or not 0 < size <= MAX_FIRMWARE_BYTES:
         raise ValueError("Wrong profile version or firmware size")
     return tuple(JournalBinding(**asdict(b)) for b in lab.check_profile(profile))

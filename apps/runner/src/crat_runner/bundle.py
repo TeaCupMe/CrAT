@@ -20,7 +20,7 @@ from crat_contracts.bundle import (
 from crat_contracts.common import Artifact
 from crat_contracts.measurements import Measurement, ResultManifest
 
-from .instruments import Level, Reception, Trace, Transmission
+from .instruments import Level, Reception, Samples, Trace, Transmission
 from .report import Reading, RunReport
 
 
@@ -62,6 +62,8 @@ def _measurement(
         end_ns=item.end_ns,
         quality=item.quality,
     )
+    if isinstance(item, Samples):
+        raise ValueError("Uniform sampling requires a dedicated K3 codec")
     if isinstance(item, Level):
         return Measurement.model_validate({**data, "kind": "scalar", "value": item.value})
     key = uuid5(index.run_id, f"crat/steps/{position}/{'late' if late else 'reading'}")

@@ -10,8 +10,9 @@ from crat_scenario.requirements import uart_mode
 from crat_scenario.values import QUANTITY, REF, UNITS
 
 from .bench import Bench
-from .instruments import Capture, DriverError, Receiver, SendDeadline
+from .instruments import Capture, DriverError, Receiver, Sampling, SendDeadline, Waveform
 from .report import StepResult
+from .timing import DEFAULT_RATE
 
 # Bounded post-deadline drain before a timeout breaks a chain. Never extends the verdict.
 LATE_WINDOW_NS = 10_000_000
@@ -45,51 +46,6 @@ def _comparable(value: Any) -> Any:
     return value
 
 
-def validate_subset(doc: dsl.Scenario) -> None:
-    """Reject unsupported semantics before opening or flashing a device."""
-    blocks = [doc.setup, doc.teardown]
-    for test in doc.tests:
-        blocks.extend((test.setup, test.before_each, test.steps, test.after_each, test.teardown))
-    seen: set[str] = set()
-    while blocks:
-        for step in blocks.pop():
-            if isinstance(step, dsl.CallStep):
-                name = step.args.sequence
-                if name not in seen:
-                    seen.add(name)
-                    blocks.append(doc.sequences[name].steps)
-            elif isinstance(step, dsl.BranchStep):
-                blocks.extend((step.args.then, step.args.otherwise))
-            elif isinstance(step, dsl.RepeatStep):
-                blocks.append(step.args.steps)
-            elif isinstance(step, dsl.CaptureStartStep):
-                args = step.args
-                if len(args.pins) != 1 or args.sample_rate or args.max_channel_skew:
-                    raise ValueError("Поддерживается только одноканальная регистрация фронтов")
-            elif not isinstance(
-                step,
-                (
-                    dsl.SendStep,
-                    dsl.ConfigureStep,
-                    dsl.FlushStep,
-                    dsl.ReceiveStartStep,
-                    dsl.ReceiveWaitStep,
-                    dsl.ReadStep,
-                    dsl.WriteStep,
-                    dsl.WaitEventStep,
-                    dsl.CaptureStopStep,
-                    dsl.WaitUntilStep,
-                    dsl.DelayStep,
-                    dsl.ResetStep,
-                    dsl.LogStep,
-                    dsl.SkipIterationStep,
-                    dsl.SkipTestStep,
-                    dsl.AbortScenarioStep,
-                ),
-            ):
-                raise ValueError(f"Операция {step.operation} пока не поддерживается")
-
-
 def ns(duration: str) -> int:
     match = QUANTITY.fullmatch(duration)
     if not match:
@@ -104,7 +60,10 @@ class Scope:
     receivers: dict[str, tuple[str, Receiver]] = field(
         default_factory=dict[str, tuple[str, Receiver]]
     )
-    captures: dict[str, tuple[str, Capture]] = field(default_factory=dict[str, tuple[str, Capture]])
+    captures: dict[str, tuple[str, Capture | Sampling]] = field(
+        default_factory=dict[str, tuple[str, Capture | Sampling]]
+    )
+    waves: dict[str, Waveform] = field(default_factory=dict[str, Waveform])
 
     def resolve(self, raw: Any) -> Any:
         if not isinstance(raw, str):
@@ -149,6 +108,9 @@ class Scope:
             receiver.cancel()
         for _, capture in self.captures.values():
             capture.cancel()
+        for wave in self.waves.values():
+            wave.cancel()
+        self.waves.clear()
         self.receivers.clear()
         self.captures.clear()
 
@@ -239,9 +201,18 @@ class Operations:
                 record.detail = action
                 return action
         elif isinstance(step, dsl.CaptureStartStep):
-            pin = step.args.pins[0]
+            args = step.args
+            pin = args.pins[0]
             record.endpoint = pin
-            scope.captures[step.args.handle] = (pin, self.bench.capture(pin))
+            if len(args.pins) == 1 and args.sample_rate is None and args.max_channel_skew is None:
+                capture = self.bench.capture(pin)
+            else:
+                rate = ns(scope.resolve(args.sample_rate)) if args.sample_rate else DEFAULT_RATE
+                skew = ns(scope.resolve(args.max_channel_skew)) if args.max_channel_skew else None
+                capture = self.bench.sample(
+                    args.pins, rate, skew, self.deadline - self.clock.now_ns
+                )
+            scope.captures[args.handle] = (pin, capture)
         elif isinstance(step, dsl.CaptureStopStep):
             if step.args.handle not in scope.captures:
                 raise ValueError(f"Не запущен захват {step.args.handle}")
@@ -251,6 +222,26 @@ class Operations:
             del scope.captures[step.args.handle]
             record.measurement = scope.prefix + step.args.save_as
             scope.names["iteration." + step.args.save_as] = record.reading
+        elif isinstance(step, dsl.PulseStep):
+            pulse = step.args
+            record.endpoint = pulse.pin
+            duration = ns(scope.resolve(pulse.duration))
+            if self.clock.now_ns + duration > self.deadline:
+                raise TimeoutError("Импульс выходит за пределы сценария")
+            self.bench.pulse(pulse.pin, duration, ns(scope.resolve(pulse.tolerance)))
+        elif isinstance(step, dsl.PwmStartStep):
+            pwm = step.args
+            record.endpoint = pwm.pin
+            scope.waves[pwm.handle] = self.bench.pwm(
+                pwm.pin,
+                ns(scope.resolve(pwm.frequency)),
+                float(scope.resolve(pwm.duty_cycle).removesuffix("%")),
+                ns(scope.resolve(pwm.tolerance)),
+            )
+        elif isinstance(step, dsl.PwmStopStep):
+            wave = scope.waves[step.args.handle]
+            wave.stop()
+            del scope.waves[step.args.handle]
         elif isinstance(step, dsl.WriteStep):
             record.endpoint = step.args.pin
             value = scope.resolve(step.args.value)
@@ -297,8 +288,6 @@ class Operations:
             if isinstance(step, dsl.SkipTestStep):
                 return "skip_test"
             return "abort_scenario"
-        else:
-            raise ValueError(f"Операция {step.operation} пока не поддерживается")
         if record.reading and not record.reading.quality.complete:
             raise DriverError(record.reading.source.instrument, step.operation, "incomplete")
         return "continue"
