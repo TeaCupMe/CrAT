@@ -19,6 +19,8 @@ from crat_contracts.runs import RunStatus, StudentOrigin
 
 from .claims import ClaimError, Expired, HTTPSClaims, Reservation
 from .controller import NS, ActiveTransfer, LocalTransfer
+from .pa1_exchange import LeaseCheck
+from .pa1_exchange import PhysicalJob as PhysicalJob
 from .supervisor import restart_action
 
 PROFILE = "550a88a0a02ba2be5d9e724c57622b10e21c113f9e69d29db4463c9b5f2236b6"
@@ -28,17 +30,7 @@ SIZE = 972
 DRIVERS = {"probe": "linux.openocd_jlink", "serial": "linux.cp210x", "host_gpio": "linux.gpio_v2"}
 
 
-@dataclass(frozen=True, slots=True)
-class PhysicalJob:
-    run_id: UUID
-    attempt_id: UUID
-    profile: VersionRef
-    image: bytes = field(repr=False)
-
-
-type Execute = Callable[
-    [PhysicalJob, Callable[[], None], Callable[[], Awaitable[None]]], Awaitable[Bundle]
-]
+type Execute = Callable[[PhysicalJob, LeaseCheck, Callable[[], Awaitable[None]]], Awaitable[Bundle]]
 
 
 def _auth(auth: api.RunnerCredentials) -> None:
@@ -169,6 +161,13 @@ class _Guard:
     approved: asyncio.Event = field(default_factory=asyncio.Event)
     stopped: bool = False
 
+    @property
+    def until_ns(self) -> int:
+        return min(self.lease_end, self.timeout)
+
+    def __call__(self) -> None:
+        self.check()
+
     def check(self) -> None:
         if self.stopped or monotonic_ns() >= min(self.lease_end, self.timeout):
             self.stopped = True
@@ -186,7 +185,7 @@ class _Guard:
 
 async def _invoke(execute: Execute, job: PhysicalJob, guard: _Guard) -> Bundle:
     guard.check()
-    return await execute(job, guard.check, guard.executing)
+    return await execute(job, guard, guard.executing)
 
 
 class PhysicalController(LocalTransfer):
