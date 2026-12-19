@@ -19,14 +19,14 @@ from crat_contracts.runs import RunStatus, StudentOrigin
 
 from .claims import ClaimError, Expired, HTTPSClaims, Reservation
 from .controller import NS, ActiveTransfer, LocalTransfer
+from .pa1_exchange import IMAGE as IMAGE
+from .pa1_exchange import PROFILE as PROFILE
+from .pa1_exchange import SIZE as SIZE
 from .pa1_exchange import LeaseCheck
 from .pa1_exchange import PhysicalJob as PhysicalJob
 from .supervisor import restart_action
 
-PROFILE = "550a88a0a02ba2be5d9e724c57622b10e21c113f9e69d29db4463c9b5f2236b6"
 SCENARIO = "7ee06bd04a24ecb953ebf564ed343305fe5f5bc60bbe10a1db02f62449e2c8e2"
-IMAGE = "469193978cdb9c75dac067731577f15ce8eda3737651ab69ddf1eaf188791d16"
-SIZE = 972
 DRIVERS = {"probe": "linux.openocd_jlink", "serial": "linux.cp210x", "host_gpio": "linux.gpio_v2"}
 
 

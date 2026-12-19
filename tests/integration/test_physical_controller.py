@@ -1,8 +1,11 @@
 """Loop back K2 bytes into the state machine. No network, real firmware or devices."""
 
 import asyncio
+import os
 import sqlite3
+import sys
 from collections.abc import Awaitable, Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import fields, replace
 from hashlib import sha256
@@ -20,7 +23,7 @@ from crat_contracts.bundle import Bundle
 from crat_contracts.common import Contract
 from crat_contracts.rest import REQUEST_ID
 from crat_contracts.runs import StudentOrigin
-from crat_runner import claims, physical
+from crat_runner import claims, pa1_exchange, pa1_service, physical
 from crat_runner.bundle import pack_physical_journal
 from crat_runner.claims import ClaimError
 from crat_server.runner_protocol import RunProtocol
@@ -271,3 +274,103 @@ def test_supervision(server: Server, mode: str) -> None:
         assert result == "COMPLETED" and "/renewals" in server.calls
     else:
         assert result == "FAILED" and "/manifest" not in server.calls
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="setgid exchange and flock require Linux")
+def test_cli_and_local_worker(
+    server: Server,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    if sys.platform != "linux" or not os.geteuid():
+        pytest.skip("Requires unprivileged Linux")
+    monkeypatch.setattr(pa1_exchange, "IMAGE", physical.IMAGE)
+    state = tmp_path / "state"
+    inbox = tmp_path / "inbox"
+    outbox = tmp_path / "outbox"
+    for path in (inbox, outbox):
+        path.mkdir()
+        path.chmod(0o2750)
+    invite = tmp_path / "invite"
+    invite.write_bytes(b"synthetic-temporary-invitation\n")
+    invite.chmod(0o600)
+    args = [
+        "--origin",
+        "https://invalid.example",
+        "--state-dir",
+        str(state),
+        "--attempt-id",
+        str(server.attempt),
+        "--inbox",
+        str(inbox),
+        "--outbox",
+        str(outbox),
+    ]
+    worker = pa1_exchange.Worker(inbox, outbox, server.attempt)
+    server.drop = "/objects/"
+
+    def simulate() -> None:
+        def ready() -> bool:
+            # A second process must fail before any registration or claim.
+            assert pa1_service.main(args) == 2
+            return True
+
+        async def executing() -> None:
+            worker.executing()
+
+        job = worker.receive(ready, timeout_seconds=8)
+        assert job.run_id == server.job.run.id
+        result = asyncio.run(server.execute(job, worker.check, executing))
+        worker.complete(result)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        child = pool.submit(simulate)
+        assert pa1_service.main([*args, "--invite", str(invite)]) == 2
+        child.result(timeout=10)
+    assert not server.drop and server.executions == 1
+    assert pa1_service.main(args) == 0
+    assert pa1_service.main(args) == 0
+    assert (
+        server.calls.count("/registrations")
+        == server.calls.count("/flashing")
+        == server.executions
+        == 1
+    )
+    wrong = [str(uuid4()) if x == str(server.attempt) else x for x in args]
+    assert pa1_service.main(wrong) == 2
+    assert (state / "pa1-identity.json").stat().st_mode & 0o777 == 0o600
+    captured = capsys.readouterr()
+    outputs = (captured.out + captured.err).encode()
+    for path in (inbox, outbox):
+        for file in path.iterdir():
+            assert file.stat().st_mode & 0o777 == 0o640
+            outputs += file.read_bytes()
+    for secret in (
+        server.auth.token.encode(),
+        str(server.job.lease.lease_id).encode(),
+        invite.read_bytes().strip(),
+        b"invalid.example",
+    ):
+        assert secret not in outputs
+    with pytest.raises(pa1_exchange.ExchangeError):
+        pa1_exchange.Worker(inbox, outbox, server.attempt).receive(lambda: True, timeout_seconds=1)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux account and file modes required")
+def test_cli_refuses_unsafe_invite(server: Server, tmp_path: Path) -> None:
+    invite = tmp_path / "invite"
+    invite.write_bytes(b"synthetic-temporary-invitation\n")
+    invite.chmod(0o644)
+    args = [
+        "--origin",
+        "https://invalid.example",
+        "--state-dir",
+        str(tmp_path / "state"),
+        "--attempt-id",
+        str(server.attempt),
+        "--invite",
+        str(invite),
+    ]
+    assert pa1_service.main(args) == 2
+    assert not server.calls

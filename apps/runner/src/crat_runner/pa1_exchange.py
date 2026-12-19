@@ -6,6 +6,7 @@ import stat
 from base64 import b64decode, b64encode
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import monotonic_ns, sleep
@@ -18,6 +19,9 @@ from crat_contracts.attempts import VersionRef
 from crat_contracts.bundle import Bundle
 from crat_contracts.common import Contract
 
+PROFILE = "550a88a0a02ba2be5d9e724c57622b10e21c113f9e69d29db4463c9b5f2236b6"
+IMAGE = "469193978cdb9c75dac067731577f15ce8eda3737651ab69ddf1eaf188791d16"
+SIZE = 972
 _NS = 1_000_000_000
 _VALID = 3 * _NS
 _MAX = 16 * 1024 * 1024
@@ -168,8 +172,9 @@ class Worker:
         end = monotonic_ns() + timeout_seconds * _NS
         hello = None
         while monotonic_ns() < end:
-            if hello is None:
-                hello = _get(self._in / "hello.json", _Hello)
+            current = _get(self._in / "hello.json", _Hello)
+            if current != hello:
+                hello = current
                 if hello:
                     if hello.attempt_id != self._attempt:
                         raise ExchangeError("Wrong attempt")
@@ -182,10 +187,14 @@ class Worker:
                 if job:
                     run = _Run(**hello.model_dump(), run_id=job.run_id)
                     _match(run, job)
-                    if len(job.image_hex) != 1944:
+                    if len(job.image_hex) != SIZE * 2 or job.profile.sha256 != PROFILE:
                         raise ExchangeError("Invalid image")
                     image = bytes.fromhex(job.image_hex)
-                    if len(image) != 972 or monotonic_ns() >= end:
+                    if (
+                        len(image) != SIZE
+                        or sha256(image).hexdigest() != IMAGE
+                        or monotonic_ns() >= end
+                    ):
                         raise ExchangeError("Invalid job")
                     _put(self._out / "started.json", run, once=True)
                     self._run = run
