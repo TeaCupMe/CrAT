@@ -598,6 +598,9 @@ with database().connect() as db:
 """
     compose("exec", "-T", "api", "python", "-", source=f"ids = {ids!r}\n" + verify)
     if network:
+        # Moodle cron can finish after the five-minute teacher permission window.
+        if moodle("refresh", **course) != {"authorized": True}:
+            raise RuntimeError("Teacher could not refresh course access before reviewing files")
         retention_roundtrip(Staff(login), f"attempts/{ids[0]}", trial=False)
     if moodle("conflict", **course) != {"manual": 72}:
         raise RuntimeError("Manual grade not preserved")
