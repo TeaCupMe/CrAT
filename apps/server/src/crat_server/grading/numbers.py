@@ -7,7 +7,8 @@ from crat_contracts.attempts import AnalysisVersion
 from crat_scenario.values import REF
 
 from ..analysis import MetricResult
-from ..analysis.functions import PwmStats
+from ..analysis.functions import AggregateValue, PwmStats
+from ..analysis.series import REDUCTIONS, TIMING_SOURCES
 from ..documents import Linear, Stepped
 from .decisions import Decision, Inconclusive, Metrics, MissingData
 
@@ -21,21 +22,13 @@ class Number:
     reason: str | None = None
 
 
-_TIMES = {
-    "uart_line": "tx_end_to_line_end",
-    "bytes_equal": "tx_end_to_packet_end",
-    "edge_delay": "stimulus_to_response",
-    "edge_skew": "absolute_output_skew",
-}
-
-
 def numeric(raw: str, metrics: Metrics) -> Number:
     match = REF.fullmatch(raw)
     if not match:
         raise ValueError(f"Требуется числовая ссылка {raw}")
     path = match[1]
     parts = path.split(".")
-    if len(parts) < 3 or parts[0] != "metrics":
+    if len(parts) < 2 or parts[0] != "metrics":
         raise ValueError(f"Требуется поле метрики {path}")
     _, name, *fields = parts
     item = metrics.get(name)
@@ -43,9 +36,17 @@ def numeric(raw: str, metrics: Metrics) -> Number:
         raise MissingData(f"Нет обязательной метрики {name}")
     algorithm = item if isinstance(item, AnalysisVersion) else item.algorithm
     label = algorithm.function
-    timing = fields == ["elapsed_ns"] and label in _TIMES
+    if label in REDUCTIONS and not fields:
+        if isinstance(item, AnalysisVersion):
+            return Number(path, "", None)
+        if item.status == "uncertain":
+            raise Inconclusive(f"{name}: {item.reason}")
+        if item.status != "ok" or not isinstance(item.value, AggregateValue):
+            raise MissingData(f"Не получен агрегат {name}")
+        return Number(path, item.value.quantity, item.value.value, item.value.error)
+    timing = fields == ["elapsed_ns"] and label in TIMING_SOURCES
     if timing:
-        quantity = _TIMES[label] + ".ns"
+        quantity = TIMING_SOURCES[label] + ".ns"
     elif label == "pwm_stats" and fields == ["periods"]:
         quantity = "complete_period_count"
     else:

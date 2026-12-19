@@ -2214,7 +2214,7 @@ def test_moodle_attempt_routes(
         assert client.get(target, headers=wrong, params=query).status_code == 404
 
 
-@pytest.mark.parametrize("engine_version", ["1.0.0", "1.1.0"])
+@pytest.mark.parametrize("engine_version", ["1.0.0", "1.1.0", "1.2.0"])
 def test_network_runner_exchange(
     engine: Engine,
     tmp_path: Path,
@@ -2316,7 +2316,7 @@ def test_network_runner_exchange(
                 # Simulate a result queued before the upgrade. Restore the current producer
                 # before recovering the interrupted evaluation with the new worker.
                 with monkeypatch.context() as producer:
-                    if engine_version == "1.0.0":
+                    if engine_version != "1.2.0":
                         producer.setattr("crat_server.jobs.ENGINE_VERSION", engine_version)
                     assert main(launch) == 0
                     assert main(launch) == 0

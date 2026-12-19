@@ -46,7 +46,7 @@ uv run --locked crat-grade examples/rubrics/uart_gpio_points.yaml analysis.json 
 
 ## Четыре модели начисления
 
-Движок `1.1.0` по умолчанию применяет все четыре модели к одному наблюдению каждой метрики. [Пример рубрики](../examples/rubrics/uart_gpio_models.yaml) подходит к первой лабораторной на обеих виртуальных платах. Сохраните `analysis.json` по инструкции выше и выполните
+Движок начиная с `1.1.0` применяет все четыре модели к одному наблюдению каждой метрики. [Пример рубрики](../examples/rubrics/uart_gpio_models.yaml) подходит к первой лабораторной на обеих виртуальных платах. Сохраните `analysis.json` по инструкции выше и выполните
 
 ```sh
 uv run --locked crat-grade examples/rubrics/uart_gpio_models.yaml analysis.json --maximum 100
@@ -83,4 +83,23 @@ uv run --locked crat-grade examples/rubrics/uart_gpio_models.yaml analysis.json 
 - Параметр `--check check.json` принимает сериализованный `CheckVersion`. Он позволяет сверить версии функций, SHA-256 оригинального YAML сценария и рубрики с [опубликованной конфигурацией](storage.md). Даже изменение окончаний строк меняет хеш исходника.
 - Функция `evaluate_submission(content, submission, analysis)` читает из PostgreSQL конфигурацию и рубрику по зафиксированным идентификаторам, проверяет хеш образа и использует шкалу сдачи. Новые публикации не меняют условия старой попытки.
 
-[Контрольные примеры](../tests/integration/test_grading.py) покрывают расчёт и отказы. [Проверка числовых моделей](../tests/integration/test_numeric_grading.py) воспроизводит сигналы F103 и F411. [Проверка PostgreSQL](../tests/integration/test_postgres.py) охватывает смену рубрики и подтверждение выбранных ревизий. Первичные задачи, принятые с версией `1.0.0`, сохраняют прежнюю модель расчёта. Обработка серии повторений в L3 ещё не включена.
+[Контрольные примеры](../tests/integration/test_grading.py) покрывают расчёт и отказы. [Проверка числовых моделей](../tests/integration/test_numeric_grading.py) воспроизводит сигналы F103 и F411. [Проверка PostgreSQL](../tests/integration/test_postgres.py) охватывает смену рубрики и подтверждение выбранных ревизий. Первичные задачи, принятые с версией `1.0.0`, сохраняют прежнюю модель расчёта. Та же гарантия действует для задач версии `1.1.0`.
+
+## Оценка серии
+
+Версия по умолчанию `1.2.0` поддерживает [явные агрегаты](analysis.md#повторные-измерения).
+Для локальной проверки из корня проекта выполните
+
+```sh
+uv run --locked crat-runner run-virtual examples/scenarios/gpio_events.yaml --profile examples/profiles/bluepill_basic.yaml > run.json
+uv run --locked crat-analyze examples/scenarios/gpio_events.yaml run.json > analysis.json
+uv run --locked crat-grade examples/rubrics/gpio_event_fraction.yaml analysis.json --maximum 100
+```
+
+Без команды включения виртуальная плата сохраняет низкий уровень.
+Три полных окна без фронта дают 0,00. [Проверка с командой ON](../tests/integration/test_series.py)
+фиксирует один фронт за три окна на обеих платах и даёт 33,33.
+Рубрика использует `${metrics.fraction}`. Исходные повторения нельзя подставить
+вместо скалярного результата. Если запись отсутствует или итог не совпадает
+с повторным расчётом, оценка не выдаётся. В этой сборке серии доступны
+в локальном анализе и при восстановлении комплекта K3.
