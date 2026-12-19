@@ -78,6 +78,8 @@ class Bench:
                 driver = self.drivers.get(name)
                 if driver is None or not driver.discover():
                     raise DriverError(name, "discover", "unavailable")
+                if driver.info.instrument != name:
+                    raise DriverError(name, "discover", "instrument_mismatch")
                 resources.callback(driver.close)
                 driver.initialize()
                 driver.diagnose()
@@ -114,8 +116,10 @@ class Bench:
             resources.close()
 
     def cancel(self) -> None:
-        for driver in self.drivers.values():
-            driver.cancel()
+        # A failed cancellation must never leave the other receivers or captures armed.
+        with ExitStack() as pending:
+            for driver in reversed(tuple(self.drivers.values())):
+                pending.callback(driver.cancel)
 
     def hardware(self, profile: VersionRef) -> RunHardware:
         uses: list[InstrumentUse] = []
