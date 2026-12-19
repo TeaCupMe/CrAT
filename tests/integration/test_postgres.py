@@ -1332,12 +1332,18 @@ def test_demo_worker_samples(tmp_path: Path) -> None:
     assert existing.read_bytes() == b"keep"
 
 
-def test_demo_worker(engine: Engine, tmp_path: Path) -> None:
+def test_demo_worker(
+    engine: Engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     from unittest.mock import patch
 
     from crat_contracts.moodle import StudentReport
     from crat_scenario.hardware import validate_profile
-    from crat_server.demo_worker import DEMO_LAB_ID, process_one, samples
+    from crat_server.demo_worker import DEMO_LAB_ID, main, process_one, samples
+    from crat_server.sessions import DEFAULT_LAB
 
     instance = uuid4()
     with engine.begin() as db:
@@ -1374,6 +1380,19 @@ def test_demo_worker(engine: Engine, tmp_path: Path) -> None:
     def run() -> dict[str, str] | None:
         return process_one(engine, files, black, instance, DEMO_LAB_ID)
 
+    ordinary = AssignmentBinding(
+        schema_version="1.0",
+        id=uuid4(),
+        check_version_id=old.check_version_id,
+        course_id=old.course_id,
+        assignment_id="ordinary",
+    )
+    with engine.begin() as db:
+        record_binding(db, instance, ordinary, lab_id=DEFAULT_LAB)
+    outside = submit(
+        old.model_copy(update={"binding_id": ordinary.id, "assignment_id": ordinary.assignment_id}),
+        images[Firmware.REFERENCE],
+    )
     unknown = submit(old, images[Firmware.REFERENCE] + b"x")
     assert run() is None
     broken = submit(old, images[Firmware.REFERENCE])
@@ -1386,6 +1405,9 @@ def test_demo_worker(engine: Engine, tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         process_one(engine, files, black, instance, uuid4())
     assert process_one(engine, files, black, uuid4(), DEMO_LAB_ID) is None
+    incomplete = black.model_copy(deep=True)
+    del incomplete.connections["PA5"]
+    assert process_one(engine, files, incomplete, instance, DEMO_LAB_ID) is None
     assert run() == {"id": str(broken), "status": "TECHNICAL_ERROR"}
 
     with patch("crat_server.demo_worker.save_result", side_effect=RuntimeError("crash")):
@@ -1399,11 +1421,26 @@ def test_demo_worker(engine: Engine, tmp_path: Path) -> None:
         db.execute(text("SELECT id FROM attempts WHERE id=:id FOR UPDATE"), {"id": reference})
         assert run() == {"id": str(partial), "status": "COMPLETED"}
         assert run() is None
-    assert run() == {"id": str(reference), "status": "COMPLETED"}
-    assert run() is None
+    args = [
+        "run",
+        "--once",
+        "--profile",
+        str(EXAMPLES / "profiles/blackpill_basic.yaml"),
+        "--lab-id",
+        str(DEMO_LAB_ID),
+        "--instance-id",
+        str(instance),
+    ]
+    monkeypatch.setenv("CRAT_ARTIFACT_ROOT", str(tmp_path))
+    monkeypatch.setenv("CRAT_DATABASE_URL", engine.url.render_as_string(hide_password=False))
+    main(args)
+    assert json.loads(capsys.readouterr().out) == {"id": str(reference), "status": "COMPLETED"}
+    main(args)
+    assert json.loads(capsys.readouterr().out) is None
     with engine.begin() as db:
         assert load_attempt(db, rebound).status == "QUEUED"
         assert load_attempt(db, unknown).status == "QUEUED"
+        assert load_attempt(db, outside).status == "QUEUED"
         assert load_attempt(db, broken).grade is None
 
     assert process_one(engine, files, blue, instance, DEMO_LAB_ID) == {
