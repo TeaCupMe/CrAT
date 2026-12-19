@@ -1,4 +1,20 @@
 .panel .staff-session .assignments {
+  .grade-link { margin-bottom: 16px; }
+  .grade-rows {
+    max-height: 56vh;
+    margin-block: 16px;
+    overflow-y: auto;
+    label {
+      border-top: 1px solid var(--line);
+      margin: 0;
+      padding: 10px 6px;
+      display: flex;
+      gap: 10px;
+      cursor: pointer;
+      &:hover { background: var(--bg); }
+    }
+    small { margin-top: 4px; font-size: 14px; }
+  }
   .policy-layout {
     margin-top: 20px;
     display: grid;
