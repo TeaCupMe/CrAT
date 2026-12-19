@@ -42,5 +42,5 @@ add_custom_target(check ALL
   COMMAND "${CMAKE_COMMAND}" "-Dvariants=${variants}" -P "${source}/verify.cmake"
   DEPENDS ${checks} VERBATIM)
 add_custom_target(verify-baseline
-  COMMAND "${CMAKE_COMMAND}" -E compare_files "${out}/SHA256SUMS" "${source}/SHA256SUMS"
+  COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol "${out}/SHA256SUMS" "${source}/SHA256SUMS"
   DEPENDS check VERBATIM)
