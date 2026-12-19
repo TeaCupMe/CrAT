@@ -8,7 +8,7 @@ from pydantic import AwareDatetime, Field, StrictBool, model_validator
 
 from .api import InstrumentHealth
 from .attempts import AttemptStatus, AttemptSummary, Grade, GradeRevision, GradeScale, VersionRef
-from .common import Amount, Artifact, Contract, Count, Document, PositiveCount, Text
+from .common import Amount, Artifact, Contract, Count, Document, PositiveCount, Sha256, Text
 from .moodle import GradeAction
 from .rest import Page
 
@@ -232,6 +232,81 @@ class TestLaunch(Document):
         if not self.firmware.size_bytes:
             raise ValueError("Empty firmware")
         return self
+
+
+class MeasurementMetric(Contract):
+    id: Text
+    quantity: Text
+    unit: Text | None
+    value: str | StrictBool | None
+    uncertainty_ns: Count | None
+    status: Literal["ok", "timeout", "skipped", "uncertain", "technical_error"]
+
+
+class MeasurementLimit(Contract):
+    criterion_id: Text | None
+    metric_id: Text
+    quantity: Text
+    origin_ns: Count
+    min_ns: Count | None
+    max_ns: Count | None
+    min_inclusive: StrictBool
+    max_inclusive: StrictBool
+
+
+class MeasurementFragment(Contract):
+    id: UUID
+    test: Text
+    iteration: Count
+    measurement: Text
+    start_ns: Count
+    end_ns: Count
+    clock: Text
+    channels: tuple[Text, ...]
+    criteria_ids: tuple[Text, ...]
+    metrics: tuple[MeasurementMetric, ...]
+    limits: tuple[MeasurementLimit, ...]
+
+
+class MeasurementIndex(Document):
+    attempt_id: UUID | None
+    test_id: UUID | None
+    run_id: UUID
+    evaluation_id: UUID | None
+    scenario_sha256: Sha256
+    available: StrictBool
+    reason: Text | None
+    fragments: tuple[MeasurementFragment, ...]
+
+
+class MeasurementEdge(Contract):
+    at_ns: Count
+    value: StrictBool
+
+
+class MeasurementChannel(Contract):
+    name: Text
+    initial: StrictBool
+    edges: tuple[MeasurementEdge, ...]
+
+
+class MeasurementUart(Contract):
+    at_ns: Count
+    direction: Literal["tx", "rx"]
+    hex: Annotated[str, Field(pattern=r"^([a-f0-9]{2})+$")]
+
+
+class MeasurementPage(Document):
+    attempt_id: UUID | None
+    test_id: UUID | None
+    run_id: UUID
+    fragment_id: UUID
+    clock: Text
+    start_ns: Count
+    end_ns: Count
+    channels: tuple[MeasurementChannel, ...]
+    uart: tuple[MeasurementUart, ...]
+    next_cursor: Text | None
 
 
 class AssignmentCard(Document):
