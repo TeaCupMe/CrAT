@@ -38,6 +38,22 @@ class CourseAccess(AssignmentKey, Document):
     link_id: UUID
 
 
+class AccessRevocation(Document):
+    teacher_id: Text | None
+
+
+class GradeApproval(Document):
+    access: CourseAccess
+    attempt_id: UUID
+    conflict_id: UUID
+    expected_revision: PositiveCount
+    grade: Grade
+
+
+class AccessReceipt(Document):
+    action: Literal["revoked", "approved"]
+
+
 class CheckOption(Contract):
     laboratory_id: UUID
     laboratory: Text

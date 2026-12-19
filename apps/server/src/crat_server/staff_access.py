@@ -11,9 +11,10 @@ from sqlalchemy import Connection, text
 
 from crat_contracts import api, staff
 from crat_contracts.api import DIGEST_HEADER
+from crat_contracts.attempts import GradeRevision
 from crat_contracts.rest import API_PREFIX, ErrorResponse, PageQuery
 
-from . import staff_journal
+from . import staff_grades, staff_journal
 from .artifacts import Artifacts, IntegrityError, configured_files
 from .attempts import load_attempt
 from .authorization import Principal
@@ -269,6 +270,23 @@ def staff_report(request: Request, id: UUID) -> staff.StaffReport:
         actor = _teacher(request, db)
         require(db, actor, staff_journal.scope(db, actor, id), "read_attempts")
         return staff_journal.report(db, id)
+
+
+@router.post("/attempts/{id}/manual-grades", operation_id="setManualGrade")
+def manual_grade(request: Request, id: UUID, body: api.ManualGrade) -> GradeRevision:
+    with staff_engine().begin() as db:
+        actor = _teacher(request, db)
+        lab = staff_journal.scope(db, actor, id)
+        require(db, actor, lab, "grade")
+
+        def action() -> GradeRevision:
+            result = staff_grades.resolve(db, actor, id, body)
+            audit(db, actor, lab, "setManualGrade", id, body.reason)
+            return result
+
+        return execute_once(
+            db, actor, "setManualGrade", command_key(request), id, body, GradeRevision, action
+        )
 
 
 @router.get("/attempts/{id}/firmware", operation_id="downloadFirmware")

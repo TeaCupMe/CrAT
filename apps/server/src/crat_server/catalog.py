@@ -90,6 +90,16 @@ ENDPOINTS = (
     Endpoint(
         "post", "lms/bindings", "bindAssignment", moodle.BindingRequest, moodle.AssignmentBinding
     ),
+    Endpoint(
+        "post", "lms/grade-approvals", "approveGrade", moodle.GradeApproval, moodle.AccessReceipt
+    ),
+    Endpoint(
+        "post",
+        "lms/access-revocations",
+        "revokeCourseAccess",
+        moodle.AccessRevocation,
+        moodle.AccessReceipt,
+    ),
     Endpoint("post", "lms/attempts", "submitAttempt", moodle.MoodleSubmission, api.LmsAttempt),
     Endpoint("get", "lms/attempts/{id}", "getLmsAttempt", None, api.LmsAttempt),
     Endpoint("get", "lms/attempts/{id}/report", "getStudentReport", None, moodle.StudentReport),
@@ -440,6 +450,8 @@ def operation(endpoint: Endpoint) -> Json:
         op["x-lms-errors"] = {
             "linkTeacher": {"invalid_link_code": 401, "link_conflict": 409},
             "listLmsChecks": {"forbidden": 403},
+            "approveGrade": {"forbidden": 403, "revision_conflict": 409},
+            "revokeCourseAccess": {},
             "bindAssignment": {"forbidden": 403, "binding_conflict": 409, "request_conflict": 409},
             "submitAttempt": {
                 "binding_mismatch": 409,
@@ -495,6 +507,8 @@ def operation(endpoint: Endpoint) -> Json:
             "submitAttempt": "submission",
             "linkTeacher": "single-use",
             "listLmsChecks": "safe",
+            "approveGrade": "single-use",
+            "revokeCourseAccess": "safe",
             "bindAssignment": "request_id",
             "acknowledgeGrade": "attempt-revision",
             "reportGradeConflict": "attempt-revision-observation",

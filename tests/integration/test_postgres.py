@@ -78,7 +78,9 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
     with engine.begin() as connection:
         upgrade(connection)
         context = MigrationContext.configure(connection)
-        assert context.get_current_heads() == ("0012_evaluations",)
+        assert context.get_current_heads() == ("0013_grade_approvals",)
+        command.downgrade(migration_config(connection), "0012_evaluations")
+        assert connection.scalar(text("SELECT to_regclass('moodle_grade_approvals')")) is None
         command.downgrade(migration_config(connection), "0011_runner_results")
         assert connection.scalar(text("SELECT to_regclass('evaluations')")) is None
         command.downgrade(migration_config(connection), "0010_runner")
@@ -107,7 +109,7 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
         )
         lookup = text("SELECT name FROM laboratories WHERE id=:id")
         upgrade(connection)
-        assert context.get_current_heads() == ("0011_runner_results",)
+        assert context.get_current_heads() == ("0013_grade_approvals",)
         assert connection.scalar(text("SELECT count(*) FROM attempts")) == 0
         assert connection.scalar(lookup, {"id": lab}) == "Lab S1"
         command.downgrade(migration_config(connection), "0004_access")
@@ -1795,6 +1797,86 @@ def test_staff_attempt_journal(
         report = client.get(detail + "/report")
         assert report.headers["Cache-Control"] == "no-store"
         assert report.json()["delivery"] == "pending" and report.json()["criteria"]
+        context = {
+            k: data["attempt"]["submission"][k]
+            for k in (
+                "assignment_id",
+                "course_id",
+                "student_id",
+                "external_attempt_id",
+                "attempt_number",
+            )
+        }
+        observed = {"value": "72", "scale": {"maximum": "100"}}
+        ack = {"schema_version": "1.0", "address": context, "grade": data["grades"][0]}
+        lms = f"/api/v1/lms/attempts/{ids[1]}"
+        assert client.post(lms + "/acknowledgements", headers=headers, json=ack).status_code == 200
+        assert client.get(detail + "/report").json()["delivery"] == "confirmed"
+        conflict = client.post(
+            lms + "/conflicts",
+            headers=headers,
+            json=ack
+            | {
+                "reason": "manual_change",
+                "current_scale": {"maximum": "100"},
+                "observed": observed,
+            },
+        )
+        assert conflict.status_code == 200
+        assert client.get(detail + "/report").json()["delivery"] == "blocked"
+        approve = {
+            "schema_version": "1.0",
+            "access": access,
+            "grade": observed,
+            "expected_revision": 1,
+            "attempt_id": ids[1],
+            "conflict_id": conflict.json()["conflict_id"],
+        }
+        grant = "/api/v1/lms/grade-approvals"
+        command = detail + "/manual-grades"
+        auth = {"Idempotency-Key": str(uuid4()), "X-CSRF-Token": signed.json()["csrf_token"]}
+        manual = {"schema_version": "1.0", "expected_revision": 1, "reason": "verified", **observed}
+        assert client.post(command, json=manual, headers=auth).status_code == 403
+        wrong = approve | {"attempt_id": ids[0]}
+        assert client.post(grant, json=wrong, headers=headers).status_code == 403
+        assert client.post(grant, json=approve, headers=headers).status_code == 200
+        assert client.post(command, json=manual | {"value": "74"}, headers=auth).status_code == 403
+        with engine.begin() as db:
+            db.execute(text("UPDATE moodle_grade_approvals SET expires_at=clock_timestamp()"))
+        assert client.post(command, json=manual, headers=auth).status_code == 403
+        assert client.post(grant, json=approve, headers=headers).status_code == 200
+        revoke = {"schema_version": "1.0", "teacher_id": "42"}
+        assert (
+            client.post("/api/v1/lms/access-revocations", headers=headers, json=revoke).status_code
+            == 200
+        )
+        assert client.get(detail).status_code == 404
+        assert (
+            client.post("/api/v1/lms/check-catalog", json=access, headers=headers).status_code
+            == 200
+        )
+        assert client.post(command, json=manual, headers=auth).status_code == 403
+        assert client.post(grant, json=approve, headers=headers).status_code == 200
+        for _ in range(2):
+            revision = client.post(command, json=manual, headers=auth)
+            assert revision.status_code == 200 and revision.json() == observed | {"revision": 2}
+        assert client.get(detail + "/report").json()["delivery"] == "pending"
+        assert client.post(grant, json=approve, headers=headers).status_code == 403
+        with engine.begin() as db:
+            assert db.scalar(text("SELECT count(*) FROM moodle_grade_approvals")) == 0
+            assert (
+                db.scalar(text("SELECT count(*) FROM staff_audit WHERE action='setManualGrade'"))
+                == 1
+            )
+        assert (
+            client.post(
+                lms + "/acknowledgements",
+                headers=headers,
+                json=ack | {"grade": observed | {"revision": 2}},
+            ).status_code
+            == 200
+        )
+        assert client.get(detail + "/report").json()["delivery"] == "confirmed"
         with engine.begin() as db:
             db.execute(text("UPDATE lab_members SET roles=ARRAY['admin']"))
         assert client.get(path).status_code == 403
