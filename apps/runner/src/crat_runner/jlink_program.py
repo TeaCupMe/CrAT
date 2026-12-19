@@ -26,7 +26,7 @@ ERASED = b"\xff" * WINDOW
 
 @dataclass(frozen=True, slots=True)
 class TrialPermit:
-    """One model experiment. Neither H1 nor a boolean can stand in for this grant."""
+    """One PA1 experiment. Neither H1 nor a boolean can stand in for this grant."""
 
     request_id: UUID
     kit_id: UUID
@@ -107,7 +107,7 @@ class TrialProgrammer:
         if transport.simulated is not self.info.virtual:
             raise DriverError("probe", "admission", "physical_backend_disabled")
         if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 60:
-            raise ValueError("Invalid model timeout")
+            raise ValueError("Invalid trial timeout")
         self._pair = validate_pair(build, installed_manifest(True), pa1_brr136=True)
         self._port = transport
         self._authorize = authorize
