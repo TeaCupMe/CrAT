@@ -21,6 +21,7 @@ from tests.integration.test_claim_client import certificate as certificate
 
 from crat_contracts.api import Assignment, Operation, Reason, RunSnapshot
 from crat_contracts.attempts import Attempt, Submission, VersionRef
+from crat_contracts.bundle import journal_id
 from crat_contracts.hardware import HardwareProfile
 from crat_contracts.jobs import (
     GradeDelivery,
@@ -79,7 +80,14 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
     with engine.begin() as connection:
         upgrade(connection)
         context = MigrationContext.configure(connection)
-        assert context.get_current_heads() == ("0017_recalculations",)
+        assert context.get_current_heads() == ("0019_runner_protocol",)
+        command.downgrade(migration_config(connection), "0018_grade_decisions")
+        assert (
+            "protocol_version"
+            not in connection.execute(text("SELECT * FROM runner_runs LIMIT 0")).keys()
+        )
+        command.downgrade(migration_config(connection), "0017_recalculations")
+        assert connection.scalar(text("SELECT to_regclass('grade_decisions')")) is None
         command.downgrade(migration_config(connection), "0016_report_policy")
         assert connection.scalar(text("SELECT to_regclass('staff_recalculations')")) is None
         command.downgrade(migration_config(connection), "0015_bench_control")
@@ -118,7 +126,7 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
         )
         lookup = text("SELECT name FROM laboratories WHERE id=:id")
         upgrade(connection)
-        assert context.get_current_heads() == ("0017_recalculations",)
+        assert context.get_current_heads() == ("0019_runner_protocol",)
         assert connection.scalar(text("SELECT count(*) FROM attempts")) == 0
         assert connection.scalar(lookup, {"id": lab}) == "Lab S1"
         command.downgrade(migration_config(connection), "0004_access")
@@ -2204,11 +2212,13 @@ def test_moodle_attempt_routes(
         assert client.get(target, headers=wrong, params=query).status_code == 404
 
 
+@pytest.mark.parametrize("engine_version", ["1.0.0", "1.1.0"])
 def test_network_runner_exchange(
     engine: Engine,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     certificate: tuple[Path, Path],
+    engine_version: str,
 ) -> None:
     import socket
     import ssl
@@ -2242,6 +2252,7 @@ def test_network_runner_exchange(
     monkeypatch.setattr(lms_http, "staff_engine", lambda: engine)
     monkeypatch.setenv("CRAT_ARTIFACT_ROOT", str(tmp_path / "artifacts"))
     lab = (EXAMPLES / "scenarios/uart_gpio_control_f411.yaml").read_text("utf8")
+    lab += "\nteardown: [{uart.flush: {interface: USART1}}]\n"
     _, deliveries = _deliveries(engine, instance, lab=DEFAULT_LAB, first_scenario=lab)
     original, _ = deliveries[0]
     image = samples(get_platform("stm32f411ceu6"))[Firmware.PARTIAL]
@@ -2300,8 +2311,13 @@ def test_network_runner_exchange(
                 )
                 attempt = LmsAttempt.model_validate(submitted.json())
                 assert attempt.status == "QUEUED"
-                assert main(launch) == 0
-                assert main(launch) == 0
+                # Simulate a result queued before the upgrade. Restore the current producer
+                # before recovering the interrupted evaluation with the new worker.
+                with monkeypatch.context() as producer:
+                    if engine_version == "1.0.0":
+                        producer.setattr("crat_server.jobs.ENGINE_VERSION", engine_version)
+                    assert main(launch) == 0
+                    assert main(launch) == 0
                 with engine.begin() as db:
                     assert load_attempt(db, attempt.id).status == "EVALUATING"
                     assert (
@@ -2309,6 +2325,7 @@ def test_network_runner_exchange(
                         == 1
                     )
                     assert db.scalar(text("SELECT count(*) FROM background_jobs")) == 1
+                    assert db.scalar(text("SELECT protocol_version FROM runner_runs")) == "1.1"
                     # Lose a worker after assignment, then recover the same job
                     # without touching pending work for unrelated consumers.
                     lost = Jobs(db).claim(uuid4(), kind="evaluate")
@@ -2324,6 +2341,12 @@ def test_network_runner_exchange(
                 assert job and job.status == "SUCCEEDED" and job.id == lost.id and job.tries == 2
                 assert process_one(engine, files) is None
                 with engine.begin() as db:
+                    assert (
+                        db.scalar(
+                            text("SELECT evaluation->'inputs'->>'engine_version' FROM evaluations")
+                        )
+                        == engine_version
+                    )
                     assert Jobs(db).get(unrelated.id).status == "PENDING"
                     with pytest.raises(LeaseLost):
                         Jobs(db).complete(lost.id, lost.token, _unexpected)
@@ -2600,7 +2623,10 @@ def test_demo_worker(
                 assert [c.name for c in public.criteria] == ["Инициализация"]
 
 
-def test_live_runner(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("phases", [False, True])
+def test_live_runner(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phases: bool
+) -> None:
     from fastapi.testclient import TestClient
     from httpx2 import Response
 
@@ -2613,7 +2639,8 @@ def test_live_runner(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyP
     from crat_server.sessions import DEFAULT_LAB
 
     instance = uuid4()
-    _, deliveries = _deliveries(engine, instance, lab=DEFAULT_LAB)
+    source = LAB + "\nsetup: [{uart.flush: {interface: USART1}}]\n" if phases else LAB
+    _, deliveries = _deliveries(engine, instance, lab=DEFAULT_LAB, first_scenario=source)
     (old, other_image), (new, _) = deliveries
     profile_file = EXAMPLES / "profiles/bluepill_basic.yaml"
     profile = read_document(profile_file, HardwareProfile)
@@ -2646,7 +2673,7 @@ def test_live_runner(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyP
     base = "/api/v1/runner"
     with TestClient(app, base_url="https://testserver") as client:
 
-        def enroll(lab: UUID = DEFAULT_LAB) -> dict[str, str]:
+        def enroll(lab: UUID = DEFAULT_LAB, *, modern: bool = False) -> dict[str, str]:
             with engine.begin() as db:
                 token = runner_store.issue_invitation(db, uuid4(), lab, version.id)
             registration = {
@@ -2656,6 +2683,8 @@ def test_live_runner(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyP
                 "supported_schemas": ["1.0"],
                 "supported_protocols": ["1.0"],
             }
+            if modern:
+                registration["supported_protocols"] = ["1.0", "1.1"]
             path = base + "/registrations"
             assert (
                 client.post(path, json=registration | {"supported_protocols": ["2.0"]}).status_code
@@ -2664,12 +2693,24 @@ def test_live_runner(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyP
             response = client.post(path, json=registration)
             assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
             assert client.post(path, json=registration).status_code == 401
+            protocol = "1.1" if modern else "1.0"
+            assert response.json()["protocol_version"] == protocol
             headers = {
                 "Authorization": "Bearer " + response.json()["token"],
-                "X-Runner-Protocol": "1.0",
+                "X-Runner-Protocol": protocol,
             }
             assert client.post(base + "/claims", headers=headers, json=claim).status_code == 409
-            ack = client.post(base + "/heartbeats", headers=headers, json=heartbeat)
+            other = "1.0" if modern else "1.1"
+            incompatible = heartbeat | {"supported_protocols": [other]}
+            assert (
+                client.post(base + "/heartbeats", headers=headers, json=incompatible).status_code
+                == 409
+            )
+            wrong = headers | {"X-Runner-Protocol": other}
+            both = heartbeat | {"supported_protocols": ["1.0", "1.1"]}
+            assert client.post(base + "/heartbeats", headers=wrong, json=both).status_code == 409
+            ack = client.post(base + "/heartbeats", headers=headers, json=both)
+            assert ack.json()["protocol_version"] == protocol
             assert ack.json()["action"] == "CONTINUE"
             return headers
 
@@ -2678,13 +2719,23 @@ def test_live_runner(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyP
 
         outsider = enroll(foreign)
         assert poll(outsider).status_code == 204
-        benches = [enroll(), enroll()]
+        if phases:
+            legacy = enroll()
+            assert poll(legacy).status_code == 204
+            with engine.begin() as db:
+                capacity = runner_store.Capacity(db, {DEFAULT_LAB})
+                requirements = parse_scenario(source).requirements
+                assert capacity.counts(DEFAULT_LAB, requirements, phase_journal=True) == (0, 0)
+                assert capacity.counts(DEFAULT_LAB, requirements) == (1, 1)
+        benches = [enroll(modern=phases), enroll(modern=phases)]
         with ThreadPoolExecutor(2) as pool:
             outcomes = list(pool.map(poll, benches))
         assert sorted(o.status_code for o in outcomes) == [200, 204]
         with engine.begin() as db:
             capacity = runner_store.Capacity(db, {DEFAULT_LAB})
-            assert capacity.counts(DEFAULT_LAB, parse_scenario(LAB).requirements) == (2, 1)
+            assert capacity.counts(
+                DEFAULT_LAB, parse_scenario(source).requirements, phase_journal=phases
+            ) == (2, 1)
         winner = next(i for i, o in enumerate(outcomes) if o.status_code == 200)
         auth = benches[winner]
         spare = benches[1 - winner]
@@ -2713,7 +2764,7 @@ def test_live_runner(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyP
             == version.source_yaml.encode()
         )
         for kind, data in (
-            ("scenario", LAB.encode()),
+            ("scenario", source.encode()),
             ("firmware", image),
             ("profile", version.source_yaml.encode()),
         ):
@@ -2738,10 +2789,10 @@ def test_live_runner(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyP
                     assert (
                         client.post(run + "/flashing", headers=auth, json=lease).status_code == 200
                     )
-        lab = parse_scenario(LAB)
+        lab = parse_scenario(source)
         bench = VirtualBench(profile, lab.requirements, Simulation(firmware=Firmware.PARTIAL))
         report = execute(lab, bench, image, sha256=assignment.firmware.sha256)
-        bundle = pack_report(report, assignment)
+        bundle = pack_report(report, assignment, phase_journal=phases)
 
         def upload(path: str, data: bytes, *, digest: str | None = None) -> Response:
             return client.put(
@@ -2759,6 +2810,9 @@ def test_live_runner(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyP
         completion = lease | {"manifest_sha256": hashlib.sha256(bundle.manifest).hexdigest()}
         assert upload("/manifest", bundle.manifest, digest="0" * 64).status_code == 422
         assert upload("/manifest", bundle.manifest.replace(b"virtual.", b"")).status_code == 409
+        expected = str(journal_id(assignment.run.id, phase_journal=phases)).encode()
+        wrong_key = str(journal_id(assignment.run.id, phase_journal=not phases)).encode()
+        assert upload("/manifest", bundle.manifest.replace(expected, wrong_key)).status_code == 409
         assert upload("/manifest", bundle.manifest).json()["missing"]
         assert upload("/manifest", bundle.manifest + b" ").status_code == 409
         assert client.post(run + "/complete", headers=auth, json=completion).status_code == 409
@@ -3032,15 +3086,104 @@ def test_recalculation(engine: Engine, tmp_path: Path, monkeypatch: pytest.Monke
             db.execute(text("UPDATE lab_members SET roles=ARRAY['teacher']"))
             assert db.scalar(text("SELECT count(*) FROM virtual_runs")) == 2
             assert db.scalar(text("SELECT count(*) FROM confirmed_recalculations")) == 1
+        # 95/110 → 863.64. Rescaling the rounded 86.36 would incorrectly publish 863.60.
+        scale = {"maximum": "1000"}
+        observation = ack | {
+            "reason": "scale_changed",
+            "current_scale": scale,
+            "observed": {"value": "75", "scale": scale},
+        }
+        cid = client.post(public + "/conflicts", json=observation, headers=headers).json()[
+            "conflict_id"
+        ]
+        view = detail + "/grade-conflict"
+        approve = lms + "/resolution-approvals"
+        resolve = detail + "/grade-resolutions"
+        options = client.get(view).json()
+        assert options["automatic_proposal"] == {"value": "863.64", "scale": scale}
+        assert options["approved_action"] is None and options["conflict_id"] == cid
+        decision = {
+            "schema_version": "1.0",
+            "conflict_id": cid,
+            "action": "rescale_auto",
+            "grade": options["automatic_proposal"],
+            "expected_revision": 2,
+        }
+        request = decision | {"attempt_id": ids[1], "access": access}
+        reason = {"reason": "Шкала изменена в Moodle"}
+        assert client.post(resolve, json=decision | reason, headers=auth()).status_code == 403
+        wrong = request | {"grade": {"value": "863.60", "scale": scale}}
+        assert client.post(approve, json=wrong, headers=headers).status_code == 409
+        assert client.post(approve, json=request, headers=headers).is_success
+        assert client.get(view).json()["approved_action"] == "rescale_auto"
+        # A subsequent edit, even before a decision, invalidates the exact old grant.
+        newer = observation | {
+            "previous_conflict_id": cid,
+            "observed": {"value": "74", "scale": scale},
+        }
+        refresh = public + "/conflict-observations"
+        updated = client.post(refresh, json=newer, headers=headers).json()
+        assert client.post(refresh, json=newer, headers=headers).json() == updated
+        fresh = updated["conflict_id"]
+        assert fresh != cid and client.get(view).json()["approved_action"] is None
+        assert client.post(resolve, json=decision | reason, headers=auth()).status_code == 409
+        request["conflict_id"] = fresh
+        decision["conflict_id"] = fresh
+        assert client.post(approve, json=request, headers=headers).is_success
+        key = auth()
+        assert (
+            client.post(
+                resolve, json=decision | reason | {"action": "manual"}, headers=auth()
+            ).status_code
+            == 403
+        )
+        approved = client.post(resolve, json=decision | reason, headers=key)
+        assert approved.json() == options["automatic_proposal"] | {"revision": 3}
+        assert client.post(resolve, json=decision | reason, headers=key).json() == approved.json()
+        assert client.get(view).status_code == 404
+        received = client.get(public, params=address, headers=headers).json()
+        assert received["resolution_id"] == fresh and received["grade"] == approved.json()
+        assert client.get(public + "/report", params=address, headers=headers).json() == visible | {
+            "revision": 3
+        }
+        ack["grade"] = received["grade"]
+        assert client.post(public + "/acknowledgements", json=ack, headers=headers).is_success
+        recalculated = client.post(url, json=single, headers=auth()).json()["id"]
+        work(recalculated)
+        proposal = client.get(url + "/" + recalculated).json()["rows"][0]
+        assert proposal["proposed"] == options["automatic_proposal"]
+        with engine.begin() as db:
+            assert db.scalar(text("SELECT count(*) FROM replaced_grade_conflicts")) == 1
+            assert db.scalar(text("SELECT source_revision FROM grade_decisions")) == 2
         conflict = ack | {
             "reason": "manual_change",
-            "current_scale": original.scale.model_dump(),
-            "observed": {"value": "75", "scale": original.scale.model_dump()},
+            "current_scale": scale,
+            "observed": {"value": "75", "scale": scale},
         }
-        assert client.post(public + "/conflicts", json=conflict, headers=headers).is_success
+        current_conflict = client.post(
+            public + "/conflicts", json=conflict, headers=headers
+        ).json()["conflict_id"]
         manual = client.post(url, json=single, headers=auth()).json()["id"]
         work(manual)
         assert client.get(url + "/" + manual).json()["rows"][0]["excluded"] == "manual_override"
+        observed = {"value": "75", "scale": scale}
+        adoption = decision | {
+            "action": "accept_moodle",
+            "expected_revision": 3,
+            "conflict_id": current_conflict,
+            "grade": observed,
+        }
+        grant = adoption | {"attempt_id": ids[1], "access": access}
+        assert client.post(approve, json=grant, headers=headers).is_success
+        adopted = client.post(resolve, json=adoption | reason, headers=auth()).json()
+        assert adopted == observed | {"revision": 4}
+        assert (
+            client.get(public + "/report", params=address, headers=headers).json()["mode"]
+            == "minimal"
+        )
+        locked = client.post(url, json=single, headers=auth()).json()["id"]
+        work(locked)
+        assert client.get(url + "/" + locked).json()["rows"][0]["excluded"] == "manual_override"
 
 
 def test_staff_attempt_journal(

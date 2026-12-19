@@ -25,7 +25,7 @@ class ApiVersions(Document):
 
 
 SUPPORTED = ApiVersions(
-    schema_version="1.0", api_major=1, document_versions=("1.0",), runner_protocols=("1.0",)
+    schema_version="1.0", api_major=1, document_versions=("1.0",), runner_protocols=("1.1", "1.0")
 )
 
 

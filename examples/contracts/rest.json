@@ -3,7 +3,7 @@
     "schema_version": "1.0",
     "api_major": 1,
     "document_versions": ["1.0"],
-    "runner_protocols": ["1.0"]
+    "runner_protocols": ["1.1", "1.0"]
   },
   "error": {
     "request_id": "8e8fd65d-f528-4939-8dc3-0b0d3fc76533",

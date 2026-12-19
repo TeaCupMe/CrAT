@@ -11,7 +11,13 @@ import pytest
 
 from crat_contracts import api
 from crat_contracts.attempts import GradeScale
-from crat_contracts.bundle import Bundle, JournalIndex, journal_id
+from crat_contracts.bundle import (
+    Bundle,
+    JournalIndex,
+    JournalIndexV11,
+    journal_id,
+    requires_phase_journal,
+)
 from crat_contracts.hardware import HardwareProfile
 from crat_contracts.measurements import ResultManifest
 from crat_contracts.transfer import missing_blocks
@@ -530,3 +536,161 @@ def test_empty_uart_event_rejects_wrong_context(fault: str) -> None:
     altered, receipt = transfer(Bundle(json.dumps(manifest).encode(), bundle.objects), job)
     with pytest.raises(ValueError, match="empty UART|recording source|Unreferenced data"):
         restore_report(altered, job, receipt, lab, PROFILE)
+
+
+def phase_case(*, skip: bool = False) -> tuple[ParsedScenario, api.Assignment, RunReport]:
+    text = LAB.source.text.replace(
+        "sequences:\n",
+        """
+setup:
+  - repeat:
+      count: 2
+      steps:
+        - if:
+            condition: {left: 1, operator: eq, right: 1}
+            then:
+              - call: {sequence: drain}
+                id: boot_drain
+    id: start
+teardown: [{uart.flush: {interface: USART1}}]
+sequences:
+  drain:
+    steps: [{uart.flush: {interface: USART1}}]
+""",
+    )
+    extra = ", {skip_test: {reason: no_iteration}}" if skip else ""
+    text = text.replace(
+        "  - id: initialization",
+        "  - id: initialization\n"
+        "    setup: [{gpio.read: {pin: PA5, save_as: initial}}" + extra + "]\n"
+        "    teardown: [{gpio.read: {pin: PA5, save_as: final}}]",
+    )
+    lab = parse_scenario(text)
+    scenario = JOB.scenario.model_copy(update={"sha256": sha256(text.encode()).hexdigest()})
+    job = JOB.model_copy(update={"scenario": scenario})
+    bench = VirtualBench(parse_document(PROFILE.decode(), HardwareProfile), lab.requirements)
+    report = execute(lab, bench, bytes.fromhex(EXAMPLE["firmware_hex"]), sha256=job.firmware.sha256)
+    assert report.status == "completed"
+    return lab, job, report
+
+
+@pytest.mark.parametrize("skip", [False, True])
+def test_phase_journal_roundtrip(skip: bool) -> None:
+    lab, job, report = phase_case(skip=skip)
+    assert requires_phase_journal(lab.model)
+    with pytest.raises(ValueError):
+        pack_report(report, job)
+    bundle, receipt = transfer(pack_report(report, job, phase_journal=True), job)
+    key = journal_id(job.run.id, phase_journal=True)
+    assert KEY not in bundle.objects
+    index = JournalIndexV11.model_validate_json(bundle.objects[key])
+    with pytest.raises(ValueError):
+        JournalIndex.model_validate_json(bundle.objects[key])
+    manifest = ResultManifest.model_validate_json(bundle.manifest)
+    phases = [m.root for m in manifest.measurements if m.root.measurement.startswith("@phase/")]
+    assert [p.test for p in phases] == [
+        "@scenario",
+        "@scenario",
+        "initialization",
+        "initialization",
+        "@scenario",
+    ]
+    assert all(p.iteration == 1 for p in phases)
+    assert next(s for s in index.steps if s.phase == "test.teardown").iteration == int(not skip)
+    with pytest.raises(ValueError, match="journal version"):
+        restore_report(bundle, job, receipt, lab, PROFILE)
+    assert restore_report(bundle, job, receipt, lab, PROFILE, protocol_version="1.1") == json.loads(
+        json.dumps(report.to_dict())
+    )
+    if not skip:
+        before = analyze(lab, report.to_dict())
+        after = analyze_bundle(bundle, job, receipt, lab, PROFILE, protocol_version="1.1")
+        assert after == before and len(after.metrics) == 28
+        assert (
+            evaluate(after, RUBRIC, scale=SCALE).grade
+            == evaluate(before, RUBRIC, scale=SCALE).grade
+        )
+
+
+def test_phase_negotiation_is_static_and_includes_nested_inactive_branches() -> None:
+    assert not requires_phase_journal(LAB.model)
+    ordinary = execute_lab(Simulation())
+    bundle, receipt = transfer(pack_report(ordinary, JOB))
+    assert restore_report(bundle, JOB, receipt, LAB, PROFILE, protocol_version="1.1") == json.loads(
+        json.dumps(ordinary.to_dict())
+    )
+    hidden = LAB.source.text.replace(
+        "sequences:\n",
+        """
+teardown:
+  - repeat:
+      count: 2
+      steps:
+        - if:
+            condition: {left: 1, operator: eq, right: 1}
+            then: [{log: {message: done}}]
+            else: [{call: {sequence: drain}, id: cleanup}]
+sequences:
+  drain:
+    steps: [{uart.flush: {interface: USART1}}]
+""",
+    )
+    lab = parse_scenario(hidden)
+    assert requires_phase_journal(lab.model)
+    scenario = JOB.scenario.model_copy(update={"sha256": sha256(hidden.encode()).hexdigest()})
+    job = JOB.model_copy(update={"scenario": scenario})
+    bench = VirtualBench(parse_document(PROFILE.decode(), HardwareProfile), lab.requirements)
+    report = execute(lab, bench, bytes.fromhex(EXAMPLE["firmware_hex"]), sha256=job.firmware.sha256)
+    legacy, receipt = transfer(pack_report(report, job), job)
+    assert restore_report(legacy, job, receipt, lab, PROFILE)
+    with pytest.raises(ValueError, match="journal version"):
+        restore_report(legacy, job, receipt, lab, PROFILE, protocol_version="1.1")
+
+
+@pytest.mark.parametrize("fault", ["two_keys", "misaddress", "iteration", "phase", "schema"])
+def test_phase_journal_rejects_forged_locations_and_version(fault: str) -> None:
+    lab, job, report = phase_case()
+    bundle = pack_report(report, job, phase_journal=True)
+    key = journal_id(job.run.id, phase_journal=True)
+    index = json.loads(bundle.objects[key])
+    manifest = json.loads(bundle.manifest)
+    if fault == "two_keys":
+        bundle.objects[KEY] = bundle.objects[key]
+        manifest["objects"].append({"object_id": str(KEY)})
+    elif fault == "misaddress":
+        manifest["measurements"][0]["test"] = "initialization"
+    elif fault == "iteration":
+        index["steps"][0]["iteration"] = 1
+    elif fault == "phase":
+        index["steps"][0]["phase"] = "steps"
+    else:
+        index["schema_version"] = "1.0"
+    bundle.objects[key] = json.dumps(index).encode()
+    for obj in manifest["objects"]:
+        raw = bundle.objects[UUID(obj["object_id"])]
+        obj.update(size_bytes=len(raw), sha256=sha256(raw).hexdigest())
+    altered, receipt = transfer(Bundle(json.dumps(manifest).encode(), bundle.objects), job)
+    with pytest.raises(ValueError):
+        restore_report(altered, job, receipt, lab, PROFILE, protocol_version="1.1")
+
+
+@pytest.mark.parametrize("phase", ["test.setup", "test.teardown"])
+def test_phase_records_cannot_replace_or_shadow_a_metric(phase: str) -> None:
+    lab, job, report = phase_case()
+    data = report.to_dict()
+    before = analyze(lab, data)
+    for name in ("boot.reply", "boot.tx"):
+        step = next(s for s in data["steps"] if s["measurement"] == name)
+        # Keep both observations in the report, but use only the test data.
+        data["steps"].append(dict(step, phase=phase, reading=None))
+    call = next(s for s in data["steps"] if s["operation"] == "call" and s["path"] == "boot")
+    data["steps"].append(dict(call, phase=phase, status="skipped"))
+    assert analyze(lab, data).metrics == before.metrics
+    reply = next(s for s in report.steps if s.measurement == "boot.reply")
+    reply.phase = phase
+    reply.iteration = 0 if phase == "test.setup" else 1
+    bundle, receipt = transfer(pack_report(report, job, phase_journal=True), job)
+    after = analyze_bundle(bundle, job, receipt, lab, PROFILE, protocol_version="1.1")
+    assert after.status == "technical_error"
+    assert after.get("boot_reply").reason == "missing_measurement"
+    assert evaluate(after, RUBRIC, scale=SCALE).grade is None

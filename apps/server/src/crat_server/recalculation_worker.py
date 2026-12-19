@@ -11,61 +11,28 @@ from crat_contracts.staff import PreviewRow
 
 from . import recalculations as rec
 from . import staff_access as access
-from .analysis import Analysis
 from .attempts import load_attempt
 from .authorization import Principal
 from .content import Content, Version
 from .demo_worker import public_report
-from .grading import Evaluation, analysis_digest, evaluate
+from .grading import Evaluation, evaluate
 from .jobs import Jobs
 from .lms_results import save_result
 from .report_policy import unchanged
 from .rest import ApiProblem
-
-
-def _source(db: Connection, attempt: Attempt) -> tuple[UUID | None, Analysis, Evaluation]:
-    sources = db.execute(
-        text("""
-        SELECT run_id,analysis,evaluation FROM evaluations
-        WHERE attempt_id=:id AND revision=1 FOR SHARE
-    """),
-        {"id": attempt.id},
-    ).all()
-    sources = [
-        *sources,
-        *db.execute(
-            text("""
-        SELECT NULL::uuid AS run_id,analysis,evaluation FROM virtual_runs
-        WHERE attempt_id=:id FOR SHARE
-    """),
-            {"id": attempt.id},
-        ),
-    ]
-    if len(sources) != 1:
-        raise ValueError("Missing or ambiguous measurement set")
-    source = sources[0]
-    analysis = Analysis.model_validate(source.analysis)
-    original = Evaluation.model_validate(source.evaluation)
-    check = Content(db).check_version(attempt.submission.check_version_id)
-    if (
-        original.status != "COMPLETED"
-        or original.inputs.check != check
-        or original.inputs.analysis_sha256 != analysis_digest(analysis)
-        or attempt.submission.firmware.sha256 != analysis.image_sha256
-        or check.scenario.sha256 != analysis.scenario_sha256
-    ):
-        raise ValueError("Invalid evaluation source")
-    return source.run_id, analysis, original
+from .saved_source import saved_source
 
 
 def _calculate(
     db: Connection, attempt: Attempt, rubric: Version, engine_version: str
 ) -> tuple[UUID | None, Evaluation]:
-    run, analysis, original = _source(db, attempt)
+    run, analysis, original = saved_source(db, attempt)
     # The pinned check still refers to the original rubric. Store the selected publication
     # on the operation instead of inventing a new check with the old check's identity.
+    if not attempt.grade:
+        raise ValueError("Missing approved grade")
     result = evaluate(
-        analysis, rubric.source_yaml, scale=attempt.submission.scale, engine_version=engine_version
+        analysis, rubric.source_yaml, scale=attempt.grade.scale, engine_version=engine_version
     )
     if (
         not result.grade
@@ -89,7 +56,7 @@ def _preview(db: Connection, op: RowMapping, rubric: Version) -> None:
         result = None
         if state["manual"]:
             excluded = "manual_override"
-        elif not grade or state["status"] != "COMPLETED":
+        elif not grade or state["awaiting_resolution"] or state["status"] != "COMPLETED":
             excluded = "insufficient_data"
         else:
             try:
@@ -130,7 +97,7 @@ def _confirm(db: Connection, actor: Principal, op: RowMapping, rubric: Version, 
     content = Content(db)
     for row in rows:
         attempt = load_attempt(db, row["attempt_id"])
-        run, analysis, original = _source(db, attempt)
+        run, analysis, original = saved_source(db, attempt)
         result = Evaluation.model_validate(row["evaluation"])
         proposal = PreviewRow.model_validate(row["proposal"])
         if (

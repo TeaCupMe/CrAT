@@ -9,11 +9,13 @@ from crat_contracts.api import Assignment
 from crat_contracts.attempts import VersionRef
 from crat_contracts.bundle import (
     Bundle,
+    IndexedStep,
+    Journal,
     JournalIndex,
-    JournalStep,
+    JournalIndexV11,
     RecordRef,
     journal_id,
-    record_name,
+    record_address,
     report_digest,
     uart_mode,
 )
@@ -41,8 +43,8 @@ def _reference(index: int, item: Reading) -> RecordRef:
 
 
 def _measurement(
-    index: JournalIndex,
-    step: JournalStep,
+    index: Journal,
+    step: IndexedStep,
     position: int,
     late: bool,
     item: Reading,
@@ -50,12 +52,13 @@ def _measurement(
 ) -> Measurement:
     if not step.endpoint:
         raise ValueError("Missing endpoint")
+    test, iteration, measurement = record_address(step, position, late)
     data: dict[str, Any] = dict(
         schema_version="1.0",
         run_id=index.run_id,
-        test=step.test,
-        iteration=step.iteration,
-        measurement=record_name(step, position, late),
+        test=test,
+        iteration=iteration,
+        measurement=measurement,
         source=item.source,
         clock_id=item.clock_id,
         start_ns=item.start_ns,
@@ -100,17 +103,21 @@ def _measurement(
     return Measurement.model_validate(data)
 
 
-def pack_report(report: RunReport, assignment: Assignment) -> Bundle:
+def pack_report(
+    report: RunReport, assignment: Assignment, *, phase_journal: bool = False
+) -> Bundle:
     """Produce the exact manifest bytes to persist and reuse on every retry."""
     if (
         report.scenario_sha256 != assignment.scenario.sha256
         or report.image_sha256 != assignment.firmware.sha256
     ):
         raise ValueError("Report does not match assigned scenario or firmware")
-    return pack_journal(report, assignment.run.id, assignment.profile)
+    return pack_journal(report, assignment.run.id, assignment.profile, phase_journal=phase_journal)
 
 
-def pack_journal(report: RunReport, run_id: UUID, profile: VersionRef) -> Bundle:
+def pack_journal(
+    report: RunReport, run_id: UUID, profile: VersionRef, *, phase_journal: bool = False
+) -> Bundle:
     """Encode validated local inputs without needing the server assignment or lease."""
     data = report.to_dict()
     digest = report_digest(data)
@@ -120,10 +127,21 @@ def pack_journal(report: RunReport, run_id: UUID, profile: VersionRef) -> Bundle
             if item is not None:
                 data["steps"][pos][field] = _reference(len(readings), item)
                 readings.append((pos, field == "late", item))
-    index = JournalIndex.model_validate(
-        dict(data, schema_version="1.0", kind="journal_index", run_id=run_id, report_sha256=digest)
+    model = JournalIndexV11 if phase_journal else JournalIndex
+    index = model.model_validate(
+        dict(
+            data,
+            schema_version="1.1" if phase_journal else "1.0",
+            kind="journal_index",
+            run_id=run_id,
+            report_sha256=digest,
+        )
     )
-    objects = {journal_id(run_id): index.model_dump_json(exclude_unset=True).encode()}
+    objects = {
+        journal_id(run_id, phase_journal=phase_journal): index.model_dump_json(
+            exclude_unset=True
+        ).encode()
+    }
     measurements = tuple(
         _measurement(index, index.steps[pos], pos, late, item, objects)
         for pos, late, item in readings

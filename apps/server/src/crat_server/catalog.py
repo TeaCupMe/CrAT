@@ -10,7 +10,7 @@ from pydantic.json_schema import models_json_schema
 
 from crat_contracts import api, moodle, staff
 from crat_contracts.attempts import Attempt, CheckVersion, GradeRevision
-from crat_contracts.bundle import JournalIndex
+from crat_contracts.bundle import JournalIndex, JournalIndexV11
 from crat_contracts.hardware import HardwareProfile, HardwareRequirements, Platform
 from crat_contracts.ipc import WorkerCommand, WorkerEvent
 from crat_contracts.jobs import JobRequest, JobSnapshot
@@ -49,6 +49,7 @@ DOCUMENTS = (
     api.RunSnapshot,
     api.RunFailure,
     JournalIndex,
+    JournalIndexV11,
     moodle.AssignmentBinding,
     moodle.MoodleSubmission,
     moodle.LmsAttempt,
@@ -99,6 +100,20 @@ ENDPOINTS = (
         "revokeCourseAccess",
         moodle.AccessRevocation,
         moodle.AccessReceipt,
+    ),
+    Endpoint(
+        "post",
+        "lms/resolution-approvals",
+        "approveResolution",
+        moodle.ResolutionApproval,
+        moodle.AccessReceipt,
+    ),
+    Endpoint(
+        "post",
+        "lms/attempts/{id}/conflict-observations",
+        "updateGradeConflict",
+        moodle.ConflictObservation,
+        moodle.DeliveryState,
     ),
     Endpoint("post", "lms/attempts", "submitAttempt", moodle.MoodleSubmission, api.LmsAttempt),
     Endpoint("get", "lms/attempts/{id}", "getLmsAttempt", None, api.LmsAttempt),
@@ -235,6 +250,20 @@ ENDPOINTS = (
         staff.AssignmentCard,
     ),
     Endpoint("get", "staff/laboratories/{lab}/attempts", "listAttempts", None, staff.AttemptPage),
+    Endpoint(
+        "get",
+        "staff/attempts/{id}/grade-conflict",
+        "getGradeConflict",
+        None,
+        staff.GradeConflictView,
+    ),
+    Endpoint(
+        "post",
+        "staff/attempts/{id}/grade-resolutions",
+        "resolveGradeConflict",
+        staff.GradeResolution,
+        GradeRevision,
+    ),
     Endpoint("get", "staff/attempts/{id}/report", "getStaffReport", None, staff.StaffReport),
     Endpoint(
         "get", "staff/recalculations/{id}", "getRecalculation", None, staff.RecalculationPreview
@@ -411,6 +440,7 @@ def operation(endpoint: Endpoint) -> Json:
             "setMemberRoles",
             "renameLaboratory",
             "setReportPolicy",
+            "resolveGradeConflict",
             "setManualGrade",
             "confirmRecalculation",
             "updateBench",
@@ -461,6 +491,8 @@ def operation(endpoint: Endpoint) -> Json:
             "linkTeacher": {"invalid_link_code": 401, "link_conflict": 409},
             "listLmsChecks": {"forbidden": 403},
             "approveGrade": {"forbidden": 403, "revision_conflict": 409},
+            "approveResolution": {"forbidden": 403, "revision_conflict": 409},
+            "updateGradeConflict": {"revision_conflict": 409},
             "revokeCourseAccess": {},
             "bindAssignment": {"forbidden": 403, "binding_conflict": 409, "request_conflict": 409},
             "submitAttempt": {
@@ -518,6 +550,8 @@ def operation(endpoint: Endpoint) -> Json:
             "linkTeacher": "single-use",
             "listLmsChecks": "safe",
             "approveGrade": "single-use",
+            "approveResolution": "single-use",
+            "updateGradeConflict": "attempt-revision-observation",
             "revokeCourseAccess": "safe",
             "bindAssignment": "request_id",
             "acknowledgeGrade": "attempt-revision",

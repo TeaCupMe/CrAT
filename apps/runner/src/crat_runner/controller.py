@@ -35,7 +35,7 @@ def _heartbeat(
         schema_version="1.0",
         runner_version=version("crat-runner"),
         supported_schemas=SUPPORTED.document_versions,
-        supported_protocols=SUPPORTED.runner_protocols,
+        supported_protocols=(auth.protocol_version,),
         profile=auth.profile,
         state="INITIALIZING" if instruments is None else "READY",
         self_test="PENDING" if instruments is None else "PASSED",
@@ -256,6 +256,7 @@ class _Active:
                 files,
                 max_result_bytes=self.owner.spool.policy.max_result_bytes,
                 timeout_seconds=120,
+                protocol_version=self.auth.protocol_version,
             )
         except ValueError:
             return self.owner.fail(self.job.lease, "PREPARING", "INVALID_FILE")

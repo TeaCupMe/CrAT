@@ -210,7 +210,14 @@ def test_staff_routes() -> None:
         if "/staff/" in path
         for op in methods.values()
     }
-    assert len(ops) == 40
+    assert len(ops) == 42
+    conflict = paths["/api/v1/staff/attempts/{id}/grade-conflict"]["get"]
+    resolution = paths["/api/v1/staff/attempts/{id}/grade-resolutions"]["post"]
+    assert conflict["operationId"] == "getGradeConflict" and conflict["security"] == [{"staff": []}]
+    assert resolution["operationId"] == "resolveGradeConflict"
+    assert resolution["security"] == [{"staff": [], "csrf": []}]
+    assert resolution["x-idempotency"] == "staff-key"
+    assert resolution["x-staff-errors"]["revision_conflict"] == 409
     policies = paths["/api/v1/staff/assignments/{id}/report-policy"]
     assert policies["get"]["operationId"] == "getReportPolicy"
     assert policies["get"]["security"] == [{"staff": []}]
@@ -260,7 +267,12 @@ def test_lms_scopes_and_multipart() -> None:
         if "/lms/" in path
         for op in methods.values()
     }
-    assert len(ops) == 10
+    assert len(ops) == 12
+    assert ops["approveResolution"]["x-idempotency"] == "single-use"
+    assert ops["updateGradeConflict"]["x-idempotency"] == "attempt-revision-observation"
+    for name in ("approveResolution", "updateGradeConflict"):
+        assert ops[name]["security"] == [{"lms": []}]
+        assert ops[name]["x-lms-errors"]["revision_conflict"] == 409
     assert ops["approveGrade"]["x-idempotency"] == "single-use"
     assert ops["revokeCourseAccess"]["security"] == [{"lms": []}]
     for name in ("getLmsAttempt", "getStudentReport"):
@@ -302,6 +314,9 @@ def test_runner_headers_and_binary_operations() -> None:
     for name, op in operations.items():
         headers = {p["name"] for p in op["parameters"] if p["in"] == "header" and p["required"]}
         assert (api.PROTOCOL_HEADER in headers) == (name != "registerRunner")
+        if name != "registerRunner":
+            protocol = next(p for p in op["parameters"] if p["name"] == api.PROTOCOL_HEADER)
+            assert sorted(protocol["schema"]["enum"]) == ["1.0", "1.1"]
         assert (api.LEASE_HEADER in headers) == (
             name in {"downloadRunFile", "putManifest", "putBlock"}
         )
