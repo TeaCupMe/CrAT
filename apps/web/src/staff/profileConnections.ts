@@ -40,7 +40,7 @@ export function connections(profile: Hardware) {
   return lines;
 }
 
-export async function readBenchProfile(api: StaffClient, lab: Lab, bench: Bench, signal: AbortSignal) {
+export async function readBenchProfile(api: StaffClient, lab: Lab, bench: Pick<Bench, "id" | "profile">, signal: AbortSignal) {
   if (!mayManage(lab)) throw Error("Нет доступа");
   const data = await api("getBenchProfile", { path: { id: bench.id }, signal });
   signal.throwIfAborted();

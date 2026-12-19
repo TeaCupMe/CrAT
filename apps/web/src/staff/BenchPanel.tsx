@@ -7,6 +7,8 @@ import {
 import { Icon, type ScreenProps } from "./ui";
 import { prepareDrain } from "./benchDrain";
 import BenchMonitor, { type Target } from "./BenchMonitor";
+import PiMonitors from "./PiMonitors";
+import { prepareMonitor, enrollMonitor, type Monitor } from "./piEnrollment";
 import PiDiagnostics from "./PiDiagnostics";
 import BenchHealth from "./BenchHealth";
 import BenchOverview, { BenchState, Instruments } from "./BenchOverview";
@@ -19,7 +21,8 @@ type Pending = { bench: string; action: Command | "drain"; id: string };
 const actionTitles = { ...commands, drain: "Обслуживание после запуска" };
 const profileName = (profile: Profile) => profile.name + " · v" + profile.published.version;
 
-function Settings({ profiles, bench, submit, cancel, busy }: {
+function Settings({ profiles, bench, submit, cancel, busy, passive }: {
+  passive?: boolean;
   profiles: Profile[]; bench?: Bench; busy: boolean;
   submit: (name: string, profile: string) => void; cancel: () => void;
 }) {
@@ -30,8 +33,8 @@ function Settings({ profiles, bench, submit, cancel, busy }: {
       const data = new FormData(event.currentTarget);
       submit(String(data.get("name")), String(data.get("profile")));
     }}>
-      <label>Название стенда
-        <input name="name" required pattern=".*\S.*" defaultValue={bench?.name} placeholder="Например, BlackPill 01" />
+      <label>{passive ? "Название наблюдения" : "Название стенда"}
+        <input name="name" required pattern=".*\S.*" defaultValue={bench?.name} placeholder={passive ? "Например, Pi 3 · Аудитория 1" : "Например, BlackPill 01"} />
       </label>
       <label>Версия профиля
         <select name="profile" defaultValue={current?.id ?? ""} required>
@@ -45,14 +48,14 @@ function Settings({ profiles, bench, submit, cancel, busy }: {
         </select>
       </label>
       <div className="actions">
-        <button type="submit" className="primary" disabled={busy}>{bench ? "Сохранить" : "Создать стенд"}</button>
+        <button type="submit" className="primary" disabled={busy}>{passive ? "Создать наблюдение" : bench ? "Сохранить" : "Создать стенд"}</button>
         <button type="button" disabled={busy} onClick={cancel}>Отмена</button>
       </div>
     </form>
   );
 }
 
-function Ticket({ value, dismiss }: { value: Invitation; dismiss: () => void }) {
+function Ticket({ value, dismiss, passive }: { passive?: boolean; value: Invitation; dismiss: () => void }) {
   const [now, update] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => update(Date.now()), 1000);
@@ -71,7 +74,7 @@ function Ticket({ value, dismiss }: { value: Invitation; dismiss: () => void }) 
   return (
     <section className="note invite">
       <h3>Одноразовое приглашение</h3>
-      <p>Скопируйте ключ в скрытое поле команды <b>crat-runner register-virtual</b>. Повторный просмотр недоступен.</p>
+      <p>Скопируйте ключ в скрытое поле команды <b>crat-runner {passive ? "register-monitor-pi" : "register-virtual"}</b>. Повторный просмотр недоступен.</p>
       <code dir="ltr">{value.token}</code>
       <p>Скроется через {Math.ceil((value.deadline - now) / 1000)} с · Действует до {new Date(value.expires).toLocaleTimeString("ru")}</p>
       <button onClick={dismiss}>Скрыть ключ</button>
@@ -110,6 +113,7 @@ export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { ac
   const [waiting, setWaiting] = useState<Pending>();
   const [ticket, setTicket] = useState<Invitation>();
   const [save] = useState(() => configureBenches(api));
+  const [createMonitor] = useState(() => prepareMonitor(api));
   const [drain] = useState(() => prepareDrain(api));
   const manage = mayManage(lab);
 
@@ -177,20 +181,26 @@ export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { ac
   function settings(bench?: Bench) {
     if (!directory) return null;
     const profiles = directory.profiles;
-    return <Settings busy={busy} bench={bench} profiles={profiles} cancel={() => edit("")}
+    const passive = target.pane === "pi";
+    return <Settings passive={passive} busy={busy} bench={bench} profiles={profiles} cancel={() => edit("")}
       submit={(name, profile) => perform(async () => {
-        const saved = await save(lab, name, profile, profiles, bench);
+        const saved = passive
+          ? await createMonitor(lab, name, profile, profiles, AbortSignal.timeout(15000))
+          : await save(lab, name, profile, profiles, bench);
         notify("Сохранено · " + saved.name);
         reload();
       })}
     />;
   }
 
-  async function issue(bench: Bench) {
+  async function issue(bench: Bench | Monitor) {
     try {
-      const result = await invite(api, lab, bench, AbortSignal.timeout(15000));
+      const signal = AbortSignal.timeout(15000);
+      const result = "bench_id" in bench
+        ? await enrollMonitor(api, lab, bench, signal)
+        : await invite(api, lab, bench, signal);
       if (document.hidden) reload();
-      else setTicket({ ...result, bench: bench.id });
+      else setTicket({ ...result, bench: "bench_id" in bench ? bench.bench_id : bench.id });
     } catch (error) {
       reload();
       throw error;
@@ -201,7 +211,7 @@ export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { ac
     <>
       <section className="heading">
         <div>
-          <h1>Виртуальные стенды</h1>
+          <h1>{manage && target.pane === "pi" ? "Пассивное наблюдение" : "Виртуальные стенды"}</h1>
           <p>{lab.name}{!manage && " · Только просмотр"}</p>
         </div>
         <div className="actions">
@@ -229,6 +239,13 @@ export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { ac
               });
             } : undefined}
             locked={busy || !!config || !!ticket} />}
+          {manage && target.pane === "pi" && <PiMonitors api={api} lab={lab}
+            locked={busy || !!config || !!ticket || !!waiting}
+            add={directory.profiles.length ? () => edit("new") : undefined}
+            form={config === "new" ? settings() : undefined}
+            issue={(monitor) => perform(() => issue(monitor))}
+            ticket={ticket ? { id: ticket.bench, dismiss: reload, content: <Ticket passive value={ticket} dismiss={reload} /> } : undefined}
+          />}
           {(!manage || target.pane === "benches") && <>
           {manage && <PiDiagnostics />}
           <div className="card box heading">

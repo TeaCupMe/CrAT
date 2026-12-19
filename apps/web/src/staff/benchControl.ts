@@ -109,6 +109,10 @@ export async function invite(api: StaffClient, lab: Lab, bench: Bench, signal: A
     body: { schema_version: "1.0", expected_revision: bench.revision },
   });
   signal.throwIfAborted();
+  return openInvitation(result);
+}
+
+export function openInvitation(result: Schema["RegistrationToken"]) {
   const deadline = inviteDeadline(result.expires_at);
   if (!result.token.trim() || deadline <= Date.now()) throw Error("Недействительное приглашение");
   return { token: result.token, expires: result.expires_at, deadline };
