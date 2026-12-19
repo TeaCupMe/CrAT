@@ -21,4 +21,4 @@ if (process.argv.includes("--write")) writeFileSync(manifest, expected);
 if (readFileSync(manifest, "utf8").replaceAll("\r\n", "\n") !== expected) {
   throw Error("Обновите media/MANIFEST.txt через node tools/media.mjs --write");
 }
-console.log("Проверен каталог media/ (" + entries.length + " файлов)");
+console.log("Проверено файлов в media/ — " + entries.length);
