@@ -208,6 +208,8 @@ ENDPOINTS = (
         "post", "staff/laboratories/{lab}/benches", "createBench", staff.BenchConfig, staff.Bench
     ),
     Endpoint("put", "staff/benches/{id}", "updateBench", staff.UpdateBench, staff.Bench),
+    Endpoint("get", "staff/benches/{id}/health", "getBenchHealth", None, staff.BenchHealth),
+    Endpoint("get", "staff/attempts/{id}/run-budget", "getRunBudget", None, staff.RunBudget),
     Endpoint(
         "post",
         "staff/benches/{id}/registration-tokens",
