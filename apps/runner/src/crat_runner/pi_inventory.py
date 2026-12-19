@@ -150,7 +150,9 @@ class PiInventory:
             return None
         return self.root / "dev/bus/usb" / bus.zfill(3) / number.zfill(3), usb
 
-    def collect(self, model: str, system: list[str], verify_jlink: bool) -> tuple[Inventory, str]:
+    def collect(
+        self, model: str, system: list[str], verify_jlink: bool, *, inputs_only: bool = False
+    ) -> tuple[Inventory, str]:
         """Enumerate kernel metadata, inspect only unique, mapped endpoints."""
         chips, problems = self.gpio()
         candidates: dict[Adapter, list[dict[str, object]]] = {"probe": [], "serial": []}
@@ -162,7 +164,7 @@ class PiInventory:
             for item in bus.iterdir()
             if re.fullmatch(r"[0-9]+-[0-9]+(?:\.[0-9]+)*", item.name)
         }
-        roles: tuple[Adapter, ...] = ("probe", "serial")
+        roles: tuple[Adapter, ...] = ("serial",) if inputs_only else ("probe", "serial")
         for role in roles:
             selector = self.selectors.probe if role == "probe" else self.selectors.serial
             identity = (selector.vid, selector.pid)
