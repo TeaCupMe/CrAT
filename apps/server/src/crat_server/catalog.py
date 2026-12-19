@@ -136,6 +136,20 @@ ENDPOINTS = (
         "post", "runner/registrations", "registerRunner", api.Registration, api.RunnerCredentials
     ),
     Endpoint("post", "runner/heartbeats", "reportHeartbeat", api.Heartbeat, api.HeartbeatAck),
+    Endpoint(
+        "post",
+        "runner/monitors/registrations",
+        "registerMonitor",
+        api.Registration,
+        api.RunnerCredentials,
+    ),
+    Endpoint(
+        "post",
+        "runner/monitors/heartbeats",
+        "reportMonitorHeartbeat",
+        api.MonitorHeartbeat,
+        api.HeartbeatAck,
+    ),
     Endpoint("get", "runner/profiles/{id}", "downloadProfile", None, "binary"),
     Endpoint("get", "runner/runs/{id}", "getRunnerRun", None, api.RunSnapshot),
     Endpoint("get", "runner/runs/{id}/files/{kind}", "downloadRunFile", None, "binary"),
@@ -205,10 +219,51 @@ ENDPOINTS = (
     ),
     Endpoint("get", "staff/laboratories/{lab}/benches", "listBenches", None, staff.BenchPage),
     Endpoint(
+        "get", "staff/laboratories/{lab}/monitors", "listMonitors", None, staff.BenchMonitorPage
+    ),
+    Endpoint(
+        "post",
+        "staff/laboratories/{lab}/monitors",
+        "createMonitor",
+        staff.BenchConfig,
+        staff.BenchMonitor,
+    ),
+    Endpoint(
+        "post",
+        "staff/benches/{id}/monitor-registration-tokens",
+        "issueMonitorRegistrationToken",
+        staff.Revision,
+        staff.RegistrationToken,
+    ),
+    Endpoint("get", "staff/laboratories/{lab}/queue", "listQueue", None, staff.QueuePage),
+    Endpoint(
+        "get",
+        "staff/laboratories/{lab}/notifications",
+        "listNotifications",
+        None,
+        staff.NotificationPage,
+    ),
+    Endpoint(
+        "post",
+        "staff/laboratories/{lab}/notifications/{notification}/read",
+        "markNotificationRead",
+        None,
+        staff.StaffNotification,
+    ),
+    Endpoint(
         "post", "staff/laboratories/{lab}/benches", "createBench", staff.BenchConfig, staff.Bench
     ),
     Endpoint("put", "staff/benches/{id}", "updateBench", staff.UpdateBench, staff.Bench),
     Endpoint("get", "staff/benches/{id}/health", "getBenchHealth", None, staff.BenchHealth),
+    Endpoint("get", "staff/benches/{id}/profile", "getBenchProfile", None, staff.BenchProfile),
+    Endpoint(
+        "post",
+        "staff/benches/{id}/drain",
+        "scheduleMaintenance",
+        staff.BenchDrain,
+        api.Operation,
+        202,
+    ),
     Endpoint("get", "staff/attempts/{id}/run-budget", "getRunBudget", None, staff.RunBudget),
     Endpoint(
         "post",
@@ -378,6 +433,8 @@ def runner_errors(endpoint: Endpoint) -> dict[str, int]:
     errors = {"incompatible_version": 409}
     if endpoint.request is api.Registration:
         errors["unauthenticated"] = 401
+    if endpoint.request is api.MonitorHeartbeat:
+        errors["profile_mismatch"] = 409
     if endpoint.request is api.Claim:
         errors.update(
             bench_not_ready=409,
@@ -476,8 +533,10 @@ def operation(endpoint: Endpoint) -> Json:
             "confirmRecalculation",
             "updateBench",
             "commandBench",
+            "scheduleMaintenance",
             "launchTest",
             "issueRegistrationToken",
+            "issueMonitorRegistrationToken",
         ):
             op["x-staff-errors"]["revision_conflict"] = 409
         if endpoint.operation == "getSession":
@@ -505,6 +564,24 @@ def operation(endpoint: Endpoint) -> Json:
                     if name == "cursor"
                     else {"type": "integer", "minimum": 0, "maximum": 2**53 - 1}
                 )
+                op["parameters"].append(
+                    {"name": name, "in": "query", "required": False, "schema": schema}
+                )
+        if endpoint.operation in ("listQueue", "listNotifications"):
+            filters = (
+                {
+                    "bench_id": {"type": "string", "format": "uuid"},
+                    "binding_id": {"type": "string", "format": "uuid"},
+                    "work_id": {"type": "string", "format": "uuid"},
+                    "state": {"type": "string", "enum": ["QUEUED", "ACTIVE", "HISTORY"]},
+                }
+                if endpoint.operation == "listQueue"
+                else {
+                    "severity": {"type": "string", "enum": ["WARNING", "CRITICAL"]},
+                    "unread": {"type": "boolean"},
+                }
+            )
+            for name, schema in filters.items():
                 op["parameters"].append(
                     {"name": name, "in": "query", "required": False, "schema": schema}
                 )
@@ -598,6 +675,8 @@ def operation(endpoint: Endpoint) -> Json:
             "acknowledgeGrade": "attempt-revision",
             "reportGradeConflict": "attempt-revision-observation",
             "registerRunner": "single-use",
+            "registerMonitor": "single-use",
+            "reportMonitorHeartbeat": "state-snapshot",
             "claimRun": "request_id",
             "startFlashing": "run-lease",
             "renewLease": "lease-request_id",

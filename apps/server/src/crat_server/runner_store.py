@@ -68,6 +68,8 @@ def issue_invitation(db: Connection, bench_id: UUID, lab_id: UUID, profile_id: U
             revision=runner_benches.revision+1
         WHERE runner_benches.lab_id=excluded.lab_id
           AND runner_benches.profile_id=excluded.profile_id AND runner_benches.token_digest IS NULL
+          AND NOT EXISTS (SELECT FROM bench_operations WHERE bench_id=excluded.bench_id
+              AND status='PENDING' AND drain_run_id IS NOT NULL)
           AND (runner_benches.invite_expires IS NULL
                OR runner_benches.invite_expires<=clock_timestamp())
         RETURNING bench_id
@@ -148,7 +150,27 @@ def verify(db: Connection, audience: Audience, token: str) -> Principal | None:
     return Principal(audience, runner) if runner else None
 
 
+def finish_drain(db: Connection, run_id: UUID) -> None:
+    """Transition to maintenance inside the terminal K2 transaction, keeping all faults."""
+    db.execute(
+        text("""
+        WITH closed AS (
+            UPDATE bench_operations o SET status='SUCCEEDED'
+            FROM runner_runs r
+            WHERE r.id=:run AND o.drain_run_id=r.id AND o.bench_id=r.bench_id
+              AND o.status='PENDING' AND o.action='maintenance'
+              AND r.status IN ('COMPLETED','FAILED','EXPIRED','CANCELLED')
+            RETURNING o.bench_id
+        )
+        UPDATE runner_benches SET maintenance=true,revision=revision+1
+        FROM closed WHERE runner_benches.bench_id=closed.bench_id
+    """),
+        {"run": run_id},
+    )
+
+
 def _release(db: Connection, run_id: UUID, flashed: bool) -> None:
+    finish_drain(db, run_id)
     db.execute(
         text("UPDATE test_requests SET status='FAILED' WHERE id=:id AND status='RUNNING'"),
         {"id": run_id},
@@ -194,9 +216,9 @@ def expire_runs(db: Connection) -> int:
 @dataclass
 class _Pool:
     hardware: HardwareProfile
-    registered: int = 0
-    ready: list[dict[str, tuple[str, ...]]] = field(
-        default_factory=list[dict[str, tuple[str, ...]]]
+    registered: set[UUID] = field(default_factory=set[UUID])
+    ready: dict[UUID, dict[str, tuple[str, ...]]] = field(
+        default_factory=dict[UUID, dict[str, tuple[str, ...]]]
     )
 
 
@@ -209,7 +231,7 @@ class Capacity:
             return
         rows = db.execute(
             text(f"""
-            SELECT b.lab_id,b.profile_id,b.protocol_version,b.queue_tags,b.faults,
+            SELECT b.bench_id,b.lab_id,b.profile_id,b.protocol_version,b.queue_tags,b.faults,
                    p.version_number,p.sha256,p.document_jsonb,
                 CASE WHEN NOT b.maintenance AND b.heartbeat_at + :ttl > statement_timestamp()
                 AND NOT EXISTS (
@@ -234,7 +256,7 @@ class Capacity:
             if key not in profiles:
                 profiles[key] = _Pool(HardwareProfile.model_validate(row.document_jsonb))
             pool = profiles[key]
-            pool.registered += 1
+            pool.registered.add(row.bench_id)
             if row.health:
                 health = api.Heartbeat.model_validate(row.health)
                 if health.profile == VersionRef(
@@ -245,7 +267,7 @@ class Capacity:
                     )
                     channels = available_channels(pool.hardware, effective)
                     if channels:
-                        pool.ready.append(channels)
+                        pool.ready[row.bench_id] = channels
 
     def counts(
         self,
@@ -255,7 +277,45 @@ class Capacity:
         phase_journal: bool = False,
         required_tags: frozenset[str] = frozenset(),
     ) -> tuple[int, int]:
-        compatible = available = 0
+        compatible, available = self.match(
+            lab, requirements, phase_journal=phase_journal, required_tags=required_tags
+        )
+        return len(compatible), available
+
+    def trial(
+        self,
+        lab: UUID,
+        profile: UUID,
+        bench: UUID | None,
+        channels: dict[str, list[str]],
+        phases: bool,
+    ) -> tuple[set[UUID], int]:
+        compatible: set[UUID] = set()
+        available = 0
+        for (target, protocol, _), pool in self.pools.get(lab, {}).items():
+            if profile != target or (phases and protocol != "1.1"):
+                continue
+            compatible.update(pool.registered & {bench} if bench else pool.registered)
+            available += sum(
+                all(
+                    set(required) <= set(current.get(name, ()))
+                    for name, required in channels.items()
+                )
+                for key, current in pool.ready.items()
+                if not bench or key == bench
+            )
+        return compatible, available
+
+    def match(
+        self,
+        lab: UUID,
+        requirements: HardwareRequirements,
+        *,
+        phase_journal: bool,
+        required_tags: frozenset[str],
+    ) -> tuple[set[UUID], int]:
+        compatible: set[UUID] = set()
+        available = 0
         for (_, protocol, tags), pool in self.pools.get(lab, {}).items():
             if not required_tags <= tags:
                 continue
@@ -265,10 +325,10 @@ class Capacity:
                 bindings = check_hardware(pool.hardware, requirements)
             except HardwareError:
                 continue
-            compatible += pool.registered
+            compatible.update(pool.registered)
             available += sum(
                 all(b.channel in channels.get(b.instrument, ()) for b in bindings)
-                for channels in pool.ready
+                for channels in pool.ready.values()
             )
         return compatible, available
 
@@ -277,7 +337,7 @@ def cancel_operation(db: Connection, bench: UUID) -> None:
     db.execute(
         text("""
         UPDATE bench_operations SET status='FAILED'
-        WHERE bench_id=:bench AND status IN ('PENDING','RUNNING')
+        WHERE bench_id=:bench AND status IN ('PENDING','RUNNING') AND drain_run_id IS NULL
     """),
         {"bench": bench},
     )
@@ -322,6 +382,9 @@ class Runner:
         ).one_or_none()
         if not operation:
             return "MAINTENANCE" if self.health.bench.quarantined else "CONTINUE"
+        if operation.action == "maintenance":
+            # A drain leaves the active lease untouched, including final uploads.
+            return "CONTINUE"
         if operation.status == "PENDING":
             if self.db.scalar(
                 text(f"""
