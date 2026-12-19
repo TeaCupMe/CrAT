@@ -1,0 +1,32 @@
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+
+#define REFERENCE 1
+#define PARTIAL 2
+#define FAKE 3
+#define EMPTY 4
+#define SELFTEST 5
+
+#if !defined(VARIANT) || VARIANT < REFERENCE || VARIANT > SELFTEST
+#error Choose one firmware variant
+#endif
+
+struct device {
+    char line[7];  /* longest supported command plus CR */
+    unsigned used;
+    bool invalid;
+    bool previous_cr;
+    bool on;
+    bool mirror;
+};
+
+/* A non-null result is a complete reply, including CR LF. */
+const char *accept_byte(struct device *state, uint8_t byte);
+void reject_line(struct device *state);
+
+static inline uint32_t outputs(const struct device *state, uint32_t inputs) {
+    if (VARIANT == SELFTEST)
+        return state->mirror ? (inputs & 15u) << 4 : 0;
+    return VARIANT != FAKE && state->on ? (1u << 5) : 0;
+}
