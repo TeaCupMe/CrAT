@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -9,6 +10,23 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 CORE = ("api", "worker", "scheduler", "moodle", "cron", "web")
 OPTIONAL = ("demo-worker", "virtual-runner")
+PLUGIN = HERE.parent / "integrations/moodle/probe/local_cratprobe"
+PLUGIN_CHECK = r"""<?php
+define('CLI_SCRIPT', true);
+require '/var/www/html/config.php';
+$plugin = core_plugin_manager::instance()->get_plugin_info('local_cratprobe');
+if (!$plugin || $plugin->get_status() !== 'uptodate') {
+    exit(1);
+}
+$root = $CFG->dirroot . '/local/cratprobe';
+$files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root));
+foreach ($files as $file) {
+    if ($file->isFile() && !$file->isReadable()) {
+        exit(1);
+    }
+}
+echo json_encode([(string)$plugin->versiondb, (string)$plugin->versiondisk]);
+"""
 PACKAGES = {
     "crat_server": "apps/server",
     "crat_runner": "apps/runner",
@@ -90,6 +108,20 @@ def check() -> None:
         if local != report["packages"].get(name):
             raise ValueError(f"{name} in API differs from checkout")
     print("OK package sources, Alembic", report["migration"])
+    version = re.search(
+        r"^\$plugin->version\s*=\s*([0-9]+);", (PLUGIN / "version.php").read_text("utf8"), re.M
+    )
+    if not version:
+        raise ValueError("Missing local_cratprobe version")
+    try:
+        installed = docker(
+            *compose, "exec", "-T", "--user", "www-data", "moodle", "php", source=PLUGIN_CHECK
+        )
+        if json.loads(installed) != [version[1], version[1]]:
+            raise ValueError("local_cratprobe version mismatch")
+    except (subprocess.SubprocessError, json.JSONDecodeError):
+        raise ValueError("Check local_cratprobe permissions and Moodle upgrade") from None
+    print("OK local_cratprobe files readable by www-data, Moodle version", version[1])
 
 
 if __name__ == "__main__":

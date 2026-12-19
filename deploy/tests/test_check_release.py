@@ -32,6 +32,12 @@ def fixture(*args: str, source: str = "", stale: str = "") -> str:
         if args[0] == "container" and stale == args[-1]:
             return "sha256:obsolete"
         return "sha256:prepared"
+    if args[-1] == "php":
+        assert args[-3:] == ("www-data", "moodle", "php")
+        assert "isReadable" in source and "versiondisk" in source
+        php = (audit.PLUGIN / "version.php").read_text(encoding="utf8")
+        target = php.split("$plugin->version = ")[1].split(";")[0]
+        return json.dumps([target, target if stale != "plugin" else None])
     assert "exec" in args and "--inside-api" in args and "get_current_heads" in source
     return json.dumps({"migration": "0026", "packages": dict.fromkeys(audit.PACKAGES, "source")})
 
@@ -56,3 +62,14 @@ def test_tag_without_rebuild() -> None:
             pytest.raises(ValueError, match="crat_server"),
         ):
             audit.check()
+
+
+def test_moodle_plugin_missing_even_with_matching_image() -> None:
+    with (
+        patch.object(
+            audit, "docker", side_effect=lambda *a, **kw: fixture(*a, stale="plugin", **kw)
+        ),
+        patch.object(audit, "fingerprint", return_value="source"),
+        pytest.raises(ValueError, match="local_cratprobe"),
+    ):
+        audit.check()

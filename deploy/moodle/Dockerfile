@@ -23,6 +23,8 @@ COPY deploy/moodle/moodle.ini /usr/local/etc/php/conf.d/moodle.ini
 COPY deploy/moodle/apache.conf /etc/apache2/sites-available/000-default.conf
 COPY deploy/moodle/config.php ./config.php
 COPY integrations/moodle/probe/local_cratprobe/ ./public/local/cratprobe/
-RUN php -l config.php && php --ri curl >/dev/null && apache2ctl -t
+# A checkout under umask 077 must still be readable by Apache, cron and the upgrader.
+RUN chmod -R u=rwX,go=rX public/local/cratprobe \
+    && php -l config.php && php --ri curl >/dev/null && apache2ctl -t
 VOLUME ["/var/moodledata"]
 CMD ["apache2-foreground"]
