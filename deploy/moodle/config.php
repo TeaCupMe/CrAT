@@ -19,4 +19,11 @@ $CFG->cookiesecure = true;
 $CFG->dataroot = '/var/moodledata';
 $CFG->directorypermissions = 02770;
 $CFG->admin = 'admin';
+// Only the Moodle services can read the credential issued for this site.
+$tokenfile = '/var/lib/crat/exchange/token';
+if (is_readable($tokenfile)) {
+    $CFG->cratprobeorigin = 'https://crat-exchange';
+    $CFG->cratprobecafile = '/etc/crat-exchange.pem';
+    $CFG->cratprobetoken = trim(file_get_contents($tokenfile));
+}
 require_once(__DIR__ . '/lib/setup.php');

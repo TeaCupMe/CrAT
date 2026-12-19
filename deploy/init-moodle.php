@@ -65,8 +65,12 @@ if (!$conn) {
 }
 $state = installation_state($conn);
 if ($state === 'ready') {
-    echo "Moodle already installed.\n";
-    exit(0);
+    // The old image did not include the plugin. Use Moodle's own upgrade
+    // path before either Apache or cron can observe a partially upgraded site.
+    pg_close($conn);
+    $upgrade = proc_open([PHP_BINARY, '/var/www/html/admin/cli/upgrade.php',
+        '--non-interactive'], [STDIN, STDOUT, STDERR], $pipes);
+    exit($upgrade ? proc_close($upgrade) : 1);
 }
 if ($state !== 'empty' || !($file = fopen($marker, 'x'))) {
     fwrite(STDERR, "Incomplete Moodle database or installation already running. Check logs.\n");

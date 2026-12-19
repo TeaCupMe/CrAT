@@ -1,0 +1,220 @@
+"""K2 over HTTPS. Credentials identify a single virtual bench."""
+
+from collections.abc import Generator
+from contextlib import contextmanager
+from functools import partial
+from hashlib import sha256
+from uuid import UUID
+
+from fastapi import APIRouter, Request, Response
+from sqlalchemy import Connection
+from starlette.concurrency import run_in_threadpool
+
+from crat_contracts import api
+from crat_contracts.attempts import VersionRef
+from crat_contracts.common import Artifact
+from crat_contracts.rest import API_PREFIX, SUPPORTED, ErrorResponse
+
+from . import runner_results, runner_store
+from .artifacts import Artifacts, IntegrityError, artifact_transaction, configured_files
+from .authorization import authorize
+from .content import Content
+from .rest import ApiProblem
+from .runner_store import Runner, now
+from .sessions import staff_engine
+
+router = APIRouter(prefix=API_PREFIX + "/runner", responses={422: {"model": ErrorResponse}})
+PRIVATE = {"Cache-Control": "no-store"}
+
+
+def _https(request: Request, response: Response) -> None:
+    if request.url.scheme != "https":
+        raise ApiProblem(403, "forbidden")
+    response.headers.update(PRIVATE)
+
+
+def _authorize(db: Connection, request: Request) -> UUID:
+    principal = authorize(request, "runner", partial(runner_store.verify, db))
+    versions = request.headers.getlist(api.PROTOCOL_HEADER)
+    if len(versions) != 1 or versions[0] not in SUPPORTED.runner_protocols:
+        raise ApiProblem(409, "incompatible_version")
+    return principal.id
+
+
+@contextmanager
+def _command(request: Request, response: Response) -> Generator[Runner, None, None]:
+    _https(request, response)
+    error = None
+    with staff_engine().begin() as db:
+        runner_id = _authorize(db, request)
+        # Expiry is durable even if the triggering command has a stale lease.
+        runner_store.expire_runs(db)
+        try:
+            with db.begin_nested():
+                yield Runner(db, runner_id)
+        except ApiProblem as exc:
+            error = exc
+    if error:
+        raise error
+
+
+def _lease_header(request: Request) -> UUID:
+    values = request.headers.getlist(api.LEASE_HEADER)
+    try:
+        if len(values) == 1:
+            return UUID(values[0])
+    except ValueError:
+        pass
+    raise ApiProblem(409, "lease_mismatch")
+
+
+def _file(db: Connection, file: VersionRef | Artifact) -> Response:
+    if isinstance(file, Artifact):
+        try:
+            with Artifacts(db, configured_files()).verified(
+                file.object_id, expected_sha256=file.sha256
+            ) as source:
+                data = source.read()
+            if len(data) != file.size_bytes:
+                raise ApiProblem(503, "unavailable")
+        except (IntegrityError, KeyError, OSError):
+            raise ApiProblem(503, "unavailable") from None
+    else:
+        data = Content(db).version(file.id).source_yaml.encode("utf8")
+    if sha256(data).hexdigest() != file.sha256:
+        raise ApiProblem(503, "unavailable")
+    return Response(
+        data,
+        media_type="application/octet-stream",
+        headers=PRIVATE | {api.DIGEST_HEADER: file.sha256},
+    )
+
+
+@router.post("/registrations", operation_id="registerRunner")
+def register(request: Request, response: Response, body: api.Registration) -> api.RunnerCredentials:
+    _https(request, response)
+    with staff_engine().begin() as db:
+        return runner_store.register(db, body)
+
+
+@router.post("/heartbeats", operation_id="reportHeartbeat")
+def heartbeat(request: Request, response: Response, body: api.Heartbeat) -> api.HeartbeatAck:
+    with _command(request, response) as runner:
+        return runner.heartbeat(body)
+
+
+@router.get("/profiles/{id}", operation_id="downloadProfile")
+def profile(request: Request, response: Response, id: UUID) -> Response:
+    with _command(request, response) as runner:
+        if runner.profile.id != id:
+            raise ApiProblem(404, "not_found")
+        return _file(runner.db, runner.profile)
+
+
+@router.post("/claims", operation_id="claimRun", response_model=api.Assignment)
+def claim(request: Request, response: Response, body: api.Claim) -> api.Assignment | Response:
+    with _command(request, response) as runner:
+        return runner.claim(body) or Response(status_code=204, headers=PRIVATE)
+
+
+@router.get("/runs/{id}", operation_id="getRunnerRun")
+def read(request: Request, response: Response, id: UUID) -> api.RunSnapshot:
+    with _command(request, response) as runner:
+        return runner.load(id).snapshot(now(runner.db))
+
+
+@router.get("/runs/{id}/files/{kind}", operation_id="downloadRunFile")
+def download(request: Request, response: Response, id: UUID, kind: str) -> Response:
+    with _command(request, response) as runner:
+        run = runner.load(id)
+        return _file(runner.db, run.download(now(runner.db), _lease_header(request), kind))
+
+
+@router.put("/runs/{id}/progress", operation_id="reportProgress", status_code=204)
+def progress(request: Request, response: Response, id: UUID, body: api.Progress) -> Response:
+    with _command(request, response) as runner:
+        runner.progress(id, body)
+        return Response(status_code=204, headers=PRIVATE)
+
+
+@router.post("/runs/{id}/renewals", operation_id="renewLease")
+def renew(request: Request, response: Response, id: UUID, body: api.Renewal) -> api.Lease:
+    with _command(request, response) as runner:
+        return runner.renew(id, body)
+
+
+@router.post("/runs/{id}/flashing", operation_id="startFlashing")
+def flashing(request: Request, response: Response, id: UUID, body: api.LeaseRequest) -> api.Lease:
+    with _command(request, response) as runner:
+        return runner.flashing(id, body)
+
+
+@router.post("/runs/{id}/failures", operation_id="failRun")
+def fail(request: Request, response: Response, id: UUID, body: api.RunFailure) -> api.RunSnapshot:
+    with _command(request, response) as runner:
+        return runner.fail(id, body)
+
+
+def _check_upload(request: Request, response: Response, id: UUID, lease: UUID) -> None:
+    with _command(request, response) as runner:
+        runner.load(id).require_upload(now(runner.db), lease)
+
+
+def _write(
+    request: Request, id: UUID, lease: UUID, data: bytes, digest: str, part: tuple[UUID, int] | None
+) -> api.UploadPlan | None:
+    try:
+        with artifact_transaction(staff_engine(), configured_files()) as writer:
+            runner = Runner(writer.db, _authorize(writer.db, request))
+            run = runner.load(id)
+            if part is None:
+                return runner_results.store_manifest(writer, run, lease, data, digest)
+            runner_results.store_part(writer, run, lease, data, digest, *part)
+            return None
+    except (IntegrityError, OSError, KeyError):
+        raise ApiProblem(503, "unavailable") from None
+
+
+async def _upload(
+    request: Request, response: Response, id: UUID, part: tuple[UUID, int] | None = None
+) -> api.UploadPlan | None:
+    lease = _lease_header(request)
+    # Do not hold a connection or a bench lock while reading a slow client.
+    # Verify ownership again in the transaction which durably stores the data.
+    await run_in_threadpool(_check_upload, request, response, id, lease)
+    media_type = "application/json" if part is None else "application/octet-stream"
+    if request.headers.get("content-type", "").partition(";")[0].lower() != media_type:
+        raise ApiProblem(415, "unsupported_media_type")
+    digests = request.headers.getlist(api.DIGEST_HEADER)
+    if len(digests) != 1:
+        raise ApiProblem(422, "checksum_mismatch")
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > runner_results.MAX_BODY:
+            raise ApiProblem(413, "payload_too_large")
+        data.extend(chunk)
+    return await run_in_threadpool(_write, request, id, lease, bytes(data), digests[0], part)
+
+
+@router.put("/runs/{id}/manifest", operation_id="putManifest")
+async def manifest(request: Request, response: Response, id: UUID) -> api.UploadPlan:
+    plan = await _upload(request, response, id)
+    assert plan
+    return plan
+
+
+@router.put("/runs/{id}/objects/{object}/parts/{index}", operation_id="putBlock", status_code=204)
+async def block(
+    request: Request, response: Response, id: UUID, object: UUID, index: int
+) -> Response:
+    await _upload(request, response, id, (object, index))
+    return Response(status_code=204, headers=PRIVATE)
+
+
+@router.post("/runs/{id}/complete", operation_id="completeRun")
+def complete(request: Request, response: Response, id: UUID, body: api.Completion) -> api.Receipt:
+    with _command(request, response) as runner:
+        try:
+            return runner_results.complete(runner.db, configured_files(), runner.load(id), body)
+        except (IntegrityError, OSError, KeyError):
+            raise ApiProblem(503, "unavailable") from None

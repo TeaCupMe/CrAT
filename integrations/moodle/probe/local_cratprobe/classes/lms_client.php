@@ -2,14 +2,20 @@
 namespace local_cratprobe;
 defined('MOODLE_INTERNAL') || die();
 
-/** CLI transport for the outbox. Both settings come exclusively from the administrator. */
+/** Server-side K4 transport. All connection settings come exclusively from the administrator. */
 final class lms_client {
     public function __construct(private readonly string $origin,
-            #[\SensitiveParameter] private readonly string $token) {
+            #[\SensitiveParameter] private readonly string $token,
+            private readonly ?string $cafile = null) {
         if (!preg_match('~\Ahttps://[A-Za-z0-9][A-Za-z0-9.-]*(?::[0-9]{1,5})?\z~', $origin) ||
                 !preg_match('/\A[A-Za-z0-9._~-]+\z/', $token)) {
             throw new \InvalidArgumentException('Invalid CrAT connection settings');
         }
+    }
+
+    public static function configured(): self {
+        global $CFG;
+        return new self($CFG->cratprobeorigin ?? '', $CFG->cratprobetoken ?? '', $CFG->cratprobecafile ?? null);
     }
 
     public function submit(array $item): array {
@@ -20,10 +26,10 @@ final class lms_client {
             "Content-Type: application/json\r\n\r\n" . json_encode($meta, JSON_THROW_ON_ERROR) .
             "\r\n--$boundary\r\nContent-Disposition: form-data; name=\"firmware\"; filename=\"image.bin\"\r\n" .
             "Content-Type: application/octet-stream\r\n\r\n" . $bytes . "\r\n--$boundary--\r\n";
-        return $this->request($meta, '', $body, $boundary);
+        return self::receipt($meta, ...$this->request('attempts', $body, $boundary), id: null);
     }
 
-    public function get(array $meta, string $id): array {
+    private static function path(array $meta, string $id, string $suffix = ''): string {
         if (!self::uuid($id)) {
             throw new \InvalidArgumentException('Invalid attempt UUID');
         }
@@ -32,19 +38,69 @@ final class lms_client {
             'assignment_id' => $meta['assignment_id'],
             'student_id' => $meta['student_id'],
         ], '', '&', PHP_QUERY_RFC3986);
-        return $this->request($meta, "/$id?$query", null, null, $id);
+        return "attempts/$id$suffix?$query";
     }
 
-    private static function uuid(string $id): bool {
+    public function get(array $meta, string $id): array {
+        return self::receipt($meta, ...$this->request(self::path($meta, $id)), id: $id);
+    }
+
+    public function report(array $meta, string $id, int $revision): array {
+        $reply = self::document(...$this->request(self::path($meta, $id, '/report')));
+        return self::verified_report($id, $revision, $reply);
+    }
+
+    public static function verified_report(string $id, int $revision, array $reply): array {
+        $reply += ['mode' => 'educational', 'criteria' => [], 'details' => []];
+        if (($reply['schema_version'] ?? null) !== '1.0' ||
+                ($reply['attempt_id'] ?? null) !== $id || ($reply['revision'] ?? null) !== $revision ||
+                !in_array($reply['mode'] ?? null, ['minimal', 'educational', 'extended'], true) ||
+                !is_array($reply['criteria'] ?? null) || !is_array($reply['details'] ?? null) ||
+                ($reply['mode'] === 'minimal' && $reply['criteria']) ||
+                ($reply['mode'] !== 'extended' && $reply['details'])) {
+            throw new \UnexpectedValueException('Unexpected CrAT report');
+        }
+        foreach ($reply['criteria'] as $criterion) {
+            foreach (['name', 'earned', 'maximum'] as $key) {
+                if (!is_string($criterion[$key] ?? null)) {
+                    throw new \UnexpectedValueException('Invalid public criterion');
+                }
+            }
+            foreach (['expected', 'actual', 'explanation'] as $key) {
+                if (isset($criterion[$key]) && !is_string($criterion[$key])) {
+                    throw new \UnexpectedValueException('Invalid public explanation');
+                }
+            }
+        }
+        foreach ($reply['details'] as $detail) {
+            if (!is_string($detail['name'] ?? null) || !is_string($detail['value'] ?? null) ||
+                    !in_array($detail['kind'] ?? null, ['chart', 'timing', 'measurement'], true)) {
+                throw new \UnexpectedValueException('Invalid public measurement');
+            }
+        }
+        return $reply;
+    }
+
+    public function post(string $route, #[\SensitiveParameter] array $data): array {
+        if (!in_array($route, ['teacher-links', 'check-catalog', 'bindings'], true) &&
+                !preg_match('~\Aattempts/[0-9a-f-]{36}/(conflicts|acknowledgements)\z~i', $route)) {
+            throw new \InvalidArgumentException('Invalid CrAT route');
+        }
+        return self::document(...$this->request($route, json_encode($data, JSON_THROW_ON_ERROR)));
+    }
+
+    public static function uuid(string $id): bool {
         return (bool)preg_match('/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/Di', $id);
     }
 
-    private function request(array $meta, string $suffix, ?string $body, ?string $boundary,
-            ?string $id = null): array {
-        $ch = curl_init($this->origin . '/api/v1/lms/attempts' . $suffix);
+    private function request(string $route, #[\SensitiveParameter] ?string $body = null, ?string $boundary = null): array {
+        $ch = curl_init($this->origin . '/api/v1/lms/' . $route);
+        if ($this->cafile) {
+            curl_setopt($ch, CURLOPT_CAINFO, $this->cafile);
+        }
         $request = ['Accept: application/json', 'Authorization: Bearer ' . $this->token];
         if ($body !== null) {
-            $request[] = "Content-Type: multipart/form-data; boundary=$boundary";
+            $request[] = $boundary ? "Content-Type: multipart/form-data; boundary=$boundary" : 'Content-Type: application/json';
             curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
         }
         $headers = [];
@@ -76,11 +132,18 @@ final class lms_client {
         if (!$ok || curl_exec($ch) !== true) {
             throw new \RuntimeException('CrAT transport failed');
         }
-        return self::receipt($meta, curl_getinfo($ch, CURLINFO_RESPONSE_CODE), $headers, $data, $id);
+        return [curl_getinfo($ch, CURLINFO_RESPONSE_CODE), $headers, $data];
     }
 
-    /** Only confirmed registration conflicts can block an outbox row. */
-    public static function receipt(array $meta, int $status, array $headers, string $data, ?string $id): array {
+    private static function document(int $status, array $headers, string $data): array {
+        $reply = self::decode($status, $headers, $data);
+        if ($status !== 200 || !is_array($reply) || isset($reply['code']) || ($reply['schema_version'] ?? null) !== '1.0') {
+            throw new \UnexpectedValueException("Unconfirmed CrAT operation (HTTP $status)", $status);
+        }
+        return $reply;
+    }
+
+    private static function decode(int $status, array $headers, string $data): mixed {
         $requestid = $headers['x-request-id'] ?? '';
         $media = explode(';', $headers['content-type'] ?? '')[0];
         if (!self::uuid($requestid) || strtolower(trim($media)) !== 'application/json' ||
@@ -92,7 +155,13 @@ final class lms_client {
             $seconds = ctype_digit($delay) ? (int)$delay : max(0, (int)strtotime($delay) - time());
             throw new \RuntimeException("Retry later (HTTP $status, request $requestid)", $seconds);
         }
-        $reply = json_decode($data, true, 32, JSON_THROW_ON_ERROR);
+        return json_decode($data, true, 32, JSON_THROW_ON_ERROR);
+    }
+
+    /** Only confirmed registration conflicts can block an outbox row. */
+    public static function receipt(array $meta, int $status, array $headers, string $data, ?string $id): array {
+        $reply = self::decode($status, $headers, $data);
+        $requestid = $headers['x-request-id'];
         if (is_array($reply) && $status === 409 && $id === null && ($reply['request_id'] ?? null) === $requestid &&
                 in_array($reply['code'] ?? null, ['binding_mismatch', 'submission_conflict'], true)) {
             return ['code' => $reply['code']];

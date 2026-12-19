@@ -1,5 +1,5 @@
 <?php
 defined('MOODLE_INTERNAL') || die();
-$string['pluginname'] = 'CrAT disposable assignment probe';
+$string['pluginname'] = 'CrAT firmware checks';
 
-$string['deliver'] = 'Deliver queued CrAT firmware snapshots';
+$string['deliver'] = 'Send CrAT firmware and synchronize grades';

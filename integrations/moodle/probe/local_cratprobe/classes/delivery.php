@@ -4,11 +4,36 @@ defined('MOODLE_INTERNAL') || die();
 
 /** Select one action under the per-submission lock, using the value read from Moodle. */
 final class delivery {
-    private static function decimal(string $value): string {
+    public static function decimal(string $value): string {
         if (!preg_match('/^(0|[1-9][0-9]*)(\.[0-9]+)?$/D', $value)) {
             throw new \InvalidArgumentException('Invalid decimal');
         }
         return str_contains($value, '.') ? rtrim(rtrim($value, '0'), '.') : $value;
+    }
+
+    public static function confirmed(string $id, array $state, array $reply): array {
+        $message = $state['pending'];
+        $isconflict = isset($message['reason']);
+        $revision = $message['grade']['revision'];
+        $ack = $reply['acknowledged_revision'] ?? null;
+        $current = $reply['current_revision'] ?? null;
+        if (($reply['schema_version'] ?? null) !== '1.0' || ($reply['attempt_id'] ?? null) !== $id ||
+                !is_int($ack) || !is_int($current) || $ack < 0 || $ack > $current || $current < $revision ||
+                (!$isconflict && ($ack < $revision || isset($reply['conflict_id']))) ||
+                ($isconflict && !lms_client::uuid($reply['conflict_id'] ?? ''))) {
+            throw new \UnexpectedValueException('Invalid delivery state');
+        }
+        if ($isconflict) {
+            $state['block'] = [
+                'id' => $reply['conflict_id'],
+                'observed' => isset($message['observed']['value']) ? self::decimal($message['observed']['value']) : null,
+                'reason' => $message['reason'],
+            ];
+        } else {
+            $state['ack'] = $revision;
+        }
+        unset($state['pending']);
+        return $state;
     }
 
     public static function decide(array $address, array $attempt, ?array $last,

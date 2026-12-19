@@ -10,6 +10,7 @@
 !apps/server/pyproject.toml
 !apps/runner/
 !apps/runner/pyproject.toml
+!apps/runner/src/**
 !apps/web/
 !apps/web/package.json
 !apps/web/index.html
@@ -25,6 +26,8 @@
 !examples/
 !examples/contracts/**
 !examples/scenarios/**
+!examples/rubrics/**
+!examples/profiles/**
 !media/
 !media/brand/
 !media/brand/*.svg
@@ -38,6 +41,14 @@
 !media/web/*.png
 !deploy/
 !deploy/crat.conf
+!deploy/moodle/
+!deploy/moodle/*.php
+!deploy/moodle/*.conf
+!deploy/moodle/*.ini
+!integrations/
+!integrations/moodle/
+!integrations/moodle/probe/
+!integrations/moodle/probe/local_cratprobe/**
 **/__pycache__
 **/*.pyc
 

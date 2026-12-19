@@ -75,13 +75,25 @@ class Upload:
         if sum(part_count(o.size_bytes, block_size) for o in manifest.objects) > 65536:
             raise ApiProblem(413, "payload_too_large")
 
-    def plan(self) -> api.UploadPlan:
+    def bundle(self) -> Bundle:
+        return Bundle(
+            self.manifest,
+            {
+                key: b"".join(
+                    self.parts[key, i] for i in range(part_count(obj.size_bytes, self.block_size))
+                )
+                for key, obj in self.objects.items()
+            },
+        )
+
+    def plan(self, received: set[tuple[UUID, int]] | None = None) -> api.UploadPlan:
+        known = self.parts.keys() if received is None else received
         missing: list[api.MissingParts] = []
         for key, obj in self.objects.items():
             indices = tuple(
                 i
                 for i in range(part_count(obj.size_bytes, self.block_size))
-                if (key, i) not in self.parts
+                if (key, i) not in known
             )
             if indices:
                 missing.append(api.MissingParts(object_id=key, indices=indices))
@@ -239,7 +251,7 @@ class RunProtocol:
             self.status = RunStatus.FAILED
         return self.snapshot(now)
 
-    def _uploading(self, now: datetime, lease_id: UUID) -> None:
+    def require_upload(self, now: datetime, lease_id: UUID) -> None:
         self._lease(now, lease_id)
         if self.status != RunStatus.UPLOADING:
             raise ApiProblem(409, "invalid_transition")
@@ -247,7 +259,7 @@ class RunProtocol:
     def put_manifest(
         self, now: datetime, lease_id: UUID, data: bytes, digest: str
     ) -> api.UploadPlan:
-        self._uploading(now, lease_id)
+        self.require_upload(now, lease_id)
         check_digest(data, digest)
         if self.upload is None:
             try:
@@ -267,7 +279,7 @@ class RunProtocol:
     def put_block(
         self, now: datetime, lease_id: UUID, key: UUID, index: int, data: bytes, digest: str
     ) -> None:
-        self._uploading(now, lease_id)
+        self.require_upload(now, lease_id)
         if self.upload is None:
             raise ApiProblem(409, "invalid_transition")
         self.upload.put(key, index, data, digest)
@@ -276,17 +288,7 @@ class RunProtocol:
         """Reassemble the accepted bytes from the server's blocks for offline analysis."""
         if not self.receipt or not self.upload:
             raise ApiProblem(409, "result_incomplete")
-        upload = self.upload
-        return Bundle(
-            upload.manifest,
-            {
-                key: b"".join(
-                    upload.parts[key, i]
-                    for i in range(part_count(obj.size_bytes, upload.block_size))
-                )
-                for key, obj in upload.objects.items()
-            },
-        )
+        return self.upload.bundle()
 
     def complete(self, now: datetime, request: api.Completion) -> api.Receipt:
         self._identify(request.lease_id)
@@ -294,7 +296,7 @@ class RunProtocol:
             if self.receipt.manifest_sha256 != request.manifest_sha256:
                 raise ApiProblem(409, "manifest_conflict")
             return self.receipt
-        self._uploading(now, request.lease_id)
+        self.require_upload(now, request.lease_id)
         if not self.upload:
             raise ApiProblem(409, "result_incomplete")
         if self.upload.digest != request.manifest_sha256:

@@ -17,6 +17,7 @@ from .artifacts import Artifacts, IntegrityError, configured_files
 from .attempts import load_attempt
 from .authorization import Principal
 from .idempotency import command_key, execute_once
+from .lms_catalog import issue_code
 from .pagination import Pagination, Position
 from .rest import ApiProblem
 from .sessions import authenticate, current, staff_engine, transition
@@ -163,6 +164,78 @@ def audit(
     """),
         {"actor": actor.id, "lab": lab, "action": action, "target": target, "reason": reason},
     )
+
+
+@router.get("/laboratories/{lab}/integrations", operation_id="listIntegrations")
+def integrations(
+    request: Request, lab: UUID, query: Annotated[PageQuery, Query()]
+) -> staff.IntegrationPage:
+    """The home deployment offers only its configured Moodle instance."""
+    if request.url.scheme != "https":
+        raise ApiProblem(403, "forbidden")
+    if query.cursor:
+        raise ApiProblem(400, "bad_request")
+    with staff_engine().begin() as db:
+        actor = authenticate(db, request)
+        require(db, actor, lab, "grade")
+        instance = os.getenv("CRAT_MOODLE_INSTANCE")
+        items: tuple[staff.MoodleIntegration, ...] = ()
+        if instance:
+            linked = db.scalar(
+                text("""
+                SELECT EXISTS (SELECT FROM lms_teacher_links t
+                    WHERE t.instance_id=k.instance_id AND t.staff_id=:staff)
+                FROM lms_keys k WHERE instance_id=:instance
+                """),
+                {"instance": UUID(instance), "staff": actor.id},
+            )
+            if linked is not None:
+                items = (
+                    staff.MoodleIntegration(
+                        schema_version="1.0", id=UUID(instance), name="Moodle", linked=linked
+                    ),
+                )
+        return staff.IntegrationPage(schema_version="1.0", items=items, next_cursor=None)
+
+
+@router.post("/integrations/{id}/teacher-codes", operation_id="issueTeacherCode")
+def teacher_code(request: Request, id: UUID) -> staff.LinkCode:
+    if request.url.scheme != "https":
+        raise ApiProblem(403, "forbidden")
+    with staff_engine().begin() as db:
+        actor = authenticate(db, request)
+        key = command_key(request)
+        params = {"staff": actor.id, "id": id, "key": key}
+        if str(id) != os.getenv("CRAT_MOODLE_INSTANCE") or not db.scalar(
+            text("SELECT 1 FROM lms_keys WHERE instance_id=:id FOR SHARE"), params
+        ):
+            raise ApiProblem(404, "not_found")
+        lab = db.scalar(
+            text("""
+            SELECT lab_id FROM lab_members WHERE staff_id=:staff AND 'teacher'=ANY(roles)
+            ORDER BY lab_id LIMIT 1 FOR SHARE
+            """),
+            params,
+        )
+        if not lab:
+            raise ApiProblem(403, "forbidden")
+        # Reserve the command without retaining a replayable copy of the code.
+        if not db.scalar(
+            text("""
+            INSERT INTO staff_command_results(actor_id,operation,request_key,fingerprint,response)
+            VALUES(:staff,'issueTeacherCode',:key,CAST(:id AS text),'{}')
+            ON CONFLICT DO NOTHING RETURNING 1
+            """),
+            params,
+        ):
+            raise ApiProblem(409, "idempotency_conflict")
+        code = issue_code(db, id, actor.id)
+        expires = db.execute(
+            text("SELECT expires_at FROM lms_link_codes WHERE instance_id=:id AND staff_id=:staff"),
+            params,
+        ).scalar_one()
+        audit(db, actor, lab, "issueTeacherCode", id, "Moodle")
+        return staff.LinkCode(schema_version="1.0", code=code, expires_at=expires)
 
 
 @router.get("/attempts/{id}/firmware", operation_id="downloadFirmware")
