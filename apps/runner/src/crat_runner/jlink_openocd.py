@@ -404,7 +404,7 @@ def physical_programmer(
     state_dir: Path,
     *,
     authorize: Callable[[], jp.TrialPermit | None],
-    timeout_seconds: int = 60,
+    timeout_seconds: int = 90,
 ) -> jp.TrialProgrammer:
     """Explicit local assembly only. The caller owns the engineering grant and H2 lock."""
     return _PhysicalProgrammer(

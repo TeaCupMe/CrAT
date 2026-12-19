@@ -106,7 +106,8 @@ class TrialProgrammer:
     ):
         if transport.simulated is not self.info.virtual:
             raise DriverError("probe", "admission", "physical_backend_disabled")
-        if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 60:
+        limit = 60 if self.info.virtual else 120
+        if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= limit:
             raise ValueError("Invalid trial timeout")
         self._pair = validate_pair(build, installed_manifest(True), pa1_brr136=True)
         self._port = transport
