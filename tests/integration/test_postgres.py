@@ -2819,6 +2819,7 @@ def test_recalculation(engine: Engine, tmp_path: Path, monkeypatch: pytest.Monke
         )
         code = lms_catalog.issue_code(db, instance, teacher)
 
+    monkeypatch.setenv("CRAT_ARTIFACT_ROOT", str(tmp_path))
     original, ids = _journal_samples(engine, instance, lab, tmp_path)
     _, others = _deliveries(engine, foreign, lab=lab)
     hidden = Attempts(engine, LocalFiles(tmp_path)).submit(foreign, *others[0])
