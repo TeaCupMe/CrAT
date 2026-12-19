@@ -3,6 +3,7 @@
 import asyncio
 import json
 import sqlite3
+from collections.abc import Callable
 from hashlib import sha256
 from importlib.metadata import version
 from time import monotonic_ns
@@ -19,7 +20,7 @@ from crat_scenario.check_hardware import parse_document
 from crat_scenario.hardware import get_platform
 
 from .bench import VirtualBench
-from .claims import ClaimClient, ClaimError, HTTPSClaims, Reservation
+from .claims import ClaimClient, ClaimError, HTTPSClaims, Rejected, Reservation
 from .demo import identify
 from .diagnostic import diagnose, lab_requirements
 from .resources import RunFiles
@@ -29,19 +30,28 @@ MAX_RESULT = 16 * 1024 * 1024
 NS = 1_000_000_000
 
 
-def health(auth: api.RunnerCredentials, profile: HardwareProfile) -> api.Heartbeat:
-    if auth.profile.version != profile.version or diagnose(profile, "normal")["status"] != "ok":
-        raise ClaimError("Virtual self-test failed")
-    bench = VirtualBench(profile, lab_requirements(profile))
+def _heartbeat(
+    auth: api.RunnerCredentials, instruments: tuple[api.InstrumentHealth, ...] | None = None
+) -> api.Heartbeat:
     return api.Heartbeat(
         schema_version="1.0",
         runner_version=version("crat-runner"),
         supported_schemas=SUPPORTED.document_versions,
         supported_protocols=SUPPORTED.runner_protocols,
         profile=auth.profile,
-        state="READY",
-        self_test="PASSED",
-        instruments=tuple(
+        state="INITIALIZING" if instruments is None else "READY",
+        self_test="PENDING" if instruments is None else "PASSED",
+        instruments=instruments or (),
+    )
+
+
+def health(auth: api.RunnerCredentials, profile: HardwareProfile) -> api.Heartbeat:
+    if auth.profile.version != profile.version or diagnose(profile, "normal")["status"] != "ok":
+        raise ClaimError("Virtual self-test failed")
+    bench = VirtualBench(profile, lab_requirements(profile))
+    return _heartbeat(
+        auth,
+        tuple(
             api.InstrumentHealth(
                 instrument=item.instrument,
                 driver=profile.instruments[item.instrument].driver,
@@ -57,7 +67,15 @@ def health(auth: api.RunnerCredentials, profile: HardwareProfile) -> api.Heartbe
 class Controller:
     """Single owner of a check_same_thread=False journal. All access is serialized."""
 
-    def __init__(self, db: sqlite3.Connection, auth: api.RunnerCredentials, remote: HTTPSClaims):
+    def __init__(
+        self,
+        db: sqlite3.Connection,
+        auth: api.RunnerCredentials,
+        remote: HTTPSClaims,
+        *,
+        save_identity: Callable[[api.RunnerCredentials], None] | None = None,
+    ):
+        self.save_identity = save_identity
         self.db = db
         self.auth = auth
         self.remote = remote
@@ -110,19 +128,39 @@ class Controller:
         )
         return self.finish(self.remote.fail(self.auth, lease.run_id, failure))
 
+    def _diagnose(self, auth: api.RunnerCredentials) -> tuple[HardwareProfile, api.Heartbeat]:
+        try:
+            profile = parse_document(self.remote.profile(auth).decode(), HardwareProfile)
+            return profile, health(auth, profile)
+        except ValueError:
+            raise ClaimError("Invalid virtual profile") from None
+
     def once(self, *, poll: bool = True) -> str:
         active = self.client.active_run()
         if active:
             return self._resume(active)
-        profile = parse_document(self.remote.profile(self.auth).decode(), HardwareProfile)
-        ready = health(self.auth, profile)
+        try:
+            profile, ready = self._diagnose(self.auth)
+        except Rejected as error:
+            if error.status != 404:
+                raise
+            # The operator may have reassigned the bench while the service was offline.
+            profile, ready = None, _heartbeat(self.auth)
         ack = self.remote.heartbeat(self.auth, ready)
         self.timing = ack.timing
         if ack.action != "CONTINUE":
             if ack.action == "RELOAD_PROFILE":
-                self.auth = self.auth.model_copy(update={"profile": ack.profile})
-                self.client.credentials = self.auth
+                updated = self.auth.model_copy(
+                    update={"profile": ack.profile, "timing": ack.timing}
+                )
+                # Verify the assigned source and run a self-test before changing durable state.
+                self._diagnose(updated)
+                if self.save_identity:
+                    self.save_identity(updated)
+                self.auth = self.client.credentials = updated
             return ack.action
+        if profile is None or ack.profile != self.auth.profile:
+            raise ClaimError("No verified profile for this heartbeat")
         if not poll:
             return "READY"
         reservation = self.client.poll(ready, ack)

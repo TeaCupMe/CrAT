@@ -713,3 +713,152 @@ def test_live_virtual_cli(
         parts = [path for _, path, _ in peer.requests if "/parts/" in path]
         assert parts and len(parts) == len(set(parts))
     assert len([path for _, path, _ in peer.requests if path.endswith("/flashing")]) == 1
+
+
+def _api_error(status: int, code: str) -> Reply:
+    req_id = str(uuid4())
+    body = {"request_id": req_id, "code": code, "message": "unavailable", "retryable": False}
+    return Reply(status, json.dumps(body).encode(), {"X-Request-ID": req_id})
+
+
+def _profile(data: bytes) -> Reply:
+    return Reply(
+        200,
+        data,
+        {
+            "Content-Type": "application/octet-stream",
+            api.DIGEST_HEADER: sha256(data).hexdigest(),
+        },
+    )
+
+
+@pytest.mark.parametrize("old_available", [False, True])
+def test_virtual_profile_rotation_restarts_in_maintenance(
+    peer: Peer,
+    tmp_path: Path,
+    certificate: tuple[Path, Path],
+    old_available: bool,
+) -> None:
+    from crat_runner.service import Identity, serve
+
+    profiles = Path(__file__).resolve().parents[2] / "examples/profiles"
+    old = (profiles / "bluepill_basic.yaml").read_bytes()
+    data = (profiles / "blackpill_basic.yaml").read_bytes()
+    replacement = JOB.profile.model_copy(update={"id": uuid4(), "sha256": sha256(data).hexdigest()})
+    identity = Identity(origin=peer.origin, credentials=CREDENTIALS)
+    directory = tmp_path / "state"
+    directory.mkdir(mode=0o700)
+    path = directory / "identity.json"
+    path.write_bytes(identity.model_dump_json().encode())
+    actions = ["RELOAD_PROFILE", "MAINTENANCE", "SELF_TEST", "CONTINUE"]
+    reports: list[api.Heartbeat] = []
+
+    def process(body: bytes) -> Reply:
+        _, route, _ = peer.requests[-1]
+        if route.endswith(f"/profiles/{JOB.profile.id}"):
+            return _profile(old) if old_available else _api_error(404, "not_found")
+        if route.endswith(f"/profiles/{replacement.id}"):
+            return _profile(data)
+        if route.endswith("/heartbeats"):
+            reports.append(api.Heartbeat.model_validate_json(body))
+            action = actions[len(reports) - 1]
+            ack = ACK.model_copy(update={"action": action, "profile": replacement})
+            return Reply(200, ack.model_dump_json().encode())
+        assert route.endswith("/claims") and len(reports) == 4
+        return Reply(204)
+
+    peer.handle = process
+    # Each invocation owns a new controller, including the first one after rotation.
+    for expected in (1, 1, 1, 0):
+        assert serve(directory, str(certificate[0]), True) == expected
+        saved = Identity.model_validate_json(path.read_bytes())
+        assert saved == identity.model_copy(
+            update={"credentials": CREDENTIALS.model_copy(update={"profile": replacement})}
+        )
+    first = reports[0]
+    assert first.profile == JOB.profile
+    if old_available:
+        assert first.state == "READY" and first.self_test == "PASSED"
+    else:
+        assert (
+            first.state == "INITIALIZING" and first.self_test == "PENDING" and not first.instruments
+        )
+    assert len(reports) == 4
+    assert all(
+        h.profile == replacement and h.state == "READY" and h.self_test == "PASSED"
+        for h in reports[1:]
+    )
+    assert sum(p.endswith("/claims") for _, p, _ in peer.requests) == 1
+    assert sum(p.endswith(f"/profiles/{JOB.profile.id}") for _, p, _ in peer.requests) == 1
+    assert CREDENTIALS.token.encode() not in (directory / "controller.sqlite").read_bytes()
+
+
+@pytest.mark.parametrize("fault", ["forbidden", "continue", "digest", "version"])
+def test_profile_rotation_never_polls_with_unverified_state(peer: Peer, fault: str) -> None:
+    from crat_runner.controller import Controller
+
+    data = (
+        Path(__file__).resolve().parents[2] / "examples/profiles/blackpill_basic.yaml"
+    ).read_bytes()
+    replacement = JOB.profile.model_copy(
+        update={
+            "id": uuid4(),
+            "sha256": sha256(data).hexdigest(),
+            "version": 2 if fault == "version" else 1,
+        }
+    )
+
+    def process(body: bytes) -> Reply:
+        _, route, _ = peer.requests[-1]
+        if route.endswith(f"/profiles/{JOB.profile.id}"):
+            return (
+                _api_error(403, "forbidden")
+                if fault == "forbidden"
+                else _api_error(404, "not_found")
+            )
+        if route.endswith(f"/profiles/{replacement.id}"):
+            return _profile(data + b"x" if fault == "digest" else data)
+        assert route.endswith("/heartbeats")
+        ack = (
+            ACK
+            if fault == "continue"
+            else ACK.model_copy(update={"action": "RELOAD_PROFILE", "profile": replacement})
+        )
+        return Reply(200, ack.model_dump_json().encode())
+
+    peer.handle = process
+    with closing(sqlite3.connect(":memory:")) as db:
+        controller = Controller(db, CREDENTIALS, peer.transport)
+        with pytest.raises(ClaimError):
+            controller.once()
+        assert controller.auth == controller.client.credentials == CREDENTIALS
+        assert not any(p.endswith("/claims") for _, p, _ in peer.requests)
+        assert (
+            len(peer.requests) == {"forbidden": 1, "continue": 2, "digest": 3, "version": 3}[fault]
+        )
+
+
+def test_failed_profile_rotation_preserves_registration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from crat_runner import service
+
+    directory = tmp_path / "state"
+    directory.mkdir(mode=0o700)
+    original = service.Identity(origin="https://example.org", credentials=CREDENTIALS)
+    path = directory / "identity.json"
+    path.write_bytes(original.model_dump_json().encode())
+
+    def fail_replace(source: Path, target: Path) -> None:
+        assert source.parent == directory and target == path
+        assert service.Identity.model_validate_json(source.read_bytes()) != original
+        raise OSError("Simulated replacement failure")
+
+    monkeypatch.setattr(service.os, "replace", fail_replace)
+    updated = CREDENTIALS.model_copy(update={"profile": JOB.scenario})
+    with pytest.raises(OSError, match="replacement failure"):
+        service.replace_identity(
+            directory, service.Identity(origin=original.origin, credentials=updated)
+        )
+    assert list(directory.iterdir()) == [path]
+    assert service.Identity.model_validate_json(path.read_bytes()) == original
