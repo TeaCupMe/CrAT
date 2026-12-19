@@ -241,3 +241,62 @@ def test_cli(capsys: pytest.CaptureFixture[str]) -> None:
     assert json.loads(capsys.readouterr().out)["requirements"][0]["interface"] == "USART1"
     assert main([str(EXAMPLES / "invalid/missing-unit.yaml")]) == 1
     assert "missing-unit.yaml:6:19" in capsys.readouterr().err
+
+
+def test_repeated_test_preserves_active_handles_between_iterations() -> None:
+    setup = [{"gpio.capture.start": {"pins": ["PA5"], "handle": "cap"}}]
+    steps = [{"gpio.capture.stop": {"handle": "cap", "save_as": "trace"}}]
+    single = {"id": "capture", "name": "Test", "setup": setup, "steps": steps}
+    parse_scenario(document(tests=[single]))
+    with pytest.raises(ScenarioError, match="iteration_handles"):
+        parse_scenario(document(tests=[single | {"iterations": 2}]))
+
+
+def test_pending_capture_conflicts_with_wait_and_uart_flush_with_receive() -> None:
+    with pytest.raises(ScenarioError, match="resource_conflict"):
+        parse_scenario(
+            document(
+                {"gpio.capture.start": {"pins": ["PA5"], "handle": "cap"}},
+                {
+                    "wait_event": {
+                        "pin": "PA5",
+                        "edge": "both",
+                        "timeout": "1ms",
+                        "save_as": "event",
+                    }
+                },
+                {"gpio.capture.stop": {"handle": "cap", "save_as": "trace"}},
+            )
+        )
+    packet = (EXAMPLES / "proposals/uart_packet.yaml").read_text("utf8")
+    with pytest.raises(ScenarioError, match="resource_conflict"):
+        parse_scenario(
+            packet.replace(
+                "      - uart.send:", "      - uart.flush: {interface: USART1}\n      - uart.send:"
+            )
+        )
+
+
+@pytest.mark.parametrize("value", [{"hex": 41}, {"hex": "f"}, {"hex": "12 34", "extra": True}])
+def test_invalid_byte_parameter_fails_before_send(value: dict[str, Any]) -> None:
+    with pytest.raises(ScenarioError, match="invalid_hex"):
+        parse_scenario(
+            document(
+                {"uart.send": {"interface": "USART1", "data": "${scenario.packet}"}},
+                interfaces={
+                    "USART1": {"baudrate": 115200, "data_bits": 8, "parity": "none", "stop_bits": 1}
+                },
+                variables={"packet": value},
+            )
+        )
+
+
+def test_empty_uart_parameter_is_rejected_at_use() -> None:
+    text = (EXAMPLES / "proposals/uart_packet.yaml").read_text("utf8")
+    text += '\nvariables: {empty: ""}'
+    for token, replacement in [
+        ("length: 4", 'until: "${scenario.empty}"'),
+        ('"READ\\r\\n"', '"${scenario.empty}"'),
+    ]:
+        with pytest.raises(ScenarioError, match="empty_uart"):
+            parse_scenario(text.replace(token, replacement))

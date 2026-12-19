@@ -139,6 +139,7 @@ class RunProtocol:
         assignment: api.Assignment,
         *,
         timing: api.RunnerTiming | None = None,
+        protocol_version: str = "1.0",
         block_size: int = 4 * 1024 * 1024,
     ):
         if assignment.request_id != claim.request_id or block_size <= 0:
@@ -146,6 +147,7 @@ class RunProtocol:
         self.runner_id = runner_id
         self.claim = claim
         self.assignment = assignment
+        self.protocol_version = protocol_version
         self.timing = timing or api.RunnerTiming()
         self.block_size = block_size
         self.expiry = assignment.lease.expires_at

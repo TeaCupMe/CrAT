@@ -103,6 +103,21 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
 
+  virtual-runner:
+    image: crat-home-api:local
+    profiles: [virtual]
+    networks: [exchange]
+    read_only: true
+    tmpfs: ["/tmp:mode=1777,nosuid,nodev,noexec,size=128m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - runner-state:/var/lib/crat/runner
+      - ./.exchange/exchange.pem:/etc/crat-exchange.pem:ro
+    command: ["crat-runner", "serve-virtual", "--state", "/var/lib/crat/runner", "--ca-file", "/etc/crat-exchange.pem"]
+    depends_on:
+      crat-exchange: { condition: service_started }
+
   demo-worker:
     <<: *api
     profiles: [demo]
@@ -176,6 +191,7 @@ networks:
   lms: {}
   exchange: {internal: true}
 volumes:
+  runner-state: {}
   exchange-key: {}
   crat-artifacts: {}
   crat-db: {}

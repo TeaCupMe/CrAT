@@ -11,7 +11,13 @@ import pytest
 
 from crat_contracts import api
 from crat_contracts.attempts import GradeScale
-from crat_contracts.bundle import Bundle, JournalIndex, journal_id
+from crat_contracts.bundle import (
+    Bundle,
+    JournalIndex,
+    JournalIndexV11,
+    journal_id,
+    requires_phase_journal,
+)
 from crat_contracts.hardware import HardwareProfile
 from crat_contracts.measurements import ResultManifest
 from crat_contracts.transfer import missing_blocks
@@ -20,7 +26,7 @@ from crat_runner.bundle import pack_report
 from crat_runner.execution import execute
 from crat_runner.report import RunReport
 from crat_runner.simulation import Firmware, Simulation
-from crat_scenario import load_scenario, parse_scenario
+from crat_scenario import ParsedScenario, load_scenario, parse_scenario
 from crat_scenario.check_hardware import parse_document
 from crat_server.analysis import analyze
 from crat_server.analysis.bundle import analyze_bundle, restore_report
@@ -308,3 +314,361 @@ def test_uart_configure_bundle_keeps_original_measurements() -> None:
     restored = restore_report(bundle, assignment, receipt, lab, PROFILE)
     assert restored == json.loads(json.dumps(report.to_dict()))
     assert len(analyze_bundle(bundle, assignment, receipt, lab, PROFILE).metrics) == 28
+
+
+def signal_case(
+    name: str, platform: str = "stm32f103c8t6", *, lost: bool = False
+) -> tuple[api.Assignment, ParsedScenario, bytes, RunReport]:
+    source = (ROOT / "proposals" / f"{name}.yaml").read_text("utf8")
+    lab = parse_scenario(source.replace("stm32f103c8t6", platform))
+    profile = (
+        (ROOT.parent / "apps/runner/tests/signals.yaml")
+        .read_bytes()
+        .replace(b"stm32f103c8t6", platform.encode())
+    )
+    model = Simulation(
+        firmware=Firmware.SIGNALS, lost_edges=frozenset({1}) if lost else frozenset()
+    )
+    bench = VirtualBench(
+        parse_document(profile.decode(), HardwareProfile),
+        lab.requirements,
+        model,
+        virtual_timing=True,
+    )
+    report = execute(lab, bench, bytes.fromhex(EXAMPLE["firmware_hex"]), sha256=JOB.firmware.sha256)
+    job = JOB.model_copy(
+        update={
+            "profile": JOB.profile.model_copy(
+                update={"id": uuid4(), "sha256": sha256(profile).hexdigest()}
+            ),
+            "scenario": JOB.scenario.model_copy(
+                update={"id": uuid4(), "sha256": report.scenario_sha256}
+            ),
+        }
+    )
+    return job, lab, profile, report
+
+
+@pytest.mark.parametrize("platform", ["stm32f103c8t6", "stm32f411ceu6"])
+@pytest.mark.parametrize("name", ["input_response", "paired_outputs", "pwm_output", "uart_packet"])
+def test_signal_bundle_round_trip(name: str, platform: str) -> None:
+    job, lab, profile, report = signal_case(name, platform)
+    before = analyze(lab, report.to_dict())
+    assert before.status == "ok" and before.metrics[0].status == "ok"
+    packed = pack_report(report, job)
+    bundle, receipt = transfer(packed, job)
+    assert bundle == packed
+    timing = name != "uart_packet"
+    if timing:
+        with pytest.raises(ValueError):
+            restore_report(bundle, job, receipt, lab, profile)
+    restored = restore_report(bundle, job, receipt, lab, profile, virtual_timing=timing)
+    assert restored == json.loads(json.dumps(report.to_dict()))
+    assert analyze_bundle(bundle, job, receipt, lab, profile, virtual_timing=timing) == before
+
+
+def test_sample_loss_survives_bundle_round_trip() -> None:
+    job, lab, profile, report = signal_case("input_response", lost=True)
+    packed, receipt = transfer(pack_report(report, job), job)
+    restored = restore_report(packed, job, receipt, lab, profile, virtual_timing=True)
+    assert restored == json.loads(json.dumps(report.to_dict()))
+    assert analyze(lab, restored).status == "technical_error"
+
+
+@pytest.mark.parametrize(
+    ("fault", "reason"),
+    [
+        ("unrouted", "metadata"),
+        ("permuted", "metadata"),
+        ("foreign_channel", "metadata"),
+        ("instrument", "routes"),
+        ("rate", "metadata"),
+        ("count", "invalid_samples"),
+        ("oversize", "limit"),
+        ("unused_bits", "unused sample bits"),
+        ("kind", "format"),
+        ("fake_hardware", "virtual bench"),
+        ("wrong_clock", "clock"),
+        ("loss_location", "metadata"),
+        ("stop", "metadata"),
+        ("start", "sample start"),
+        ("skipped_capture", "sample start"),
+        ("quality", "metadata"),
+    ],
+)
+def test_rehashed_invalid_samples(fault: str, reason: str) -> None:
+    job, lab, profile, report = signal_case("paired_outputs")
+    bundle = pack_report(report, job)
+    manifest = json.loads(bundle.manifest)
+    index = json.loads(bundle.objects[KEY])
+    record = manifest["measurements"][0]
+    key = UUID(record["object_id"])
+    if fault == "unrouted":
+        record["channels"][1] = "PA7"
+    elif fault == "permuted":
+        record["channels"].reverse()
+    elif fault == "foreign_channel":
+        record["source"]["channel"] = "BCM17"
+    elif fault == "instrument":
+        record["source"]["instrument"] = "probe"
+    elif fault == "rate":
+        record["sample_rate_hz"] -= 1
+    elif fault == "count":
+        record["sample_count"] -= 1
+    elif fault == "oversize":
+        record["sample_count"] = 1_000_001
+    elif fault == "unused_bits":
+        bundle.objects[key] = bundle.objects[key][:-1] + b"\x04"
+    elif fault == "kind":
+        bundle.objects[key] = bundle.objects[key][:5] + b"\x01" + bundle.objects[key][6:]
+    elif fault == "fake_hardware":
+        index["devices"][0]["virtual"] = False
+    elif fault == "wrong_clock":
+        record["clock_id"] = "fake.clock"
+    elif fault == "loss_location":
+        index["steps"][-1]["reading"].update(first_loss_ns=0, last_loss_ns=1)
+    elif fault == "stop":
+        record["end_ns"] -= 1
+    elif fault == "start":
+        record["start_ns"] += 1
+    elif fault == "skipped_capture":
+        index["steps"][0]["status"] = "skipped"
+    elif fault == "quality":
+        record["quality"]["complete"] = False
+    bundle.objects[KEY] = json.dumps(index).encode()
+    for obj in manifest["objects"]:
+        raw = bundle.objects[UUID(obj["object_id"])]
+        obj.update(size_bytes=len(raw), sha256=sha256(raw).hexdigest())
+    altered = Bundle(json.dumps(manifest).encode(), bundle.objects)
+    accepted, receipt = transfer(altered, job)
+    with pytest.raises(ValueError, match=reason):
+        analyze_bundle(accepted, job, receipt, lab, profile, virtual_timing=True)
+
+
+def timed_send(deadline: int = 86_805) -> tuple[api.Assignment, ParsedScenario, RunReport]:
+    source = """
+schema_version: "1.0"
+kind: scenario
+metadata: {id: send, name: TX}
+target: {platform: stm32f103c8t6}
+limits: {timeout: 3s, max_operations: 10}
+interfaces:
+  USART1: {baudrate: 115200, data_bits: 8, parity: none, stop_bits: 1}
+variables: {deadline: DURATION}
+tests:
+  - id: tx
+    name: TX
+    steps:
+      - uart.receive.start: {interface: USART1, length: 4, handle: rx}
+      - uart.send: {interface: USART1, data: "ON", timeout: "${scenario.deadline}"}
+        id: command
+        on_timeout: skip_iteration
+      - uart.receive.wait: {handle: rx, deadline: {after: command.end, offset: 5ms}, save_as: reply}
+metrics:
+  - id: reply_ok
+    source: {test: tx, measurement: reply}
+    function: bytes_equal
+    args: {expected: {hex: "4F 4B 0D 0A"}}
+""".replace("DURATION", f"{deadline}ns")
+    lab = parse_scenario(source)
+    bench = VirtualBench(parse_document(PROFILE.decode(), HardwareProfile), lab.requirements)
+    report = execute(lab, bench, bytes.fromhex(EXAMPLE["firmware_hex"]), sha256=JOB.firmware.sha256)
+    job = JOB.model_copy(
+        update={"scenario": JOB.scenario.model_copy(update={"sha256": report.scenario_sha256})}
+    )
+    return job, lab, report
+
+
+@pytest.mark.parametrize(
+    ("deadline", "prefix"), [(1, ""), (86_805, ""), (86_806, "4f"), (173_612, "4f4e")]
+)
+def test_uart_send_timeout_is_never_a_student_grade(deadline: int, prefix: str) -> None:
+    job, lab, report = timed_send(deadline)
+    bundle, receipt = transfer(pack_report(report, job), job)
+    item = json.loads(bundle.manifest)["measurements"][0]
+    if not prefix:
+        assert item["kind"] == "event" and item["name"] == "uart.send.timeout.empty"
+        assert set(bundle.objects) == {KEY}
+    else:
+        assert item["kind"] == "uart_stream" and len(bundle.objects) >= 2
+    restored = restore_report(bundle, job, receipt, lab, PROFILE)
+    assert restored == json.loads(json.dumps(report.to_dict()))
+    assert restored["steps"][1]["reading"]["data_hex"] == prefix
+    if prefix != "4f4e":
+        outcome = analyze_bundle(bundle, job, receipt, lab, PROFILE)
+        assert outcome.status == "technical_error" and outcome.error == "incomplete_uart_send"
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["name", "route", "completed", "time", "duration", "operation", "loss", "extra_payload"],
+)
+def test_empty_uart_event_rejects_wrong_context(fault: str) -> None:
+    job, lab, report = timed_send()
+    bundle = pack_report(report, job)
+    manifest = json.loads(bundle.manifest)
+    record = manifest["measurements"][0]
+    index = json.loads(bundle.objects[KEY])
+    step = index["steps"][1]
+    if fault == "name":
+        record["name"] = "other"
+    elif fault == "route":
+        record["source"]["channel"] = "USART2"
+    elif fault == "completed":
+        step["status"] = "completed"
+    elif fault == "time":
+        record["end_ns"] += 1
+    elif fault == "duration":
+        step["end_ns"] += 1
+        index["end_ns"] += 1
+    elif fault == "operation":
+        step["operation"] = "uart.flush"
+    elif fault == "loss":
+        record["quality"]["complete"] = False
+    elif fault == "extra_payload":
+        key = uuid4()
+        manifest["objects"].append({"object_id": str(key)})
+        bundle.objects[key] = bytes.fromhex("43524154 01 01 01000000 4F")
+    bundle.objects[KEY] = json.dumps(index).encode()
+    for obj in manifest["objects"]:
+        raw = bundle.objects[UUID(obj["object_id"])]
+        obj.update(size_bytes=len(raw), sha256=sha256(raw).hexdigest())
+    altered, receipt = transfer(Bundle(json.dumps(manifest).encode(), bundle.objects), job)
+    with pytest.raises(ValueError, match="empty UART|recording source|Unreferenced data"):
+        restore_report(altered, job, receipt, lab, PROFILE)
+
+
+def phase_case(*, skip: bool = False) -> tuple[ParsedScenario, api.Assignment, RunReport]:
+    text = LAB.source.text.replace(
+        "sequences:\n",
+        """
+setup:
+  - repeat:
+      count: 2
+      steps:
+        - if:
+            condition: {left: 1, operator: eq, right: 1}
+            then:
+              - call: {sequence: drain}
+                id: boot_drain
+    id: start
+teardown: [{uart.flush: {interface: USART1}}]
+sequences:
+  drain:
+    steps: [{uart.flush: {interface: USART1}}]
+""",
+    )
+    extra = ", {skip_test: {reason: no_iteration}}" if skip else ""
+    text = text.replace(
+        "  - id: initialization",
+        "  - id: initialization\n"
+        "    setup: [{gpio.read: {pin: PA5, save_as: initial}}" + extra + "]\n"
+        "    teardown: [{gpio.read: {pin: PA5, save_as: final}}]",
+    )
+    lab = parse_scenario(text)
+    scenario = JOB.scenario.model_copy(update={"sha256": sha256(text.encode()).hexdigest()})
+    job = JOB.model_copy(update={"scenario": scenario})
+    bench = VirtualBench(parse_document(PROFILE.decode(), HardwareProfile), lab.requirements)
+    report = execute(lab, bench, bytes.fromhex(EXAMPLE["firmware_hex"]), sha256=job.firmware.sha256)
+    assert report.status == "completed"
+    return lab, job, report
+
+
+@pytest.mark.parametrize("skip", [False, True])
+def test_phase_journal_roundtrip(skip: bool) -> None:
+    lab, job, report = phase_case(skip=skip)
+    assert requires_phase_journal(lab.model)
+    with pytest.raises(ValueError):
+        pack_report(report, job)
+    bundle, receipt = transfer(pack_report(report, job, phase_journal=True), job)
+    key = journal_id(job.run.id, phase_journal=True)
+    assert KEY not in bundle.objects
+    index = JournalIndexV11.model_validate_json(bundle.objects[key])
+    with pytest.raises(ValueError):
+        JournalIndex.model_validate_json(bundle.objects[key])
+    manifest = ResultManifest.model_validate_json(bundle.manifest)
+    phases = [m.root for m in manifest.measurements if m.root.measurement.startswith("@phase/")]
+    assert [p.test for p in phases] == [
+        "@scenario",
+        "@scenario",
+        "initialization",
+        "initialization",
+        "@scenario",
+    ]
+    assert all(p.iteration == 1 for p in phases)
+    assert next(s for s in index.steps if s.phase == "test.teardown").iteration == int(not skip)
+    with pytest.raises(ValueError, match="journal version"):
+        restore_report(bundle, job, receipt, lab, PROFILE)
+    assert restore_report(bundle, job, receipt, lab, PROFILE, protocol_version="1.1") == json.loads(
+        json.dumps(report.to_dict())
+    )
+    if not skip:
+        before = analyze(lab, report.to_dict())
+        after = analyze_bundle(bundle, job, receipt, lab, PROFILE, protocol_version="1.1")
+        assert after == before and len(after.metrics) == 28
+        assert (
+            evaluate(after, RUBRIC, scale=SCALE).grade
+            == evaluate(before, RUBRIC, scale=SCALE).grade
+        )
+
+
+def test_phase_negotiation_is_static_and_includes_nested_inactive_branches() -> None:
+    assert not requires_phase_journal(LAB.model)
+    ordinary = execute_lab(Simulation())
+    bundle, receipt = transfer(pack_report(ordinary, JOB))
+    assert restore_report(bundle, JOB, receipt, LAB, PROFILE, protocol_version="1.1") == json.loads(
+        json.dumps(ordinary.to_dict())
+    )
+    hidden = LAB.source.text.replace(
+        "sequences:\n",
+        """
+teardown:
+  - repeat:
+      count: 2
+      steps:
+        - if:
+            condition: {left: 1, operator: eq, right: 1}
+            then: [{log: {message: done}}]
+            else: [{call: {sequence: drain}, id: cleanup}]
+sequences:
+  drain:
+    steps: [{uart.flush: {interface: USART1}}]
+""",
+    )
+    lab = parse_scenario(hidden)
+    assert requires_phase_journal(lab.model)
+    scenario = JOB.scenario.model_copy(update={"sha256": sha256(hidden.encode()).hexdigest()})
+    job = JOB.model_copy(update={"scenario": scenario})
+    bench = VirtualBench(parse_document(PROFILE.decode(), HardwareProfile), lab.requirements)
+    report = execute(lab, bench, bytes.fromhex(EXAMPLE["firmware_hex"]), sha256=job.firmware.sha256)
+    legacy, receipt = transfer(pack_report(report, job), job)
+    assert restore_report(legacy, job, receipt, lab, PROFILE)
+    with pytest.raises(ValueError, match="journal version"):
+        restore_report(legacy, job, receipt, lab, PROFILE, protocol_version="1.1")
+
+
+@pytest.mark.parametrize("fault", ["two_keys", "misaddress", "iteration", "phase", "schema"])
+def test_phase_journal_rejects_forged_locations_and_version(fault: str) -> None:
+    lab, job, report = phase_case()
+    bundle = pack_report(report, job, phase_journal=True)
+    key = journal_id(job.run.id, phase_journal=True)
+    index = json.loads(bundle.objects[key])
+    manifest = json.loads(bundle.manifest)
+    if fault == "two_keys":
+        bundle.objects[KEY] = bundle.objects[key]
+        manifest["objects"].append({"object_id": str(KEY)})
+    elif fault == "misaddress":
+        manifest["measurements"][0]["test"] = "initialization"
+    elif fault == "iteration":
+        index["steps"][0]["iteration"] = 1
+    elif fault == "phase":
+        index["steps"][0]["phase"] = "steps"
+    else:
+        index["schema_version"] = "1.0"
+    bundle.objects[key] = json.dumps(index).encode()
+    for obj in manifest["objects"]:
+        raw = bundle.objects[UUID(obj["object_id"])]
+        obj.update(size_bytes=len(raw), sha256=sha256(raw).hexdigest())
+    altered, receipt = transfer(Bundle(json.dumps(manifest).encode(), bundle.objects), job)
+    with pytest.raises(ValueError):
+        restore_report(altered, job, receipt, lab, PROFILE, protocol_version="1.1")

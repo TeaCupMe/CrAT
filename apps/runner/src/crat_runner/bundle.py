@@ -9,18 +9,20 @@ from crat_contracts.api import Assignment
 from crat_contracts.attempts import VersionRef
 from crat_contracts.bundle import (
     Bundle,
+    IndexedStep,
+    Journal,
     JournalIndex,
-    JournalStep,
+    JournalIndexV11,
     RecordRef,
     journal_id,
-    record_name,
+    record_address,
     report_digest,
     uart_mode,
 )
 from crat_contracts.common import Artifact
-from crat_contracts.measurements import Measurement, ResultManifest
+from crat_contracts.measurements import Event, Measurement, ResultManifest
 
-from .instruments import Level, Reception, Trace, Transmission
+from .instruments import Level, Reception, Samples, Trace, Transmission
 from .report import Reading, RunReport
 
 
@@ -41,8 +43,8 @@ def _reference(index: int, item: Reading) -> RecordRef:
 
 
 def _measurement(
-    index: JournalIndex,
-    step: JournalStep,
+    index: Journal,
+    step: IndexedStep,
     position: int,
     late: bool,
     item: Reading,
@@ -50,23 +52,38 @@ def _measurement(
 ) -> Measurement:
     if not step.endpoint:
         raise ValueError("Missing endpoint")
+    test, iteration, measurement = record_address(step, position, late)
     data: dict[str, Any] = dict(
         schema_version="1.0",
         run_id=index.run_id,
-        test=step.test,
-        iteration=step.iteration,
-        measurement=record_name(step, position, late),
+        test=test,
+        iteration=iteration,
+        measurement=measurement,
         source=item.source,
         clock_id=item.clock_id,
         start_ns=item.start_ns,
         end_ns=item.end_ns,
         quality=item.quality,
     )
+    if isinstance(item, Transmission) and not item.data:
+        event = Event.model_validate({**data, "kind": "event", "name": codec.EMPTY_TX})
+        codec.check_empty_tx(index, step, event)
+        return Measurement(root=event)
     if isinstance(item, Level):
         return Measurement.model_validate({**data, "kind": "scalar", "value": item.value})
     key = uuid5(index.run_id, f"crat/steps/{position}/{'late' if late else 'reading'}")
     data["object_id"] = key
-    if isinstance(item, Trace):
+    if isinstance(item, Samples):
+        if not item.sample_count or len(item.data) != item.sample_count:
+            raise ValueError("Wrong sample count")
+        data.update(
+            kind="digital_samples",
+            channels=item.channels,
+            sample_rate_hz=item.sample_rate_hz,
+            sample_count=item.sample_count,
+        )
+        objects[key] = codec.encode_samples(item.data, len(item.channels))
+    elif isinstance(item, Trace):
         data.update(kind="digital_edges", channels=[step.endpoint], initial_levels=[item.initial])
         objects[key] = codec.encode_edges(tuple((e.at_ns, e.level) for e in item.edges))
     else:
@@ -86,17 +103,21 @@ def _measurement(
     return Measurement.model_validate(data)
 
 
-def pack_report(report: RunReport, assignment: Assignment) -> Bundle:
+def pack_report(
+    report: RunReport, assignment: Assignment, *, phase_journal: bool = False
+) -> Bundle:
     """Produce the exact manifest bytes to persist and reuse on every retry."""
     if (
         report.scenario_sha256 != assignment.scenario.sha256
         or report.image_sha256 != assignment.firmware.sha256
     ):
         raise ValueError("Report does not match assigned scenario or firmware")
-    return pack_journal(report, assignment.run.id, assignment.profile)
+    return pack_journal(report, assignment.run.id, assignment.profile, phase_journal=phase_journal)
 
 
-def pack_journal(report: RunReport, run_id: UUID, profile: VersionRef) -> Bundle:
+def pack_journal(
+    report: RunReport, run_id: UUID, profile: VersionRef, *, phase_journal: bool = False
+) -> Bundle:
     """Encode validated local inputs without needing the server assignment or lease."""
     data = report.to_dict()
     digest = report_digest(data)
@@ -106,10 +127,21 @@ def pack_journal(report: RunReport, run_id: UUID, profile: VersionRef) -> Bundle
             if item is not None:
                 data["steps"][pos][field] = _reference(len(readings), item)
                 readings.append((pos, field == "late", item))
-    index = JournalIndex.model_validate(
-        dict(data, schema_version="1.0", kind="journal_index", run_id=run_id, report_sha256=digest)
+    model = JournalIndexV11 if phase_journal else JournalIndex
+    index = model.model_validate(
+        dict(
+            data,
+            schema_version="1.1" if phase_journal else "1.0",
+            kind="journal_index",
+            run_id=run_id,
+            report_sha256=digest,
+        )
     )
-    objects = {journal_id(run_id): index.model_dump_json(exclude_unset=True).encode()}
+    objects = {
+        journal_id(run_id, phase_journal=phase_journal): index.model_dump_json(
+            exclude_unset=True
+        ).encode()
+    }
     measurements = tuple(
         _measurement(index, index.steps[pos], pos, late, item, objects)
         for pos, late, item in readings

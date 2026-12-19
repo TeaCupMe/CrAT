@@ -428,3 +428,16 @@ def test_unknown_image_never_gets_virtual_flash_approval() -> None:
     result = asyncio.run(run.run(approved, lambda: True))
     assert result.status == "failed" and result.bundle is None
     assert [m.event.kind for m in result.events] == ["failed"]
+
+
+def test_phase_runner_requires_negotiation_before_start() -> None:
+    source = FILES.scenario + b"\nsetup: [{uart.flush: {interface: USART1}}]\n"
+    files = replace(FILES, scenario=source)
+    scenario = ASSIGNMENT.scenario.model_copy(update={"sha256": sha256(source).hexdigest()})
+    job = ASSIGNMENT.model_copy(update={"scenario": scenario})
+    with pytest.raises(ValueError, match="Incompatible runner protocol"):
+        files.prepare(job, LIMIT, protocol_version="1.0")
+    assert files.prepare(job, LIMIT, protocol_version="1.1").scenario == scenario
+    assert FILES.prepare(ASSIGNMENT, LIMIT) == FILES.prepare(
+        ASSIGNMENT, LIMIT, protocol_version="1.1"
+    )

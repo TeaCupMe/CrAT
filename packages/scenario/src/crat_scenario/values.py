@@ -67,6 +67,11 @@ def resolve(source: Source, path: Address, raw: Any, names: Names, expected: str
                 result = names[key]
             elif names[key].kind in {"bytes", "compound", "trace"}:
                 source.fail(path, "type", f"Нельзя подставить {key} в строку")
+    if result.kind == "bytes" and result.literal is not None:
+        try:
+            dsl.HexData.model_validate(result.literal)
+        except ValueError:
+            source.fail(path, "invalid_hex", "Укажите последовательность байтов в hex")
     if (
         expected
         and result.kind != expected

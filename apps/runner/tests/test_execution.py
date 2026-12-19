@@ -263,10 +263,7 @@ def test_changed_yaml_drives_execution(lab: ParsedScenario, profile: HardwarePro
     assert isinstance(sample, Level) and sample.value and sample.end_ns == tx.end_ns + 77 * MS
 
 
-def test_unsupported_step_rejected_before_flash(
-    lab: ParsedScenario, profile: HardwareProfile
-) -> None:
-    # The unsupported operation must be caught even in a branch never taken.
+def test_skipped_send_with_timeout(lab: ParsedScenario, profile: HardwareProfile) -> None:
     parsed = parse_scenario(
         lab.source.text.replace(
             "tests:\n",
@@ -284,9 +281,8 @@ tests:
         )
     )
     bench = VirtualBench(profile, parsed.requirements)
-    with pytest.raises(ValueError, match="Тайм-аут отправки"):
-        execute(parsed, bench, IMAGE, sha256=SHA)
-    assert not bench.dut.programmed
+    report = execute(parsed, bench, IMAGE, sha256=SHA)
+    assert report.status == "completed" and report.transmissions == 14
 
 
 def test_cli_json(capsys: pytest.CaptureFixture[str]) -> None:
@@ -560,3 +556,44 @@ def test_f411_cli_identifies_target_and_rejects_f103_profile(
         assert main(["run-virtual", path, "--profile", incompatible]) == 2
         captured = capsys.readouterr()
         assert not captured.out and "platform_mismatch" in captured.err
+
+
+@pytest.mark.parametrize("policy", ["continue", "skip_iteration", "skip_test", "abort_scenario"])
+def test_tx_deadlines_and_partial_output(profile: HardwareProfile, policy: str) -> None:
+    text = """
+schema_version: "1.0"
+kind: scenario
+metadata: {id: example, name: Deadline}
+target: {platform: stm32f103c8t6}
+limits: {timeout: 3s, max_operations: 10}
+defaults: {startup_delay: 1s}
+interfaces:
+  USART1: {baudrate: 115200, data_bits: 8, parity: none, stop_bits: 1}
+variables: {limit: 173612ns}
+tests:
+  - id: run
+    name: TX
+    steps:
+      - uart.send: {interface: USART1, data: "ON", timeout: "${scenario.limit}"}
+        on_timeout: POLICY
+        id: tx
+      - log: {message: reached}
+    after_each:
+      - log: {message: cleanup}
+""".replace("POLICY", policy)
+    for delay, expected in ((173612, b"ON"), (173611, b"O"), (1, b"")):
+        scenario = parse_scenario(text.replace("173612ns", f"{delay}ns"))
+        bench = VirtualBench(profile, scenario.requirements)
+        result = execute(scenario, bench, IMAGE, sha256=SHA)
+        send, following, cleanup = result.steps
+        assert send.status == ("completed" if expected == b"ON" else "timeout")
+        assert isinstance(send.reading, Transmission) and send.reading.data == expected
+        assert send.end_ns - send.start_ns == delay
+        assert (following.status == "completed") == (expected == b"ON" or policy == "continue")
+        assert cleanup.detail == "cleanup"
+    scenario = parse_scenario(text.replace("173612ns", "1ns"))
+    failed = VirtualBench(
+        profile, scenario.requirements, Simulation(failure=Failure("serial", "send_timeout"))
+    )
+    result = execute(scenario, failed, IMAGE, sha256=SHA)
+    assert result.status == "technical_error" and result.steps[0].status == "failed"

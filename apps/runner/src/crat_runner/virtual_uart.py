@@ -9,7 +9,7 @@ from typing import Literal
 from crat_contracts.hardware import UartMode
 from crat_contracts.measurements import Quality
 
-from .instruments import DriverError, Reception, Transmission
+from .instruments import DriverError, Reception, SendDeadline, Transmission
 from .simulation import VirtualDut
 from .virtual import VirtualInstrument
 
@@ -174,9 +174,12 @@ class VirtualUart(VirtualInstrument):
 
         start = self.clock.now_ns
         end = start + duration(len(data))
-        if deadline_ns is not None and end > deadline_ns:
-            self.clock.wait_until(deadline_ns)
-            raise TimeoutError("Исчерпан лимит времени при передаче UART")
+        truncated = deadline_ns is not None and end > deadline_ns
+        if truncated and deadline_ns is not None:
+            remaining = max(0, deadline_ns - start)
+            count = remaining * mode.baudrate // (halves * 500_000_000)
+            data = data[:count]
+            end = start + duration(count)
         self.clock.wait_until(end)
         self.check_operation("send_result")
         reply = self.dut.accept(self.interface, data)
@@ -191,7 +194,7 @@ class VirtualUart(VirtualInstrument):
             for i, byte in enumerate(reply, 1):
                 self._last_rx_ns = origin + duration(i)
                 self.clock.schedule(self._last_rx_ns, partial(self._arrive, byte))
-        return Transmission(
+        result = Transmission(
             source=self.source(self.interface),
             clock_id=self.clock.clock_id,
             start_ns=start,
@@ -199,6 +202,12 @@ class VirtualUart(VirtualInstrument):
             data=data,
             quality=Quality(complete=True, timing_uncertainty_ns=0),
         )
+
+        if truncated and deadline_ns is not None:
+            self.clock.wait_until(deadline_ns)
+            self.check_operation("send_timeout")
+            raise SendDeadline(result)
+        return result
 
     def cancel(self) -> None:
         self.reader = None

@@ -11,7 +11,7 @@ from crat_contracts.hardware import Platform
 from crat_contracts.measurements import MeasurementSource, Quality
 
 from .instruments import DeviceInfo, DriverError, Edge, Level, Trace
-from .simulation import VirtualDut
+from .simulation import Firmware, VirtualDut
 
 
 class VirtualInstrument:
@@ -196,6 +196,7 @@ class VirtualGpio(VirtualInstrument):
         self._observe = observe
         self._drive = drive
         self._driven: set[str] = set()
+        self._epochs: Counter[str] = Counter()
         self.active: dict[str, EdgeCapture] = {}
         self._event_count = 0
         dut.listeners.append(self._on_change)
@@ -224,15 +225,28 @@ class VirtualGpio(VirtualInstrument):
             quality=Quality(complete=True, timing_uncertainty_ns=0),
         )
 
-    def write(self, channel: str, value: bool) -> None:
+    def write(self, channel: str, value: bool, *, timed: bool = False) -> None:
         self.check_operation("write")
         pin = self._pin(channel, "digital_output")
         self._driven.add(pin)
-        self.dut.drive(pin, value)
+        if not timed and self.dut.model.firmware == Firmware.SIGNALS and pin == "PA0":
+            # Model the write taking effect on the wire after the call has returned.
+            epoch = self._epochs[pin]
+
+            def delayed_write() -> None:
+                if self._epochs[pin] == epoch:
+                    self.dut.drive(pin, value)
+
+            self.clock.schedule(self.clock.now_ns + 200_000, delayed_write, external=True)
+        else:
+            # A generator supersedes pending software writes on the same wire.
+            self._epochs[pin] += 1
+            self.dut.drive(pin, value)
 
     def release(self, channel: str) -> None:
         self.check_operation("release")
         pin = self._pin(channel, "digital_output")
+        self._epochs[pin] += 1
         self.dut.drive(pin, None)
         self._driven.discard(pin)
 
@@ -268,8 +282,16 @@ class VirtualGpio(VirtualInstrument):
     def cancel(self) -> None:
         self.active.clear()
 
-    def safe_state(self) -> None:
-        super().safe_state()
+    def _release_all(self) -> None:
         for pin in self._driven:
+            self._epochs[pin] += 1
             self.dut.drive(pin, None)
         self._driven.clear()
+
+    def disconnect(self) -> None:
+        super().disconnect()
+        self._release_all()
+
+    def safe_state(self) -> None:
+        super().safe_state()
+        self._release_all()

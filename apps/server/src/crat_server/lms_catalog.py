@@ -11,7 +11,9 @@ from sqlalchemy import Connection, text
 
 from crat_contracts import moodle as m
 from crat_contracts.attempts import VersionRef
+from crat_contracts.bundle import requires_phase_journal
 from crat_contracts.hardware import HardwareRequirements
+from crat_contracts.scenario import Scenario
 
 from .attempts import record_binding, record_firmware_access
 from .content import Content
@@ -144,11 +146,12 @@ def catalog(db: Connection, instance: UUID, access: m.CourseAccess) -> m.CheckCa
         db.execute(
             text("""
         SELECT c.lab_id,l.name AS laboratory,c.name,p.item_id,p.id,p.version_number,p.sha256,
-               r.document_jsonb AS requirements
+               r.document_jsonb AS requirements, s.document_jsonb AS scenario
         FROM lms_checks c JOIN laboratories l ON l.id=c.lab_id
         JOIN lab_members m ON m.lab_id=c.lab_id
         JOIN published_versions p ON p.id=c.check_version_id
         JOIN published_versions r ON r.id=p.requirements_version_id
+        JOIN published_versions s ON s.id=p.scenario_version_id
         WHERE m.staff_id=:staff AND 'teacher'=ANY(m.roles)
         ORDER BY c.lab_id,c.name,p.item_id,p.version_number DESC FOR SHARE OF m,c
     """),
@@ -161,7 +164,11 @@ def catalog(db: Connection, instance: UUID, access: m.CourseAccess) -> m.CheckCa
     items: list[m.CheckOption] = []
     for row in rows:
         requirements = HardwareRequirements.model_validate(row["requirements"])
-        compatible, available = capacity.counts(row["lab_id"], requirements)
+        compatible, available = capacity.counts(
+            row["lab_id"],
+            requirements,
+            phase_journal=requires_phase_journal(Scenario.model_validate(row["scenario"])),
+        )
         items.append(
             m.CheckOption(
                 laboratory_id=row["lab_id"],

@@ -152,8 +152,14 @@ class Analyzer:
             if isinstance(args, (dsl.PulseArgs, dsl.WriteArgs)) and active.operation == "pwm":
                 if args.pin in active.endpoints:
                     self.source.fail((*p, "pin"), "resource_conflict", f"{args.pin} занят ШИМ")
-            if isinstance(args, dsl.UartConfig) and active.operation == "uart.receive":
-                if args.interface in active.endpoints:
+            if isinstance(args, dsl.EventArgs) and active.operation == "gpio.capture":
+                if args.pin in active.endpoints:
+                    self.source.fail((*p, "pin"), "resource_conflict", f"{args.pin} занят захватом")
+            if (
+                isinstance(step, (dsl.ConfigureStep, dsl.FlushStep))
+                and active.operation == "uart.receive"
+            ):
+                if step.args.interface in active.endpoints:
                     self.source.fail(
                         (*p, "interface"), "resource_conflict", "Приём UART ещё активен"
                     )
@@ -166,12 +172,16 @@ class Analyzer:
         if isinstance(args, dsl.SendArgs):
             if isinstance(args.data, str):
                 value = resolve(self.source, (*p, "data"), args.data, names)
+                if value.literal == "":
+                    self.source.fail((*p, "data"), "empty_uart", "Пустая передача UART")
                 if value.kind not in ("string", "bytes") and "${" in args.data:
                     self.source.fail((*p, "data"), "type", "Нужна строка или байты")
             if args.timeout is not None:
                 quantity(self.source, (*p, "timeout"), args.timeout, names)
         if isinstance(args, dsl.ReceiveArgs) and args.until is not None:
-            resolve(self.source, (*p, "until"), args.until, names, "string")
+            delimiter = resolve(self.source, (*p, "until"), args.until, names, "string")
+            if delimiter.literal == "":
+                self.source.fail((*p, "until"), "empty_uart", "Пустой разделитель UART")
         if isinstance(args, (dsl.TimePoint, dsl.WaitArgs)):
             point, base = (
                 (args, p) if isinstance(args, dsl.TimePoint) else (args.deadline, (*p, "deadline"))
@@ -273,9 +283,16 @@ class Analyzer:
             local.active = {f"@{key}": value for key, value in root.active.items()}
             local.names.update({f"test.{k}": literal(v) for k, v in test.variables.items()})
             self.block(test.setup, (*p, "setup"), local)
+            setup_handles = local.active.copy()
             self.block(test.before_each, (*p, "before_each"), local)
             self.block(test.steps, (*p, "steps"), local)
             self.block(test.after_each, (*p, "after_each"), local)
+            if (
+                test.iterations or self.doc.defaults.iterations
+            ) > 1 and local.active != setup_handles:
+                self.source.fail(
+                    (*p, "steps"), "iteration_handles", "Повтор меняет набор активных операций"
+                )
             self.block(test.teardown, (*p, "teardown"), local)
             self.closed(local)
             self.results[test.id] = local.observations

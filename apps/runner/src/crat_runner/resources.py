@@ -1,19 +1,18 @@
 """Materialize a single run using fixed names. No paths cross the IPC boundary."""
 
 from dataclasses import asdict, dataclass
+from functools import cached_property
 from hashlib import sha256
 from pathlib import Path
 
 from crat_contracts.api import Assignment
-from crat_contracts.bundle import JournalBinding
+from crat_contracts.bundle import JournalBinding, requires_phase_journal
 from crat_contracts.hardware import HardwareProfile
 from crat_contracts.ipc import SOURCE_LIMIT, Prepare
 from crat_scenario import ParsedScenario, parse_scenario
 from crat_scenario.check_hardware import parse_document
 from crat_scenario.hardware import get_platform
 from crat_scenario.image import MAX_FIRMWARE_BYTES, image_error
-
-from .steps import validate_subset
 
 
 def _check(data: bytes, size: int, digest: str) -> None:
@@ -32,13 +31,23 @@ class RunFiles:
     profile: bytes
     firmware: bytes
 
-    def prepare(self, assignment: Assignment, max_result_bytes: int) -> Prepare:
+    @cached_property
+    def lab(self) -> ParsedScenario:
+        return parse_scenario(self.scenario.decode())
+
+    def prepare(
+        self, assignment: Assignment, max_result_bytes: int, *, protocol_version: str = "1.0"
+    ) -> Prepare:
         if max(len(self.scenario), len(self.profile)) > SOURCE_LIMIT:
             raise ValueError("Input exceeds the local resource limit")
         _check(self.scenario, len(self.scenario), assignment.scenario.sha256)
         _check(self.profile, len(self.profile), assignment.profile.sha256)
         _check(self.firmware, assignment.firmware.size_bytes, assignment.firmware.sha256)
-        lab = parse_scenario(self.scenario.decode())
+        lab = self.lab
+        if protocol_version not in ("1.0", "1.1") or (
+            requires_phase_journal(lab.model) and protocol_version != "1.1"
+        ):
+            raise ValueError("Incompatible runner protocol for scenario")
         profile = parse_document(self.profile.decode(), HardwareProfile)
         bindings = _bindings(lab, profile, assignment.profile.version, len(self.firmware))
         _check_image(lab, self.firmware)
@@ -69,7 +78,6 @@ def _check_image(lab: ParsedScenario, firmware: bytes) -> None:
 def _bindings(
     lab: ParsedScenario, profile: HardwareProfile, version: int, size: int
 ) -> tuple[JournalBinding, ...]:
-    validate_subset(lab.model)
     if profile.version != version or not 0 < size <= MAX_FIRMWARE_BYTES:
         raise ValueError("Wrong profile version or firmware size")
     return tuple(JournalBinding(**asdict(b)) for b in lab.check_profile(profile))

@@ -2,6 +2,7 @@
 
 import argparse
 import time
+from hashlib import sha256
 from uuid import uuid4
 
 from sqlalchemy import Connection, Engine, text
@@ -9,8 +10,11 @@ from sqlalchemy.exc import OperationalError
 
 from crat_contracts.api import Assignment
 from crat_contracts.attempts import Attempt, GradeRevision
+from crat_contracts.hardware import HardwareProfile
 from crat_contracts.jobs import JobError, JobSnapshot, PrimaryEvaluation
+from crat_runner.demo import samples
 from crat_scenario import parse_scenario
+from crat_scenario.hardware import validate_profile
 
 from . import recalculation_worker
 from .analysis import Analysis
@@ -49,18 +53,20 @@ def _compute(
     receipt = payload.receipt
     with engine.connect() as db:
         params = {"run": receipt.run_id, "attempt": payload.attempt_id}
-        wire = db.scalar(
+        wire, protocol = db.execute(
             text("""
-            SELECT assignment FROM runner_runs
+            SELECT assignment,protocol_version FROM runner_runs
             WHERE id=:run AND attempt_id=:attempt AND status='COMPLETED'
         """),
             params,
-        )
+        ).one()
         assignment = Assignment.model_validate(wire)
         attempt = load_attempt(db, payload.attempt_id)
         content = Content(db)
         check = content.check_version(payload.check_version_id)
         profile = content.version(assignment.profile.id)
+        platform = validate_profile(HardwareProfile.model_validate(profile.document_jsonb))
+        allowed = {sha256(image).hexdigest() for image in samples(platform).values()}
         if (
             attempt.submission.check_version_id != check.id
             or attempt.status != "EVALUATING"
@@ -68,13 +74,19 @@ def _compute(
             or assignment.run.origin.attempt_id != attempt.id
             or assignment.scenario != check.scenario
             or assignment.firmware != attempt.submission.firmware
+            or assignment.firmware.sha256 not in allowed
             or assignment.profile != profile.reference()
         ):
             raise ValueError("Inconsistent assignment or submission")
         source = content.version(check.scenario.id).source_yaml
         bundle = accepted_bundle(db, files, receipt)
     analysis = analyze_bundle(
-        bundle, assignment, receipt, parse_scenario(source), profile.source_yaml.encode()
+        bundle,
+        assignment,
+        receipt,
+        parse_scenario(source),
+        profile.source_yaml.encode(),
+        protocol_version=protocol,
     )
     with engine.connect() as db:
         result = evaluate_submission(Content(db), attempt.submission, analysis)

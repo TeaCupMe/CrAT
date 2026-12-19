@@ -11,7 +11,7 @@ from crat_scenario.hardware import get_platform
 from .bench import Bench
 from .instruments import DriverError, Transmission
 from .report import RunReport, StepResult, TestResult
-from .steps import MissingObservation, Operations, Scope, ns, validate_subset
+from .steps import MissingObservation, Operations, Scope, ns
 
 _PRIORITY = {"continue": 0, "skip_iteration": 1, "skip_test": 2, "abort_scenario": 3}
 
@@ -132,6 +132,9 @@ class _Execution:
                 self.reset()
             action = self.block(test.setup, local, "test.setup")
             initial = local.names.copy()
+            setup_handles = (
+                frozenset(local.receivers) | frozenset(local.captures) | frozenset(local.waves)
+            )
             for iteration in range(1, (test.iterations or defaults.iterations) + 1):
                 if action != "continue":
                     break
@@ -146,7 +149,7 @@ class _Execution:
                     action = self.block(test.steps, local, "steps")
                 action = _merge(action, self.block(test.after_each, local, "after_each"))
                 if action == "skip_iteration":
-                    local.cancel()
+                    local.cancel(keep=setup_handles)
                     action = "continue"
             action = _merge(action, self.block(test.teardown, local, "test.teardown"))
             result.status = "completed" if action == "continue" else action
@@ -192,7 +195,6 @@ def execute(
 ) -> RunReport:
     """Flash once, execute in declaration order and close the bench on every exit."""
     doc = parsed.model
-    validate_subset(doc)
     if parsed.requirements != bench.requirements:
         raise ValueError("Стенд подготовлен для других требований сценария")
     address = get_platform(doc.target.platform).flash.start

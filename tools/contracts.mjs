@@ -11,7 +11,8 @@ const output = execFileSync("uv", ["run", "--no-sync", "python", "tools/export_c
   maxBuffer: 8 * 1024 * 1024,
 });
 const docs = JSON.parse(output);
-const ast = await openapiTS(docs["openapi.json"], {
+// openapi-typescript normalizes const values in place. Keep the API document intact.
+const ast = await openapiTS(structuredClone(docs["openapi.json"]), {
   alphabetize: true,
   defaultNonNullable: false,
 });
