@@ -6,6 +6,7 @@ import black from "../../../../examples/scenarios/uart_gpio_control_f411.yaml?ra
 import baseline from "../../../../examples/scenarios/gpio_baseline.yaml?raw";
 import events from "../../../../examples/scenarios/gpio_events.yaml?raw";
 import loops from "../../../../examples/scenarios/loop_control.yaml?raw";
+import numericRubric from "../../../../examples/rubrics/uart_gpio_models.yaml?raw";
 import rubric from "../../../../examples/rubrics/uart_gpio_points.yaml?raw";
 import f103 from "../../../../examples/requirements/uart_gpio_control.yaml?raw";
 import f411 from "../../../../examples/requirements/uart_gpio_control_f411.yaml?raw";
@@ -33,7 +34,7 @@ export const examples: Record<Kind, Record<string, string>> = {
   },
   hardware_requirements: { "BluePill · USART1 и PA5": f103, "BlackPill · USART1 и PA5": f411 },
   hardware_profile: { "BluePill · базовый стенд": blueProfile, "BlackPill · базовый стенд": blackProfile },
-  rubric: { "UART и GPIO · Баллы": rubric },
+  rubric: { "UART и GPIO · Баллы": rubric, "UART и GPIO · Четыре модели": numericRubric },
   check: {},
 };
 
