@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
+from sqlalchemy.exc import IntegrityError
 from tests.integration.test_postgres import EXAMPLES
 from tests.integration.test_postgres import engine as engine
 from tests.integration.test_uart_blocks import synthetic_capture
@@ -226,6 +227,21 @@ class Control:
             )
             assert result.is_success, result.text
 
+        foreign = json.loads(bundle.manifest)
+        foreign["hardware"]["instruments"][0]["driver"] = "virtual.jlink"
+        altered = json.dumps(foreign).encode()
+        assert (
+            self.client.put(
+                self.run + "/manifest",
+                headers=self.headers
+                | {
+                    "Content-Type": "application/json",
+                    "X-Content-SHA256": sha256(altered).hexdigest(),
+                },
+                content=altered,
+            ).status_code
+            == 409
+        )
         upload("/manifest", bundle.manifest, "application/json")
         for key, data in bundle.objects.items():
             if data:
@@ -272,6 +288,21 @@ def test_pa1_control(control: Control) -> None:
     assert response.json()["status"] == "COMPLETED", response.text
     assert response.json()["grade"]["value"] == "100.00"
     assert "не калиброваны" in response.json()["feedback"]
+    with control.engine.begin() as db:
+        metrics = db.execute(text("SELECT analysis FROM evaluations")).scalar_one()["metrics"]
+        assert len(metrics) == 28 and all(
+            m["elapsed_ns"] is None and m["uncertainty_ns"] is None for m in metrics
+        )
+        assert (
+            db.scalar(
+                text("SELECT flash_count FROM attempts WHERE id=:id"), {"id": control.attempt}
+            )
+            == 1
+        )
+        with pytest.raises(IntegrityError), db.begin_nested():
+            db.execute(
+                text("UPDATE runner_runs SET mode='virtual' WHERE id=:id"), {"id": job.run.id}
+            )
 
 
 def test_pa1_control_revoke(control: Control) -> None:
@@ -335,3 +366,63 @@ def test_pa1_control_technical_teacher(control: Control) -> None:
     assert len((target / "password").read_text()) > 32
     with control.engine.begin() as db:
         assert db.scalar(text("SELECT count(*) FROM lms_teacher_links")) == 2
+
+
+def test_pa1_control_cannot_cross_labs_or_revive_expired_permit(control: Control) -> None:
+    control.register()
+    with control.engine.begin() as db:
+        profile = db.execute(text("SELECT profile_id FROM pa1_control")).scalar_one()
+        with pytest.raises(ValueError):
+            runner_store.issue_invitation(db, uuid4(), pa1.LAB, profile)
+        with pytest.raises(ValueError):
+            runner_store.issue_invitation(
+                db, uuid4(), sessions.DEFAULT_LAB, profile, mode="physical"
+            )
+        other = runner_store.issue_invitation(db, uuid4(), sessions.DEFAULT_LAB, profile)
+        reg = api.Registration(
+            schema_version="1.0",
+            token=other,
+            runner_version="0.1.0",
+            supported_schemas=("1.0",),
+            supported_protocols=("1.1",),
+        )
+        virtual = runner_store.register(db, reg)
+    wrong_auth = control.auth | {"Authorization": "Bearer " + virtual.token}
+    assert (
+        control.client.post(K2 + "/claims", headers=wrong_auth, json=EXAMPLE["claim"]).status_code
+        == 401
+    )
+    assert (
+        control.client.post(
+            "/api/v1/runner/claims", headers=control.auth, json=EXAMPLE["claim"]
+        ).status_code
+        == 401
+    )
+    pending = control.user.get(K5 + f"/laboratories/{pa1.LAB}/queue")
+    assert pending.is_success, pending.text
+    assert pending.json()["items"][0]["reason"] == "READY"
+    with control.engine.begin() as db:
+        db.execute(
+            text("""
+            UPDATE pa1_permits SET issued_at=issued_at-interval '16 minutes',
+                   expires_at=expires_at-interval '16 minutes'
+        """)
+        )
+    assert (
+        control.client.post(K2 + "/claims", headers=control.auth, json=EXAMPLE["claim"]).status_code
+        == 403
+    )
+    with control.engine.begin() as db:
+        assert db.scalar(text("SELECT status FROM attempts")) == "TECHNICAL_ERROR"
+        assert db.scalar(text("SELECT count(*) FROM runner_runs")) == 0
+        with pytest.raises(ValueError):
+            pa1_admin.invite(db, control.actor, control.attempt, "Expired")
+        pa1_admin.cancel(db, control.actor, control.bench, "End of session")
+        assert (
+            db.scalar(text("SELECT count(*) FROM staff_audit WHERE action='revokePhysicalRun'"))
+            == 1
+        )
+    assert (
+        control.client.post(K2 + "/claims", headers=control.auth, json=EXAMPLE["claim"]).status_code
+        == 401
+    )
