@@ -52,3 +52,25 @@ def test_bad_levels_times_and_counts() -> None:
         codec.encode_rx(b"a", (2**53,))
     with pytest.raises(ValueError):
         codec.encode_tx(b"")
+
+
+def test_sample_vectors() -> None:
+    packed = bytes.fromhex("43524154 01 04 04000000 00 02 03 01")
+    assert codec.encode_samples(bytes((0, 2, 3, 1)), 2) == packed
+    assert codec.decode_samples(packed, 2) == bytes((0, 2, 3, 1))
+    for channels in (1, 2, 8):
+        assert codec.decode_samples(codec.encode_samples(b"", channels), channels) == b""
+    assert codec.decode_samples(codec.encode_samples(b"\xff", 8), 8) == b"\xff"
+    for broken in (packed[:-1], packed + b"\x00", codec.encode_tx(b"\x00")):
+        with pytest.raises(ValueError):
+            codec.decode_samples(broken, 2)
+    with pytest.raises(ValueError):
+        codec.decode_tx(packed)
+
+
+@pytest.mark.parametrize("channels", [0, -1, 9, True, 1, 7])
+def test_sample_invalid_channels_or_unused_bits(channels: int) -> None:
+    with pytest.raises(ValueError):
+        codec.encode_samples(b"\x80", channels)
+    with pytest.raises(ValueError):
+        codec.decode_samples(bytes.fromhex("43524154 01 04 01000000 80"), channels)

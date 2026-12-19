@@ -4,7 +4,7 @@ from struct import Struct
 
 _HEADER = Struct("<4sBBI")
 _PAIR = Struct("<QB")
-_TX, _RX, _GPIO = 1, 2, 3
+_TX, _RX, _GPIO, _SAMPLES = 1, 2, 3, 4
 _MAX_NS = 2**53 - 1
 
 
@@ -20,7 +20,7 @@ def _body(data: bytes, expected: int) -> memoryview:
     magic, version, kind, count = _HEADER.unpack_from(data)
     if (magic, version, kind) != (b"CRAT", 1, expected):
         raise ValueError("Wrong object format, version or kind")
-    width = 1 if expected == _TX else _PAIR.size
+    width = 1 if expected in (_TX, _SAMPLES) else _PAIR.size
     if len(data) != _HEADER.size + count * width:
         raise ValueError("Wrong object length")
     return memoryview(data)[_HEADER.size :]
@@ -86,3 +86,22 @@ def decode_edges(data: bytes) -> tuple[tuple[int, bool], ...]:
             raise ValueError("Invalid GPIO level")
         edges.append((at, bool(level)))
     return tuple(edges)
+
+
+def _check_samples(data: bytes, channels: int) -> None:
+    if type(channels) is not int or not 1 <= channels <= 8:
+        raise ValueError("Expected one to eight sample channels")
+    if channels < 8 and max(data, default=0) >= 1 << channels:
+        raise ValueError("Nonzero unused sample bits")
+
+
+def encode_samples(data: bytes, channels: int) -> bytes:
+    """Pack one byte per tick, first channel in the least significant bit."""
+    _check_samples(data, channels)
+    return _header(_SAMPLES, len(data)) + data
+
+
+def decode_samples(data: bytes, channels: int) -> bytes:
+    raw = bytes(_body(data, _SAMPLES))
+    _check_samples(raw, channels)
+    return raw

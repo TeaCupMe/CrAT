@@ -92,6 +92,8 @@ def test_discontinuous_and_oversized_samples_are_never_successful() -> None:
     damaged = report.observation("waveform", 1, "trace")
     assert isinstance(damaged, Samples) and not damaged.quality.complete
     assert damaged.quality.lost_events == 1
+    empty = run(case("pwm_output").replace("      - delay: {duration: 10ms}\n", ""))
+    assert empty.status == "technical_error" and empty.steps[-1].reading is None
     report = run(case("pwm_output").replace("duration: 10ms", "duration: 1001ms"))
     assert report.status == "limit_exceeded"
     failure = Simulation(failure=Failure("host_gpio", "capture", 2))
