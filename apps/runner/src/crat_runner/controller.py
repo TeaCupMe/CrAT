@@ -55,7 +55,7 @@ def health(auth: api.RunnerCredentials, profile: HardwareProfile) -> api.Heartbe
 
 
 class Controller:
-    """One polling session. The SQLite journal is private to a single controller."""
+    """Single owner of a check_same_thread=False journal. All access is serialized."""
 
     def __init__(self, db: sqlite3.Connection, auth: api.RunnerCredentials, remote: HTTPSClaims):
         self.db = db
@@ -178,20 +178,21 @@ class _Active:
         )
         self.next_progress = 0
 
-    def maintain(self, local: LocalRun | None = None) -> None:
+    def maintain(self) -> tuple[api.Lease, int] | None:
+        renewed = None
         self.reservation.require_active(monotonic_ns())
         if monotonic_ns() >= self.next_renewal:
             sent = monotonic_ns()
             self.reservation = self.owner.client.renew(self.reservation, self.remote.renew)
             self.next_renewal = sent + self.owner.timing.renewal_seconds * NS
-            if local:
-                local.renew(self.reservation.assignment.lease, sent)
+            renewed = self.reservation.assignment.lease, sent
         if monotonic_ns() >= self.next_heartbeat:
             self.next_heartbeat = monotonic_ns() + self.owner.timing.heartbeat_seconds * NS
             ack = self.remote.heartbeat(self.auth, self.busy)
             if ack.action == "STOP":
                 raise ClaimError("Stopped by operator")
         self.reservation.require_active(monotonic_ns())
+        return renewed
 
     def progress(
         self,
@@ -265,7 +266,11 @@ class _Active:
             while not task.done():
                 delay = (min(self.next_renewal, self.next_heartbeat) - monotonic_ns()) / NS
                 if not (await asyncio.wait([task], timeout=max(0, delay)))[0]:
-                    self.maintain(local)
+                    # Keep the IPC watchdog responsive even during a stalled TLS request.
+                    # No other task touches SQLite while we wait for the renewal.
+                    updated = await asyncio.to_thread(self.maintain)
+                    if updated and not task.done():
+                        local.renew(*updated)
             outcome = task.result()
             return outcome.bundle if outcome.recovered else None
         finally:
