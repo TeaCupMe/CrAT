@@ -1124,6 +1124,223 @@ def _deliveries(
     return rubric.reference(), deliveries
 
 
+def test_staff_moodle_publication(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from crat_contracts.moodle import CheckCatalog
+    from crat_contracts.staff import Login, PublishedContent
+    from crat_server import lms_catalog, lms_http, lms_keys, sessions, staff_access
+    from crat_server.main import app
+
+    for module in (lms_http, sessions, staff_access):
+        monkeypatch.setattr(module, "staff_engine", lambda: engine)
+    instance, lab = uuid4(), sessions.DEFAULT_LAB
+    monkeypatch.setenv("CRAT_MOODLE_INSTANCE", str(instance))
+    monkeypatch.setenv("CRAT_ARTIFACT_ROOT", str(tmp_path))
+    login = Login(schema_version="1.0", username="author", password="private")
+    with engine.begin() as db:
+        author = sessions.create_user(db, login, "Teacher", bootstrap=True)
+        secret = lms_keys.issue(db, instance)
+        code = lms_catalog.issue_code(db, instance, author)
+    base = "/api/v1/staff"
+    lms = "/api/v1/lms"
+    materials = base + f"/laboratories/{lab}/content"
+    initial = {"schema_version": "1.0", "expected_revision": 1}
+    with (
+        TestClient(app, base_url="https://testserver") as user,
+        TestClient(app, base_url="https://testserver") as moodle,
+    ):
+        moodle.headers.update({"Authorization": "Bearer " + secret})
+        csrf = user.get(base + "/session").json()["csrf_token"]
+
+        def headers() -> dict[str, str]:
+            return {"X-CSRF-Token": csrf, "Idempotency-Key": str(uuid4())}
+
+        csrf = user.post(base + "/session", headers=headers(), json=login.model_dump()).json()[
+            "csrf_token"
+        ]
+
+        def create(kind: str, source: str, visibility: str = "LABORATORY") -> str:
+            body = {
+                "schema_version": "1.0",
+                "name": "GPIO 1",
+                "kind": kind,
+                "visibility": visibility,
+                "source_yaml": source,
+            }
+            result = user.post(materials, json=body, headers=headers())
+            return base + "/content/" + result.json()["item_id"]
+
+        def publish(path: str, revision: int = 1) -> PublishedContent:
+            response = user.post(
+                path + "/versions",
+                headers=headers(),
+                json=initial | {"expected_revision": revision, "comment": "internal note"},
+            )
+            return PublishedContent.model_validate(response.json())
+
+        def expose(version: PublishedContent) -> str:
+            return base + f"/versions/{version.reference.id}/moodle"
+
+        scenario = publish(create("scenario", LAB))
+        rubric_text = (EXAMPLES / "rubrics/uart_gpio_points.yaml").read_text("utf8")
+        rubric = publish(create("rubric", rubric_text))
+        needs = publish(
+            create("hardware_requirements", parse_scenario(LAB).requirements.model_dump_json())
+        )
+        analysis = [{"function": fn, "version": "1.0.0"} for fn in ("gpio_window", "uart_line")]
+        spec = {
+            "schema_version": "1.0",
+            "kind": "check",
+            "scenario_version_id": str(scenario.reference.id),
+            "rubric_version_id": str(rubric.reference.id),
+            "requirements_version_id": str(needs.reference.id),
+            "analysis": analysis,
+        }
+        bad_rubric = publish(
+            create("rubric", rubric_text.replace("boot_gpio.unchanged_low", "boot_gpio.invalid"))
+        )
+        for override in (
+            {"analysis": [analysis[0] | {"version": "2.0.0"}, analysis[1]]},
+            {"rubric_version_id": str(bad_rubric.reference.id)},
+            {"requirements_version_id": str(scenario.reference.id)},
+        ):
+            invalid = create("check", json.dumps(spec | override))
+            assert user.post(invalid + "/validate", headers=headers(), json=initial).json()[
+                "diagnostics"
+            ]
+            assert (
+                user.post(
+                    invalid + "/versions", headers=headers(), json=initial | {"comment": ""}
+                ).status_code
+                == 422
+            )
+
+        personal = publish(create("check", json.dumps(spec), "PRIVATE"))
+        check = create("check", json.dumps(spec))
+        one = publish(check)
+        first = expose(one)
+        assert user.post(first, headers=headers()).status_code == 403
+        link = moodle.post(
+            lms + "/teacher-links", json={"schema_version": "1.0", "teacher_id": "11", "code": code}
+        ).json()
+        access = {
+            "schema_version": "1.0",
+            "teacher_id": "11",
+            "course_id": "7",
+            "assignment_id": "42",
+            "link_id": link["id"],
+        }
+
+        def catalog() -> CheckCatalog:
+            response = moodle.post(lms + "/check-catalog", json=access)
+            assert "source_yaml" not in response.text and "internal note" not in response.text
+            assert (
+                str(rubric.reference.id) not in response.text
+                and str(scenario.reference.id) not in response.text
+            )
+            return CheckCatalog.model_validate(response.json())
+
+        # Administrator alone may publish a CrAT version but cannot expose it to Moodle.
+        assert user.post(first, headers=headers()).status_code == 403
+        with engine.begin() as db:
+            db.execute(
+                text("UPDATE lab_members SET roles=ARRAY['teacher'] WHERE staff_id=:id"),
+                {"id": author},
+            )
+        assert not catalog().items
+        assert user.post(expose(personal), headers=headers()).status_code == 403
+        assert user.post(expose(scenario), headers=headers()).status_code == 403
+        assert user.post(first).status_code == 403
+        monkeypatch.setenv("CRAT_MOODLE_INSTANCE", str(uuid4()))
+        assert user.post(first, headers=headers()).status_code == 403
+        monkeypatch.setenv("CRAT_MOODLE_INSTANCE", str(instance))
+        command = headers()
+        for _ in range(2):
+            assert PublishedContent.model_validate(user.post(first, headers=command).json()) == one
+        (option,) = catalog().items
+        assert (
+            option.check_id == one.item_id
+            and option.version == one.reference
+            and option.name == "GPIO 1"
+        )
+        with engine.begin() as db:
+            assert (
+                db.scalar(
+                    text("SELECT count(*) FROM staff_audit WHERE action='publishMoodleCheck'")
+                )
+                == 1
+            )
+            assert db.scalar(text("SELECT report_mode FROM lms_checks")) == "minimal"
+        assert user.post(first, headers=headers()).status_code == 200
+
+        bind = access | {
+            "request_id": str(uuid4()),
+            "previous_id": None,
+            "check_version_id": str(one.reference.id),
+        }
+        binding = moodle.post(lms + "/bindings", json=bind).json()
+        submission = json.loads((EXAMPLES / "contracts/moodle.json").read_bytes())["submissions"][0]
+        metadata = submission["metadata"] | {
+            "binding_id": binding["id"],
+            "check_version_id": str(one.reference.id),
+        }
+        accepted = moodle.post(
+            lms + "/attempts",
+            files={
+                "metadata": (None, json.dumps(metadata), "application/json"),
+                "firmware": (
+                    "student.bin",
+                    bytes.fromhex(submission["firmware_hex"]),
+                    "application/octet-stream",
+                ),
+            },
+        )
+        attempt = LmsAttempt.model_validate(accepted.json())
+        assert attempt.status == "QUEUED"
+        assert user.put(
+            check + "/draft",
+            json=initial | {"source_yaml": json.dumps(spec, indent=2)},
+            headers=headers(),
+        ).is_success
+        two = publish(check, 2)
+        assert catalog().items == (option,)
+        assert user.post(expose(two), headers=command).status_code == 409
+        assert user.post(expose(two), headers=headers()).is_success
+        assert [(it.check_id, it.version.version) for it in catalog().items] == [
+            (one.item_id, 2),
+            (one.item_id, 1),
+        ]
+        with engine.begin() as db:
+            assert db.scalar(text("SELECT binding_id FROM lms_current_bindings")) == UUID(
+                binding["id"]
+            )
+        newer = bind | {
+            "request_id": str(uuid4()),
+            "previous_id": binding["id"],
+            "check_version_id": str(two.reference.id),
+        }
+        assert moodle.post(lms + "/bindings", json=newer).is_success
+        with engine.begin() as db:
+            assert load_attempt(db, attempt.id).submission.check_version_id == one.reference.id
+            db.execute(
+                text("UPDATE lab_members SET roles=ARRAY['admin'] WHERE staff_id=:id"),
+                {"id": author},
+            )
+        assert user.post(first, headers=command).status_code == 403
+        assert not catalog().items
+        assert moodle.post(lms + "/bindings", json=bind).status_code == 403
+        with engine.begin() as db:
+            db.execute(
+                text("UPDATE lab_members SET roles=ARRAY['teacher'] WHERE staff_id=:id"),
+                {"id": author},
+            )
+            lms_keys.revoke(db, instance)
+        assert user.post(first, headers=command).status_code == 403
+
+
 def test_moodle_catalog_and_binding_routes(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
     from fastapi.testclient import TestClient
 
