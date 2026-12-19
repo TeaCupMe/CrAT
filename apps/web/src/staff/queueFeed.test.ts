@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createStaffClient, type Schema } from "./client";
 import { localDemo } from "./benchControl";
-import { createReadReceipt, elapsed, readNotices, readQueue } from "./queueFeed";
+import { createReadReceipt, elapsed, readIncidents, readNotices, readQueue } from "./queueFeed";
 
 const lab: Schema["Laboratory"] = {
   schema_version: "1.0", id: "lab", name: "Lab", roles: ["engineer"],
@@ -71,6 +71,20 @@ describe("staff queue and technical notifications", () => {
     const foreign = createStaffClient(async () => Response.json(alerts));
     await expect(readNotices(foreign, lab, { unread: false }, signal)).rejects.toThrow();
     await expect(readNotices(foreign, lab, { severity: "CRITICAL" }, signal)).rejects.toThrow();
+  });
+
+  it("loads older incidents matching both the bench and instrument, retaining the global unread count", async () => {
+    const device = { bench: "bench", instrument: "serial" };
+    const fault = { ...notice, code: "INSTRUMENT_FAULT", instrument: "serial", bench_id: "bench", work_id: null };
+    const api = createStaffClient(async (url) => {
+      const cursor = new URL(String(url), "https://test.invalid").searchParams.get("cursor");
+      return Response.json(cursor === "p2" ? { ...alerts, items: [fault], next_cursor: "p3" } : {
+        ...alerts, items: [{ ...fault, bench_id: "other" }, { ...fault, instrument: "probe" }], next_cursor: "p2",
+      });
+    });
+    const page = await readIncidents(api, lab, {}, device, signal);
+    expect(page).toEqual({ ...alerts, items: [fault], next_cursor: "p3" });
+    await expect(readIncidents(api, lab, { cursor: "p3" }, { ...device, instrument: "absent" }, signal)).rejects.toThrow();
   });
 
   it("uses CSRF and stable idempotency for explicit retries and checks the receipt target", async () => {

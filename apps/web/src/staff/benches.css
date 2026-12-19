@@ -119,3 +119,9 @@
     > div { background: var(--bg); padding: 14px; border-radius: 10px; }
   }
 }
+
+.panel .bench-screen .instrument[data-selected="true"] {
+  background: var(--pale);
+  padding-inline: 10px;
+  border-radius: 8px;
+}

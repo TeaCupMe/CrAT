@@ -1,0 +1,31 @@
+.panel .bench-screen .connection-map {
+  background: var(--bg);
+  padding: 14px;
+  margin-top: 12px;
+  border-radius: 12px;
+  h3 { margin-top: 4px; font-size: 16px; }
+  select { display: block; width: 100%; margin-top: 6px; }
+  .wire-heading { margin-top: 18px; display: flex; justify-content: space-between; gap: 12px; }
+  .wire {
+    margin: 10px 0;
+    display: grid;
+    grid-template-columns: minmax(0,1fr) minmax(75px,0.8fr) minmax(0,1fr);
+    align-items: center;
+    button { padding-inline: 4px; display: grid; gap: 3px; }
+    code { font-size: 12px; overflow-wrap: anywhere; }
+    button[aria-pressed="true"] { color: var(--link); border-color: var(--link); }
+    .wire-center { color: var(--link); text-align: center; }
+    .wire-center span { display: block; height: 2px; background: currentColor; margin: 6px 0; position: relative; }
+    .wire-center:not(.output) span::before, .wire-center:not(.input) span::after {
+      content: "";
+      position: absolute;
+      top: -4px;
+      width: 0;
+      height: 0;
+      border-block: 5px solid transparent;
+    }
+    .wire-center span::before { left: 0; border-right: 7px solid currentColor; }
+    .wire-center span::after { right: 0; border-left: 7px solid currentColor; }
+  }
+  > small { margin-top: 8px; }
+}

@@ -93,3 +93,23 @@ export function createReadReceipt(api: StaffClient) {
     return notice;
   };
 }
+
+export type DeviceScope = { bench: string; instrument: string };
+export async function readIncidents(api: StaffClient, lab: Lab, filter: NoticeFilter, scope: DeviceScope,
+  signal: AbortSignal) {
+  // K5 filters by severity/receipt only. Follow signed cursors until a page
+  // matches, then let the engineer continue through older events on demand.
+  const visited = new Set<string>();
+  let cursor = filter.cursor;
+  for (;;) {
+    if (cursor) {
+      if (visited.has(cursor)) throw Error("Сервер повторил страницу.");
+      visited.add(cursor);
+    }
+    const page = await readNotices(api, lab, { ...filter, cursor }, signal);
+    const items = page.items.filter((entry) => entry.code === "INSTRUMENT_FAULT"
+      && entry.bench_id === scope.bench && entry.instrument === scope.instrument);
+    if (items.length || !page.next_cursor || visited.size >= 4) return { ...page, items };
+    cursor = page.next_cursor;
+  }
+}

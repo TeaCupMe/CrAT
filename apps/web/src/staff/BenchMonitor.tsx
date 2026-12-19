@@ -3,12 +3,12 @@ import type { Schema } from "./client";
 import type { Bench } from "./benchControl";
 import {
   createReadReceipt, elapsed, feedError, notificationTitles, readNotices, readQueue,
-  reasons, stages, type QueueFilter, type NoticeFilter,
+  readIncidents, reasons, stages, type DeviceScope, type QueueFilter, type NoticeFilter,
 } from "./queueFeed";
 import { Icon, type ScreenProps } from "./ui";
 import "./monitor.css";
 
-export type Target = { pane: "benches"; bench?: string } | { pane: "queue"; work?: string } | { pane: "notices" };
+export type Target = { pane: "benches"; bench?: string; instrument?: string } | { pane: "queue"; work?: string } | { pane: "notices"; device?: DeviceScope };
 type Props = ScreenProps & {
   benches: Bench[]; target: Target; jump: (target: Target) => void; locked: boolean;
 };
@@ -117,8 +117,10 @@ export default function BenchMonitor({ api, lab, benches, target, jump, locked }
   const [confirm] = useState(() => createReadReceipt(api));
   const writing = useRef<AbortController | undefined>(undefined);
   const active = target.pane === "notices";
+  const device = active ? target.device : undefined;
   const { page, error, refresh } = useFeed(useCallback((signal) =>
-    readNotices(api, lab, active ? filter : {}, signal, !active), [api, lab, filter, active]));
+    device ? readIncidents(api, lab, filter, device, signal) : readNotices(api, lab, active ? filter : {}, signal, !active),
+  [api, lab, filter, active, device]));
   useEffect(() => () => writing.current?.abort(), []);
   async function acknowledge(item: Notice) {
     if (writing.current) return;
@@ -153,6 +155,11 @@ export default function BenchMonitor({ api, lab, benches, target, jump, locked }
         <h2>Уведомления лаборатории</h2>
         <button disabled={!!busy} onClick={refresh}>Обновить уведомления</button>
       </div>
+      {device && <div className="actions">
+        <strong>Прибор · {device.instrument}</strong>
+        <button disabled={!!busy} onClick={() => jump({ pane: "benches", ...device })}>К прибору</button>
+        <button disabled={!!busy} onClick={() => jump({ pane: "notices" })}>Все уведомления</button>
+      </div>}
       <p>Счётчик показывает все непрочитанные события лаборатории. Обновление каждые 30 с.</p>
       <div className="queue-fields">
         <label>Важность<select value={filter.severity ?? ""} disabled={!!busy}
@@ -170,7 +177,7 @@ export default function BenchMonitor({ api, lab, benches, target, jump, locked }
       </div>
       {message && <p role="alert">{message}</p>}
       {error ? <p role="alert">{error}</p> : !page ? <p role="status">Ищем события…</p> : <>
-        {!page.items.length && <p>Событий по этому запросу нет.</p>}
+        {!page.items.length && <p>{page.next_cursor ? "На этих страницах событий нет. Перейдите дальше." : "Событий по этому запросу нет."}</p>}
         {page.items.map((item) => (
           <article key={item.id} className={item.severity}>
             <div className="heading">
@@ -180,7 +187,7 @@ export default function BenchMonitor({ api, lab, benches, target, jump, locked }
             <small>{time(item.created_at)} · {item.read_at ? "Прочитано" : "Не прочитано"}</small>
             {item.resolved_at && <small>Устранено · {time(item.resolved_at)}</small>}
             <div className="actions">
-              {item.bench_id && <button disabled={!!busy} onClick={() => jump({ pane: "benches", bench: item.bench_id! })}>
+              {item.bench_id && <button disabled={!!busy} onClick={() => jump({ pane: "benches", bench: item.bench_id!, instrument: item.instrument ?? undefined })}>
                 Стенд · {benches.find((b) => b.id === item.bench_id)?.name ?? item.bench_id}
               </button>}
               {item.work_id && <button disabled={!!busy} onClick={() => jump({ pane: "queue", work: item.work_id! })}>К работе</button>}

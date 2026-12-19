@@ -77,7 +77,9 @@ function Ticket({ value, dismiss }: { value: Invitation; dismiss: () => void }) 
   );
 }
 
-function Card({ api, lab, bench, profiles }: ScreenProps & { bench: Bench; profiles: Profile[] }) {
+function Card({ api, lab, bench, profiles, instrument, incidents }: ScreenProps & {
+  bench: Bench; profiles: Profile[]; instrument?: string; incidents?: (name: string) => void;
+}) {
 
   return (
     <>
@@ -90,7 +92,7 @@ function Card({ api, lab, bench, profiles }: ScreenProps & { bench: Bench; profi
       <Instruments bench={bench} />
       <small>Последняя связь · {bench.last_seen ? new Date(bench.last_seen).toLocaleString("ru") : "Нет данных"}</small>
       {bench.problem && <p className="note">{bench.problem}</p>}
-      <BenchHealth api={api} lab={lab} bench={bench} />
+      <BenchHealth api={api} lab={lab} bench={bench} initial={instrument} incidents={incidents} />
     </>
   );
 }
@@ -212,7 +214,8 @@ export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { ac
       </p>}
       {!directory ? !error && <p role="status">Загружаем стенды…</p> : (
         <>
-          {manage && <BenchMonitor target={target} jump={jump} api={api} lab={lab} benches={directory.items}
+          {manage && <BenchMonitor key={target.pane === "notices" && target.device
+            ? JSON.stringify(target.device) : "all"} target={target} jump={jump} api={api} lab={lab} benches={directory.items}
             locked={busy || !!config || !!ticket} />}
           {(!manage || target.pane === "benches") && <>
           {manage && <PiDiagnostics />}
@@ -239,7 +242,12 @@ export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { ac
             locked={busy || !!config || !!ticket}>
             {(bench) => (
               <section className="card box bench" key={bench.id}>
-                <Card api={api} lab={lab} bench={bench} profiles={directory.profiles} />
+                <Card api={api} lab={lab} bench={bench} profiles={directory.profiles}
+                  instrument={target.pane === "benches" && target.bench === bench.id ? target.instrument : undefined}
+                  incidents={manage && !busy && !config && !ticket ? (instrument) => jump({
+                    pane: "notices", device: { bench: bench.id, instrument },
+                  }) : undefined}
+                />
                 {manage && ticket?.bench === bench.id && bench.state === "UNREGISTERED" &&
                   <Ticket value={ticket} dismiss={reload} />}
                 {manage && config === bench.id && settings(bench)}
