@@ -14,7 +14,7 @@ from crat_contracts.api import DIGEST_HEADER
 from crat_contracts.attempts import GradeRevision
 from crat_contracts.rest import API_PREFIX, ErrorResponse, PageQuery
 
-from . import staff_grades, staff_journal
+from . import report_policy, staff_grades, staff_journal
 from .artifacts import Artifacts, IntegrityError, configured_files
 from .attempts import load_attempt
 from .authorization import Principal
@@ -244,6 +244,51 @@ def _teacher(request: Request, db: Connection) -> Principal:
     if request.url.scheme != "https":
         raise ApiProblem(403, "forbidden")
     return authenticate(db, request)
+
+
+@router.get("/laboratories/{lab}/assignments", operation_id="listAssignments")
+def list_assignments(
+    request: Request, lab: UUID, query: Annotated[PageQuery, Query()]
+) -> staff.AssignmentPage:
+    with staff_engine().begin() as db:
+        actor = _teacher(request, db)
+        require(db, actor, lab, "grade")
+        return report_policy.assignments(db, actor, lab, query, cursor_secret())
+
+
+@router.get("/assignments/{id}/report-policy", operation_id="getReportPolicy")
+def get_report_policy(request: Request, id: UUID) -> staff.AssignmentReportPolicy:
+    with staff_engine().begin() as db:
+        actor = _teacher(request, db)
+        row = report_policy.lookup(db, actor, id)
+        require(db, actor, row["lab_id"], "grade")
+        return report_policy.options(db, row)
+
+
+@router.put("/assignments/{id}/report-policy", operation_id="setReportPolicy")
+def set_report_policy(request: Request, id: UUID, body: staff.ReportPolicy) -> staff.AssignmentCard:
+    with staff_engine().begin() as db:
+        actor = _teacher(request, db)
+        row = report_policy.lookup(db, actor, id, lock=True)
+        require(db, actor, row["lab_id"], "grade")
+
+        def action() -> staff.AssignmentCard:
+            result = report_policy.save(db, actor, row, body)
+            audit(
+                db, actor, row["lab_id"], "setReportPolicy", id, f"{body.mode} v{result.revision}"
+            )
+            return result
+
+        return execute_once(
+            db,
+            actor,
+            "setReportPolicy",
+            command_key(request),
+            id,
+            body,
+            staff.AssignmentCard,
+            action,
+        )
 
 
 @router.get("/laboratories/{lab}/attempts", operation_id="listAttempts")

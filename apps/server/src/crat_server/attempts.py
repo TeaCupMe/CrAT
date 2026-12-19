@@ -20,6 +20,7 @@ from crat_contracts.moodle import (
 from crat_scenario.hardware import get_platform
 from crat_scenario.image import MAX_FIRMWARE_BYTES, image_error
 
+from . import report_policy
 from .artifacts import BlobStore, artifact_transaction
 from .content import Content
 from .rest import ApiProblem
@@ -209,7 +210,7 @@ class Attempts:
                         SELECT check_version_id FROM assignment_bindings
                         WHERE instance_id=:instance AND binding_id=:binding
                         AND assignment_id=:assignment AND course_id=:course
-                        AND check_version_id=:version
+                        AND check_version_id=:version FOR SHARE
                     """),
                     key
                     | {
@@ -256,6 +257,7 @@ class Attempts:
                         "status": AttemptStatus.REJECTED if reason else AttemptStatus.QUEUED,
                     },
                 )
+                report_policy.freeze(db, id)
                 return _view(db, id, request)
 
             if MoodleSubmission.model_validate(existing["metadata"]) == request:

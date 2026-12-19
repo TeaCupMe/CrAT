@@ -221,6 +221,13 @@ ENDPOINTS = (
         "get", "staff/laboratories/{lab}/assignments", "listAssignments", None, staff.AssignmentPage
     ),
     Endpoint(
+        "get",
+        "staff/assignments/{id}/report-policy",
+        "getReportPolicy",
+        None,
+        staff.AssignmentReportPolicy,
+    ),
+    Endpoint(
         "put",
         "staff/assignments/{id}/report-policy",
         "setReportPolicy",
