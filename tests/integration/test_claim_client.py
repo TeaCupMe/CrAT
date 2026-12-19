@@ -958,3 +958,65 @@ def test_disk_pressure_blocks_new_claims_until_recovered(
         monkeypatch.setattr(storage, "disk_usage", Mock(return_value=(10**9, 0, 10**9)))
         assert client.once() == "IDLE"
         assert sum(p.endswith("/claims") for _, p, _ in peer.requests) == 1
+
+
+@pytest.mark.parametrize("action", ["MAINTENANCE", "CONTINUE", "SELF_TEST", "RELOAD_PROFILE"])
+def test_passive_monitor_uses_only_isolated_tls_routes(
+    peer: Peer,
+    certificate: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from io import StringIO
+
+    from crat_runner.bench_map import Inventory
+    from crat_runner.cli import main
+
+    root = Path(__file__).resolve().parents[2] / "examples"
+    profile = (root / "profiles/blackpill_basic.yaml").read_bytes()
+    digest = sha256(profile).hexdigest()
+    auth = CREDENTIALS.model_copy(
+        update={"profile": CREDENTIALS.profile.model_copy(update={"sha256": digest})}
+    )
+    ack = ACK.model_copy(update={"profile": auth.profile, "action": action})
+    inventory = Inventory.model_validate_json(
+        (root / "bench/synthetic-inventory.json").read_bytes()
+    )
+    inventory.usb_candidates.probe.clear()
+    inventory.usb_candidates.serial.clear()
+    monkeypatch.setattr("crat_runner.monitor.scan", Mock(return_value=inventory))
+    monkeypatch.setattr("sys.stdin", StringIO("test-monitor-invite\n"))
+
+    def respond(_body: bytes) -> Reply:
+        _, path, _ = peer.requests[-1]
+        if path == "/api/v1/runner/monitors/registrations":
+            return Reply(200, auth.model_dump_json().encode())
+        if path == f"/api/v1/runner/profiles/{auth.profile.id}":
+            return Reply(
+                200,
+                profile,
+                {"Content-Type": "application/octet-stream", api.DIGEST_HEADER: digest},
+            )
+        return Reply(200, ack.model_dump_json().encode())
+
+    peer.handle = respond
+    state = tmp_path / "monitor"
+    args = ["--state", str(state), "--ca-file", str(certificate[0])]
+    assert main(["register-monitor-pi", "--origin", peer.origin, *args]) == 0
+    assert main(["monitor-pi", "--map", str(root / "bench/pi3-map.json"), "--once", *args]) == (
+        0 if action == "MAINTENANCE" else 2
+    )
+    assert [(method, path) for method, path, _ in peer.requests] == [
+        ("POST", "/api/v1/runner/monitors/registrations"),
+        ("GET", f"/api/v1/runner/profiles/{auth.profile.id}"),
+        ("POST", "/api/v1/runner/monitors/heartbeats"),
+    ]
+    body = peer.requests[-1][2]
+    report = api.MonitorHeartbeat.model_validate_json(body, strict=True)
+    assert report.state == "INITIALIZING" and report.self_test == "PENDING"
+    assert [item.presence for item in report.instruments] == ["MISSING", "MISSING", "DETECTED"]
+    output = capsys.readouterr()
+    for secret in ("test-monitor-invite", auth.token, "gpiochip", "ttyUSB", "/dev/"):
+        assert secret not in output.out + output.err and secret.encode() not in body

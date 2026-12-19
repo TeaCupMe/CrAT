@@ -56,6 +56,15 @@ def main(argv: list[str] | None = None) -> int:
     pi.add_argument(
         "--verify-jlink", action="store_true", help="Сверить дескриптор USB через sysfs"
     )
+    register_monitor = commands.add_parser(
+        "register-monitor-pi", help="Отдельная регистрация пассивного монитора Raspberry Pi"
+    )
+    register_monitor.add_argument("--origin", required=True)
+    monitor = commands.add_parser(
+        "monitor-pi", help="Сообщать только присутствие приборов без запуска работ"
+    )
+    monitor.add_argument("--map", dest="mapping", type=Path, required=True)
+    monitor.add_argument("--once", action="store_true")
     registration = commands.add_parser(
         "register-virtual", help="Регистрация виртуального стенда K2"
     )
@@ -72,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     hold.add_argument("--state", type=Path, required=True)
     hold.add_argument("--run-id", type=UUID, required=True)
     hold.add_argument("--release", action="store_true", help="Снять защиту локального результата")
-    for command in (registration, service):
+    for command in (registration, service, register_monitor, monitor):
         command.add_argument("--state", required=True, type=Path)
         command.add_argument("--ca-file")
     args = parser.parse_args(argv)
@@ -100,6 +109,14 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0 if result["ok"] else 1
+    if args.command == "register-monitor-pi":
+        from .monitor import register_monitor as enroll
+
+        return enroll(args.state, args.origin, args.ca_file)
+    if args.command == "monitor-pi":
+        from .monitor import monitor_pi
+
+        return monitor_pi(args.state, args.mapping, args.ca_file, once=args.once)
     if args.command == "register-virtual":
         return register(args.state, args.origin, args.ca_file)
     if args.command == "serve-virtual":

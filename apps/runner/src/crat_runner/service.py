@@ -28,6 +28,9 @@ class Identity(Contract):
 def _private(directory: Path) -> Path:
     if directory.is_symlink() or (os.name == "posix" and directory.stat().st_mode & 0o077):
         raise ValueError("Use a private runner directory")
+    monitor = directory / "monitor-identity.json"
+    if monitor.exists() or monitor.is_symlink() or (directory / "monitor-owner.sqlite").exists():
+        raise ValueError("Use a dedicated virtual runner directory")
     return directory / "identity.json"
 
 
