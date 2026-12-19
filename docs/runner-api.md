@@ -26,7 +26,7 @@
 | `POST /registrations` | `Registration` | 200 `RunnerCredentials` |
 | `GET /profiles/{id}` | — | 200, байты назначенного профиля |
 | `POST /heartbeats` | `Heartbeat` | 200 `HeartbeatAck` |
-| `POST /claims` | `Claim` | 200 `Assignment` или 204 |
+| `POST /claims` | `Claim` | 200 `Assignment` или 204 по [правилам очереди и меток](queue-cases.md#как-проверяется-очередь) |
 | `GET /runs/{id}` | — | 200 `RunSnapshot` |
 | `GET /runs/{id}/files/{kind}` | — | 200, байты `firmware`, `scenario` или `profile` |
 | `PUT /runs/{id}/progress` | `Progress` | 204 |
