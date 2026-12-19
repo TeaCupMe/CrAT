@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createStaffClient } from "./client";
 import { readStaff, type Command, type StaffView } from "./session";
 import { Icon, roles } from "./ui";
+import { MoodleLink } from "./MoodleLink";
 import { Logo, preferredTheme, themeProps } from "../brand";
 import "./panel.css";
 import "./session.css";
@@ -95,6 +96,9 @@ export function StaffSession() {
                 <section className="card box" key={lab.id}>
                   <h2>{lab.name}</h2>
                   <p>{lab.roles.map((role) => roles[role]).join(" · ")}</p>
+                  {lab.id === view.labs.find((item) => item.roles.includes("teacher"))?.id && (
+                    <MoodleLink api={api} lab={lab.id} />
+                  )}
                   {lab.permissions.includes("manage_members") && (
                     <button
                       aria-expanded={view.members?.lab === lab.id}

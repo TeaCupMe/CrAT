@@ -4,10 +4,14 @@ ENV UV_PYTHON_DOWNLOADS=never UV_NO_CACHE=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY apps/server apps/server
-COPY apps/runner/pyproject.toml apps/runner/pyproject.toml
+COPY apps/runner apps/runner
 COPY packages packages
-RUN uv sync --locked --no-dev --package crat-server --no-editable
+RUN uv sync --locked --no-dev --all-packages --no-editable
+COPY examples/profiles examples/profiles
+COPY examples/scenarios examples/scenarios
+COPY examples/rubrics examples/rubrics
 ENV PATH="/app/.venv/bin:${PATH}"
 RUN install -d -m 0700 -o 10001 -g 10001 /var/lib/crat/artifacts
+RUN install -d -m 0750 -o 10001 -g 33 /var/lib/crat/exchange
 USER 10001:10001
 CMD ["uvicorn", "crat_server.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]

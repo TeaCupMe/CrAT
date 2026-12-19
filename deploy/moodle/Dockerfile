@@ -19,9 +19,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=source /app/ ./
 RUN --mount=type=bind,from=source,source=/usr/bin/composer,target=/tmp/composer \
     php /tmp/composer check-platform-reqs --no-dev --no-plugins --no-scripts
-COPY moodle.ini /usr/local/etc/php/conf.d/moodle.ini
-COPY apache.conf /etc/apache2/sites-available/000-default.conf
-COPY config.php ./config.php
-RUN php -l config.php && apache2ctl -t
+COPY deploy/moodle/moodle.ini /usr/local/etc/php/conf.d/moodle.ini
+COPY deploy/moodle/apache.conf /etc/apache2/sites-available/000-default.conf
+COPY deploy/moodle/config.php ./config.php
+COPY integrations/moodle/probe/local_cratprobe/ ./public/local/cratprobe/
+RUN php -l config.php && php --ri curl >/dev/null && apache2ctl -t
 VOLUME ["/var/moodledata"]
 CMD ["apache2-foreground"]

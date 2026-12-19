@@ -632,6 +632,57 @@ def test_file_rollback_keeps_prior_objects(engine: Engine, tmp_path: Path) -> No
         assert Artifacts(conn, files).find_by_sha256(kept.sha256) == [kept]
 
 
+def test_home_teacher_link(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from crat_contracts.staff import Login
+    from crat_server import home_exchange, lms_keys, sessions, staff_access
+    from crat_server.main import app
+
+    instance = uuid4()
+    monkeypatch.setenv("CRAT_MOODLE_INSTANCE", str(instance))
+    monkeypatch.setenv("CRAT_ARTIFACT_ROOT", str(tmp_path))
+    for module in (sessions, staff_access):
+        monkeypatch.setattr(module, "staff_engine", lambda: engine)
+    keyfile = tmp_path / "token"
+    lab = home_exchange.DEMO_LAB
+    account = Login(schema_version="1.0", username="staff", password="private")
+    with engine.begin() as db:
+        home_exchange.enroll(db, instance, keyfile)
+        original = keyfile.read_text()
+        home_exchange.enroll(db, instance, keyfile)
+        assert keyfile.read_text() == original
+        member = sessions.create_user(db, account, "Teacher")
+    prefix = "/api/v1/staff"
+    url = f"{prefix}/integrations/{instance}/teacher-codes"
+    sites = f"{prefix}/laboratories/{lab}/integrations"
+    with TestClient(app, base_url="https://testserver") as client:
+        csrf = client.get(prefix + "/session").json()["csrf_token"]
+        login = client.post(
+            prefix + "/session",
+            json=account.model_dump(),
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": str(uuid4())},
+        )
+        headers = {"X-CSRF-Token": login.json()["csrf_token"], "Idempotency-Key": str(uuid4())}
+        assert client.post(url, headers=headers).status_code == 403
+        with engine.begin() as db:
+            check = home_exchange.publish_demo(db, member, EXAMPLES)
+            assert home_exchange.publish_demo(db, member, EXAMPLES) == check
+        assert client.get(sites).json()["items"][0]["linked"] is False
+        assert client.post(url).status_code == 403
+        issued = client.post(url, headers=headers)
+        assert issued.status_code == 200 and issued.headers["cache-control"] == "no-store"
+        retry = client.post(url, headers=headers)
+        assert retry.status_code == 409 and issued.json()["code"] not in retry.text
+        with engine.begin() as db:
+            assert db.scalar(text("SELECT response FROM staff_command_results")) == {}
+            lms_keys.revoke(db, instance)
+            with pytest.raises(ValueError, match="revoked"):
+                home_exchange.enroll(db, instance, keyfile)
+            assert lms_keys.verify(db, "lms", original) is None
+        assert client.get(sites).json()["items"] == []
+
+
 def test_staff_http_access(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
     from fastapi.testclient import TestClient
 
