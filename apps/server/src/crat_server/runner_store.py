@@ -19,6 +19,7 @@ from crat_contracts.rest import Audience
 from crat_contracts.runs import Run, RunStatus, StudentOrigin, TestOrigin
 from crat_scenario.hardware import HardwareError, check_hardware
 
+from . import instrument_health, run_budget
 from .assignment_queue import available_channels, select_attempt
 from .authorization import Principal
 from .content import Content
@@ -152,18 +153,9 @@ def _release(db: Connection, run_id: UUID, flashed: bool) -> None:
         text("UPDATE test_requests SET status='FAILED' WHERE id=:id AND status='RUNNING'"),
         {"id": run_id},
     )
-    db.execute(
-        text("""
-        UPDATE attempts SET
-          assignment_losses=assignment_losses+CASE WHEN :flashed THEN 0 ELSE 1 END,
-          status=CASE WHEN flash_count>=3 OR (NOT :flashed AND assignment_losses>=4)
-                      THEN 'TECHNICAL_ERROR' ELSE 'QUEUED' END,
-          available_at=clock_timestamp()+CASE WHEN :flashed THEN interval '0 seconds'
-                                ELSE interval '1 second'*power(2,assignment_losses) END
-        WHERE id=(SELECT attempt_id FROM runner_runs WHERE id=:id) AND status='RUNNING'
-    """),
-        {"id": run_id, "flashed": flashed},
-    )
+    attempt = db.scalar(text("SELECT attempt_id FROM runner_runs WHERE id=:id"), {"id": run_id})
+    if attempt:
+        run_budget.load(db, attempt, lock=True).release(db, flashed=flashed)
     db.execute(
         text("""
         UPDATE runner_benches SET heartbeat=NULL,heartbeat_at=NULL
@@ -217,7 +209,7 @@ class Capacity:
             return
         rows = db.execute(
             text(f"""
-            SELECT b.lab_id,b.profile_id,b.protocol_version,b.queue_tags,
+            SELECT b.lab_id,b.profile_id,b.protocol_version,b.queue_tags,b.faults,
                    p.version_number,p.sha256,p.document_jsonb,
                 CASE WHEN NOT b.maintenance AND b.heartbeat_at + :ttl > statement_timestamp()
                 AND NOT EXISTS (
@@ -248,7 +240,10 @@ class Capacity:
                 if health.profile == VersionRef(
                     id=row.profile_id, version=row.version_number, sha256=row.sha256
                 ):
-                    channels = available_channels(pool.hardware, health)
+                    effective = instrument_health.Health.model_validate(row.faults).effective(
+                        health
+                    )
+                    channels = available_channels(pool.hardware, effective)
                     if channels:
                         pool.ready.append(channels)
 
@@ -306,6 +301,7 @@ class Runner:
             .mappings()
             .one()
         )
+        self.health = instrument_health.Health.model_validate(self.bench["faults"])
         self.profile = Content(db).version(self.bench["profile_id"]).reference()
 
     def _action(
@@ -325,7 +321,7 @@ class Runner:
             {"bench": self.bench["bench_id"]},
         ).one_or_none()
         if not operation:
-            return "CONTINUE"
+            return "MAINTENANCE" if self.health.bench.quarantined else "CONTINUE"
         if operation.status == "PENDING":
             if self.db.scalar(
                 text(f"""
@@ -367,7 +363,18 @@ class Runner:
                 )
             status = "RUNNING"
         elif body.state == "READY" and body.self_test == "PASSED":
-            status = "SUCCEEDED"
+            status = (
+                "SUCCEEDED"
+                if instrument_health.confirm(
+                    self.db,
+                    self.bench["bench_id"],
+                    operation.id,
+                    self.profile.id,
+                    body,
+                    self.health,
+                )
+                else "FAILED"
+            )
         elif body.state == "FAULTED" or body.self_test == "FAILED":
             status = "FAILED"
         else:
@@ -385,6 +392,14 @@ class Runner:
             raise ApiProblem(409, "incompatible_version")
         if body.run_id is not None:
             self.load(body.run_id)
+        elif body.profile == self.profile:
+            hardware = HardwareProfile.model_validate(
+                Content(self.db).version(self.profile.id).document_jsonb
+            )
+            health = self.health.heartbeat(body, hardware)
+            if health != self.health:
+                health.save(self.db, self.bench["bench_id"])
+                self.health = health
         self.db.execute(
             text("""
             UPDATE runner_benches SET heartbeat=CAST(:body AS jsonb),heartbeat_at=clock_timestamp()
@@ -487,12 +502,16 @@ class Runner:
             params,
         ):
             raise ApiProblem(409, "bench_busy")
-        if self.bench["maintenance"] or self.db.scalar(
-            text("""
+        if (
+            self.health.bench.quarantined
+            or self.bench["maintenance"]
+            or self.db.scalar(
+                text("""
             SELECT 1 FROM bench_operations WHERE bench_id=:bench AND status IN ('PENDING','RUNNING')
             AND NOT (status='PENDING' AND action='self_test' AND :streak>=:quota)
         """),
-            params | {"streak": self.bench["priority_streak"], "quota": priority_limit()},
+                params | {"streak": self.bench["priority_streak"], "quota": priority_limit()},
+            )
         ):
             raise ApiProblem(409, "bench_not_ready")
         if not self.bench["heartbeat"] or (
@@ -523,7 +542,7 @@ class Runner:
                 self.bench["lab_id"],
                 self.bench["bench_id"],
                 self.profile,
-                heartbeat,
+                self.health.effective(heartbeat),
                 body,
                 self.bench["protocol_version"],
             )
@@ -677,13 +696,9 @@ class Runner:
             self.db.execute(
                 text("UPDATE runner_runs SET status='FLASHING' WHERE id=:id"), {"id": run_id}
             )
-            self.db.execute(
-                text("""
-                UPDATE attempts SET assignment_losses=0,flash_count=flash_count+1
-                WHERE id=(SELECT attempt_id FROM runner_runs WHERE id=:id)
-            """),
-                {"id": run_id},
-            )
+            origin = run.assignment.run.origin
+            if isinstance(origin, StudentOrigin):
+                run_budget.load(self.db, origin.attempt_id, lock=True).consume(self.db, run_id)
         return lease
 
     def fail(self, run_id: UUID, body: api.RunFailure) -> api.RunSnapshot:
@@ -691,6 +706,10 @@ class Runner:
         previous = run.status
         snapshot = run.fail(now(self.db), body)
         if previous != RunStatus.FAILED:
+            hardware = HardwareProfile.model_validate(
+                Content(self.db).version(run.assignment.profile.id).document_jsonb
+            )
+            instrument_health.failure(self.db, self.bench["bench_id"], hardware, self.health, body)
             self.db.execute(
                 text("""
                 UPDATE runner_runs SET status='FAILED',failure=CAST(:body AS jsonb) WHERE id=:id

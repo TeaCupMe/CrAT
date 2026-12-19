@@ -17,6 +17,7 @@ from crat_scenario.hardware import HardwareError, check_hardware, validate_profi
 
 from .attempts import load_attempt
 from .content import Content
+from .instrument_health import Health
 from .queue_policy import Offer, best_offer, priority_limit
 from .rest import ApiProblem
 from .runner_protocol import check_ready
@@ -82,7 +83,7 @@ def _participant(
 def _waiting(db: Connection, lab: UUID, bench: UUID, platform: str) -> list[Participant]:
     rows = db.execute(
         text("""
-        SELECT b.bench_id,b.queue_tags,b.heartbeat,b.profile_id,b.protocol_version,
+        SELECT b.bench_id,b.queue_tags,b.heartbeat,b.faults,b.profile_id,b.protocol_version,
                p.document_jsonb,p.version_number,p.sha256,w.ticket,w.request
         FROM runner_waiters w JOIN runner_benches b USING(bench_id,runner_id,heartbeat_at)
         JOIN published_versions p ON p.id=b.profile_id
@@ -121,7 +122,7 @@ def _waiting(db: Connection, lab: UUID, bench: UUID, platform: str) -> list[Part
                 row.ticket,
                 frozenset(row.queue_tags),
                 HardwareProfile.model_validate(row.document_jsonb),
-                health,
+                Health.model_validate(row.faults).effective(health),
                 claim,
                 row.protocol_version,
             )
@@ -151,6 +152,12 @@ def select_attempt(
     if document.kind != "hardware_profile" or document.reference() != profile:
         raise ApiProblem(409, "profile_mismatch")
     hardware = HardwareProfile.model_validate(document.document_jsonb)
+    if bench_id:
+        faults = db.scalar(
+            text("SELECT faults FROM runner_benches WHERE bench_id=:id"), {"id": bench_id}
+        )
+        if faults:
+            heartbeat = Health.model_validate(faults).effective(heartbeat)
     own = _participant(
         bench_id or UUID(int=0), ticket or 0, tags, hardware, heartbeat, claim, protocol_version
     )

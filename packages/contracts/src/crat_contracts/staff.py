@@ -187,6 +187,43 @@ class BenchPage(Page[Bench]):
     pass
 
 
+class FailureRecord(Contract):
+    code: Text
+    at: AwareDatetime
+
+
+class FailureCounter(Contract):
+    failures: Count
+    quarantined: StrictBool
+    last_failure: FailureRecord | None
+
+
+class InstrumentCounter(FailureCounter):
+    instrument: Text
+
+
+class BenchHealth(Document):
+    bench_id: UUID
+    failure_limit: PositiveCount
+    failures: Count
+    quarantined: StrictBool
+    last_failure: FailureRecord | None
+    instruments: tuple[InstrumentCounter, ...]
+
+
+class RunBudget(Document):
+    attempt_id: UUID
+    flash_count: Count
+    automatic_limit: PositiveCount
+    assignment_losses: Count
+    assignment_limit: PositiveCount
+    extra_granted: StrictBool
+    extra_consumed: StrictBool
+    extra_assignment_losses: Count | None
+    can_request_extra: StrictBool
+    reason_code: Literal["already_granted", "invalid_status", "not_virtual"] | None
+
+
 class BenchCommand(Revision):
     action: Literal["self_test", "maintenance", "recover", "resume"]
     reason: Text

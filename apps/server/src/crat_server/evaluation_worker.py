@@ -109,7 +109,9 @@ def _persist(
     db.execute(
         text("""
         INSERT INTO evaluations(id,attempt_id,run_id,job_id,revision,analysis,evaluation)
-        VALUES(:id,:attempt,:run,:job,1,CAST(:analysis AS jsonb),CAST(:result AS jsonb))
+        SELECT :id,:attempt,:run,:job,coalesce(max(revision),0)+1,CAST(:analysis AS jsonb),
+               CAST(:result AS jsonb)
+        FROM evaluations WHERE attempt_id=:attempt
         """),
         {
             "id": uuid4(),
