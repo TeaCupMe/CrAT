@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import timedelta
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
@@ -190,11 +191,27 @@ def peer(certificate: tuple[Path, Path]) -> Iterator[Peer]:
         def serve(self) -> None:
             body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
             state.requests.append((self.command, self.path, body))
+            register = self.path.endswith("/registrations")
+            file = "/profiles/" in self.path or "/files/" in self.path
+            block = "/parts/" in self.path
+            upload = block or self.path.endswith("/manifest")
+            leased = upload or "/files/" in self.path
+            binary = "application/octet-stream"
             if (
-                self.headers.get("Authorization") != "Bearer " + CREDENTIALS.token
-                or self.headers.get(api.PROTOCOL_HEADER) != CREDENTIALS.protocol_version
-                or self.headers.get("Accept") != "application/json"
-                or (body and self.headers.get("Content-Type") != "application/json")
+                self.headers.get("Authorization")
+                != (None if register else "Bearer " + CREDENTIALS.token)
+                or self.headers.get(api.PROTOCOL_HEADER)
+                != (None if register else CREDENTIALS.protocol_version)
+                or self.headers.get("Accept") != (binary if file else "application/json")
+                or (
+                    body
+                    and self.headers.get("Content-Type")
+                    != (binary if block else "application/json")
+                )
+                or self.headers.get(api.LEASE_HEADER)
+                != (str(JOB.lease.lease_id) if leased else None)
+                or self.headers.get(api.DIGEST_HEADER)
+                != (sha256(body).hexdigest() if upload else None)
             ):
                 self.send_error(401)
                 return
@@ -223,6 +240,7 @@ def peer(certificate: tuple[Path, Path]) -> Iterator[Peer]:
 
         do_GET = serve
         do_POST = serve
+        do_PUT = serve
 
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(cert, key)
@@ -555,3 +573,133 @@ def test_refused_renewal_keeps_run_until_terminal_snapshot(reason: str) -> None:
         client.confirm_terminal(server.snapshot(server.expiry))
         assert db.execute("SELECT count(*) FROM runner_renewals").fetchone() == (0,)
         assert client.poll(READY, ACK) is not None
+
+
+@pytest.mark.parametrize("drop", ["part", "complete", "unknown", "flashing"])
+def test_live_virtual_cli(
+    peer: Peer,
+    tmp_path: Path,
+    certificate: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    drop: str,
+) -> None:
+    from io import StringIO
+
+    from crat_runner.cli import main
+    from crat_runner.demo import samples
+    from crat_runner.simulation import Firmware
+    from crat_scenario import parse_scenario
+    from crat_scenario.hardware import get_platform
+    from crat_server.analysis.bundle import analyze_bundle
+
+    root = Path(__file__).resolve().parents[2] / "examples"
+    image = samples(get_platform("stm32f103c8t6"))[Firmware.PARTIAL]
+    if drop == "unknown":
+        image += b"x"
+    files = {
+        "firmware": image,
+        "scenario": (root / "scenarios/uart_gpio_control.yaml").read_bytes(),
+        "profile": (root / "profiles/bluepill_basic.yaml").read_bytes(),
+    }
+    firmware = JOB.firmware.model_copy(
+        update={"sha256": sha256(image).hexdigest(), "size_bytes": len(image)}
+    )
+    now = JOB.lease.server_time
+    runs: list[RunProtocol] = []
+    lost = False
+
+    def process(body: bytes) -> Reply | None:
+        nonlocal lost
+        method, path, _ = peer.requests[-1]
+        operation = path.rsplit("/", 1)[-1]
+        if operation == "registrations":
+            assert api.Registration.model_validate_json(body).token == "invite"
+            return Reply(200, CREDENTIALS.model_dump_json().encode())
+        if "/profiles/" in path or "/files/" in path:
+            data = files[operation if "/files/" in path else "profile"]
+            return Reply(
+                200,
+                data,
+                {
+                    "Content-Type": "application/octet-stream",
+                    api.DIGEST_HEADER: sha256(data).hexdigest(),
+                },
+            )
+        if operation == "heartbeats":
+            assert api.Heartbeat.model_validate_json(body).state in {"READY", "BUSY"}
+            return Reply(200, ACK.model_dump_json().encode())
+        if operation == "claims":
+            assert not runs
+            claim = api.Claim.model_validate_json(body)
+            job = JOB.model_copy(update={"request_id": claim.request_id, "firmware": firmware})
+            runs.append(RunProtocol(CREDENTIALS.runner_id, claim, job))
+            return Reply(200, job.model_dump_json().encode())
+        run = runs[0]
+        if operation == "progress":
+            assert method == "PUT"
+            run.report(now, api.Progress.model_validate_json(body))
+            return Reply(204)
+        if operation == "flashing":
+            lease = run.start_flashing(now, api.LeaseRequest.model_validate_json(body))
+            return None if drop == operation else Reply(200, lease.model_dump_json().encode())
+        if operation == "failures":
+            failure = api.RunFailure.model_validate_json(body)
+            return Reply(200, run.fail(now, failure).model_dump_json().encode())
+        if operation == "manifest":
+            plan = run.put_manifest(now, JOB.lease.lease_id, body, sha256(body).hexdigest())
+            return Reply(200, plan.model_dump_json().encode())
+        if "/parts/" in path:
+            assert method == "PUT"
+            run.put_block(
+                now,
+                JOB.lease.lease_id,
+                UUID(path.split("/")[-3]),
+                int(operation),
+                body,
+                sha256(body).hexdigest(),
+            )
+            if not lost and drop == "part":
+                lost = True
+                return None
+            return Reply(204)
+        if operation == "complete":
+            receipt = run.complete(now, api.Completion.model_validate_json(body))
+            return None if drop == operation else Reply(200, receipt.model_dump_json().encode())
+        assert method == "GET" and operation == str(JOB.run.id)
+        return Reply(200, run.snapshot(now).model_dump_json().encode())
+
+    peer.handle = process
+    folder = tmp_path / "state"
+    options = ["--state", str(folder), "--ca-file", str(certificate[0])]
+    monkeypatch.setattr("sys.stdin", StringIO("invite\n"))
+    assert main(["register-virtual", "--origin", peer.origin, *options]) == 0
+    launch = ["serve-virtual", "--once", *options]
+    if drop == "unknown":
+        assert main(launch) == 1
+        assert runs[0].failure and runs[0].failure.code == "INVALID_FILE"
+        assert not any(path.endswith("/flashing") for _, path, _ in peer.requests)
+        return
+    assert main(launch) == 2
+    journal = (folder / "controller.sqlite").read_bytes()
+    assert (
+        str(JOB.lease.lease_id).encode() not in journal
+        and CREDENTIALS.token.encode() not in journal
+    )
+    if drop == "flashing":
+        assert main(launch) == 1
+        assert runs[0].failure and runs[0].failure.code == "RUNNER_RESTARTED"
+    else:
+        assert main(launch) == 0
+        run = runs[0]
+        assert run.receipt
+        analysis = analyze_bundle(
+            run.accepted_bundle(),
+            run.assignment,
+            run.receipt,
+            parse_scenario(files["scenario"].decode()),
+            files["profile"],
+        )
+        assert len(analysis.metrics) == 28 and any(m.status == "timeout" for m in analysis.metrics)
+        parts = [path for _, path, _ in peer.requests if "/parts/" in path]
+        assert parts and len(parts) == len(set(parts))
+    assert len([path for _, path, _ in peer.requests if path.endswith("/flashing")]) == 1
