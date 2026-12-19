@@ -7,6 +7,7 @@ from hashlib import sha256
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
+from fastapi.routing import APIRoute
 from sqlalchemy import Connection, text
 from starlette.concurrency import run_in_threadpool
 
@@ -14,10 +15,12 @@ from crat_contracts import api
 from crat_contracts.attempts import VersionRef
 from crat_contracts.common import Artifact
 from crat_contracts.rest import API_PREFIX, SUPPORTED, ErrorResponse
+from crat_contracts.runs import RunStatus
 
-from . import runner_results, runner_store
+from . import pa1, runner_results, runner_store
 from .artifacts import Artifacts, IntegrityError, artifact_transaction, configured_files
 from .authorization import authorize
+from .catalog import physical_operation
 from .content import Content
 from .rest import ApiProblem
 from .runner_store import Runner, now
@@ -34,9 +37,16 @@ def _https(request: Request, response: Response) -> None:
     response.headers.update(PRIVATE)
 
 
+def _physical(request: Request) -> bool:
+    # Use only the matched server route, never an untrusted header or query field.
+    return request.scope["route"].path.startswith(API_PREFIX + "/runner/physical/")
+
+
 def _authorize(
     db: Connection, request: Request, *, mode: runner_store.Mode | None = "virtual"
 ) -> UUID:
+    if _physical(request):
+        mode = "physical"
     principal = authorize(request, "runner", partial(runner_store.verify, db, mode=mode))
     versions = request.headers.getlist(api.PROTOCOL_HEADER)
     if (
@@ -116,7 +126,7 @@ def _file(db: Connection, file: VersionRef | Artifact, *, scenario: str | None =
 def register(request: Request, response: Response, body: api.Registration) -> api.RunnerCredentials:
     _https(request, response)
     with staff_engine().begin() as db:
-        return runner_store.register(db, body)
+        return runner_store.register(db, body, mode="physical" if _physical(request) else "virtual")
 
 
 @router.post("/monitors/registrations", operation_id="registerMonitor")
@@ -175,6 +185,10 @@ def download(request: Request, response: Response, id: UUID, kind: str) -> Respo
     with _command(request, response) as runner:
         run = runner.load(id)
         file = run.download(now(runner.db), _lease_header(request), kind)
+        if runner.physical and kind == "firmware":
+            if run.status not in (RunStatus.ASSIGNED, RunStatus.PREPARING):
+                raise ApiProblem(409, "invalid_transition")
+            pa1.require_permit(runner.db, runner.bench["bench_id"], running=True)
         source = scenario_source(runner.db, run.assignment) if kind == "scenario" else None
         return _file(runner.db, file, scenario=source)
 
@@ -268,3 +282,21 @@ def complete(request: Request, response: Response, id: UUID, body: api.Completio
             return runner_results.complete(runner.db, configured_files(), runner.load(id), body)
         except (IntegrityError, OSError, KeyError):
             raise ApiProblem(503, "unavailable") from None
+
+
+def _physical_routes() -> None:
+    for route in tuple(router.routes):
+        if not isinstance(route, APIRoute) or "/monitors/" in route.path:
+            continue
+        assert route.operation_id and route.methods
+        router.add_api_route(
+            "/physical" + route.path.removeprefix(router.prefix),
+            route.endpoint,
+            methods=list(route.methods),
+            response_model=route.response_model,
+            status_code=route.status_code,
+            operation_id=physical_operation(route.operation_id),
+        )
+
+
+_physical_routes()

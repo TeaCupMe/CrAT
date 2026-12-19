@@ -20,7 +20,7 @@ from crat_contracts.moodle import (
 from crat_scenario.hardware import get_platform
 from crat_scenario.image import MAX_FIRMWARE_BYTES, image_error
 
-from . import report_policy
+from . import pa1, report_policy
 from .artifacts import BlobStore, artifact_transaction
 from .content import Content
 from .rest import ApiProblem
@@ -205,9 +205,9 @@ class Attempts:
                 .one_or_none()
             )
             if existing is None:
-                check_version_id = db.scalar(
+                binding = db.execute(
                     text("""
-                        SELECT check_version_id FROM assignment_bindings
+                        SELECT check_version_id,lab_id FROM assignment_bindings
                         WHERE instance_id=:instance AND binding_id=:binding
                         AND assignment_id=:assignment AND course_id=:course
                         AND check_version_id=:version FOR SHARE
@@ -218,11 +218,17 @@ class Attempts:
                         "course": request.course_id,
                         "version": request.check_version_id,
                     },
-                )
-                if check_version_id is None:
+                ).one_or_none()
+                if binding is None:
                     raise ApiProblem(409, "binding_mismatch")
 
-                reason = image_error(firmware, _platform(db, check_version_id))
+                reason = image_error(firmware, _platform(db, binding.check_version_id))
+                if binding.lab_id == pa1.LAB and (
+                    not pa1.pinned(db, binding.check_version_id)
+                    or file.sha256 != pa1.IMAGE
+                    or file.size_bytes != pa1.SIZE
+                ):
+                    reason = "Физический контроль принимает только эталонную прошивку PA1 BRR136."
                 saved = writer.put(
                     BytesIO(firmware),
                     max_bytes=MAX_FIRMWARE_BYTES,

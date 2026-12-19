@@ -10,6 +10,7 @@ from crat_contracts import api, staff
 from crat_runner.demo import DEMO_LAB_ID, samples
 from crat_scenario.hardware import get_platform
 
+from . import pa1
 from .rest import ApiProblem
 
 FLASH_LIMIT = 3
@@ -48,14 +49,14 @@ class Budget:
             reason = "already_granted"
         elif self.status not in ("TECHNICAL_ERROR", "INCONCLUSIVE"):
             reason = "invalid_status"
-        elif lab == DEMO_LAB_ID or not self._sample(db):
+        elif lab in (DEMO_LAB_ID, pa1.LAB) or not self._sample(db):
             reason = "not_virtual"
         return staff.RunBudget(
             schema_version="1.0",
             attempt_id=self.attempt_id,
-            automatic_limit=FLASH_LIMIT,
+            automatic_limit=1 if lab == pa1.LAB else FLASH_LIMIT,
             flash_count=self.flash_count,
-            assignment_limit=LOSS_LIMIT,
+            assignment_limit=1 if lab == pa1.LAB else LOSS_LIMIT,
             assignment_losses=self.assignment_losses,
             extra_granted=self.granted,
             extra_consumed=self.consumed_by is not None,

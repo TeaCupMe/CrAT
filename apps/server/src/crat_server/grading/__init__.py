@@ -9,6 +9,7 @@ from typing import Literal
 from crat_contracts.attempts import AnalysisVersion, CheckVersion, Grade, GradeScale, Submission
 from crat_contracts.common import Contract
 
+from .. import pa1
 from ..analysis import REPLAY_VERSIONS, SINGLE_VERSIONS, VERSIONS, Analysis, MetricResult
 from ..analysis.functions import AggregateValue
 from ..analysis.series import REDUCTIONS, consistent_series
@@ -92,6 +93,15 @@ def _verify(inputs: Inputs, analysis: Analysis) -> dict[str, MetricResult]:
     catalog = {"1.0.0": VERSIONS, "1.1.0": SINGLE_VERSIONS, "1.2.0": REPLAY_VERSIONS}[
         inputs.engine_version
     ]
+    if (
+        inputs.check
+        and inputs.scenario_sha256 == pa1.SCENARIO
+        and inputs.rubric_sha256 == pa1.RUBRIC
+        and inputs.image_sha256 == pa1.IMAGE
+        and inputs.check.analysis == tuple(pa1.ALGORITHMS.values())
+        and inputs.engine_version == ENGINE_VERSION
+    ):
+        catalog = pa1.ALGORITHMS
     for algorithm in inputs.algorithms:
         if catalog.get(algorithm.function) != algorithm:
             raise ValueError(f"Недоступная версия {algorithm.function} {algorithm.version}")

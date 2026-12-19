@@ -12,7 +12,8 @@ from crat_contracts.hardware import HardwareProfile
 from crat_contracts.measurements import ResultManifest
 from crat_scenario import parse_scenario
 
-from .analysis.bundle import restore_report
+from . import pa1
+from .analysis.bundle import restore_physical_report, restore_report
 from .artifacts import Artifacts, ArtifactWriter, BlobStore
 from .attempts import load_attempt
 from .content import Content
@@ -63,9 +64,33 @@ def store_manifest(
         except ValueError as exc:
             raise ApiProblem(409, "manifest_conflict") from exc
         expected = lab.check_profile(hardware)
+        mode, version = writer.db.execute(
+            text("SELECT mode,runner_version FROM runner_runs WHERE id=:id"), {"id": plan.run_id}
+        ).one()
+        physical = mode == "physical"
+        if physical and (
+            manifest.hardware.runner_version != version
+            or any(
+                m.root.clock_id != "linux.monotonic"
+                or (
+                    m.root.source.instrument == "host_gpio"
+                    and (
+                        "uncalibrated_gpio" not in m.root.quality.warnings
+                        or m.root.quality.timing_uncertainty_ns is not None
+                    )
+                )
+                for m in manifest.measurements
+            )
+        ):
+            raise ApiProblem(409, "manifest_conflict")
         devices = {d.instrument: d for d in manifest.hardware.instruments}
         if set(devices) != {b.instrument for b in expected} or any(
-            device.driver != "virtual." + hardware.instruments[name].driver
+            device.driver
+            != (
+                pa1.DRIVERS.get(name)
+                if physical
+                else "virtual." + hardware.instruments[name].driver
+            )
             or set(device.channels) != {b.channel for b in expected if b.instrument == name}
             for name, device in devices.items()
         ):
@@ -175,14 +200,28 @@ def complete(
     scenario = scenario_source(db, run.assignment)
     profile = content.version(run.assignment.profile.id).source_yaml.encode()
     try:
-        restored = restore_report(
-            run.accepted_bundle(),
-            run.assignment,
-            receipt,
-            parse_scenario(scenario),
-            profile,
-            protocol_version=run.protocol_version,
-        )
+        if (
+            db.scalar(text("SELECT mode FROM runner_runs WHERE id=:id"), {"id": run_id})
+            == "physical"
+        ):
+            restored = restore_physical_report(
+                run.accepted_bundle(),
+                run.assignment,
+                parse_scenario(scenario),
+                profile,
+                manifest_sha256=receipt.manifest_sha256,
+            )
+            if restored["clock_id"] != "linux.monotonic":
+                raise ValueError("Incorrect physical clock")
+        else:
+            restored = restore_report(
+                run.accepted_bundle(),
+                run.assignment,
+                receipt,
+                parse_scenario(scenario),
+                profile,
+                protocol_version=run.protocol_version,
+            )
     except (ValueError, KeyError, OverflowError) as exc:
         raise ApiProblem(422, "checksum_mismatch") from exc
 

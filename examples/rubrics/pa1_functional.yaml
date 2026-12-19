@@ -1,0 +1,50 @@
+# Только функциональная проверка PA1 и строк ответа. Нет оценки длительности.
+schema_version: "1.0"
+kind: rubric
+metadata:
+  id: pa1_functional
+  name: BlackPill PA1 · функциональный контроль без оценки времени
+
+gate:
+  all:
+    - "${metrics.first_on_gpio.rose}"
+    - "${metrics.first_off_gpio.fell}"
+criteria:
+  - id: responses
+    name: Ответы на команды по USART1
+    points: 50
+    model: proportional
+    checks:
+      - {left: "${metrics.boot_reply}", operator: eq, right: "OFF\r\n"}
+      - {left: "${metrics.first_on_reply}", operator: eq, right: "OK\r\n"}
+      - {left: "${metrics.first_off_reply}", operator: eq, right: "OK\r\n"}
+      - {left: "${metrics.second_on_reply}", operator: eq, right: "OK\r\n"}
+      - {left: "${metrics.set_high_reply}", operator: eq, right: "OK\r\n"}
+      - {left: "${metrics.again_high_reply}", operator: eq, right: "OK\r\n"}
+      - {left: "${metrics.set_low_reply}", operator: eq, right: "OK\r\n"}
+      - {left: "${metrics.again_low_reply}", operator: eq, right: "OK\r\n"}
+      - {left: "${metrics.status_low_reply}", operator: eq, right: "OFF\r\n"}
+      - {left: "${metrics.raise_pin_reply}", operator: eq, right: "OK\r\n"}
+      - {left: "${metrics.status_high_reply}", operator: eq, right: "ON\r\n"}
+      - {left: "${metrics.bad_low_reply}", operator: eq, right: "ERROR\r\n"}
+      - {left: "${metrics.raise_again_reply}", operator: eq, right: "OK\r\n"}
+      - {left: "${metrics.bad_high_reply}", operator: eq, right: "ERROR\r\n"}
+  - id: transitions
+    name: Фронты и уровни PA1
+    points: 50
+    model: proportional
+    checks:
+      - "${metrics.boot_gpio.unchanged_low}"
+      - "${metrics.first_on_gpio.rose}"
+      - "${metrics.first_off_gpio.fell}"
+      - "${metrics.second_on_gpio.rose}"
+      - "${metrics.set_high_gpio.rose}"
+      - "${metrics.again_high_gpio.unchanged_high}"
+      - "${metrics.set_low_gpio.fell}"
+      - "${metrics.again_low_gpio.unchanged_low}"
+      - "${metrics.status_low_gpio.unchanged_low}"
+      - "${metrics.raise_pin_gpio.rose}"
+      - "${metrics.status_high_gpio.unchanged_high}"
+      - "${metrics.bad_low_gpio.unchanged_low}"
+      - "${metrics.raise_again_gpio.rose}"
+      - "${metrics.bad_high_gpio.unchanged_high}"

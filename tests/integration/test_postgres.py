@@ -80,7 +80,8 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
     with engine.begin() as connection:
         upgrade(connection)
         context = MigrationContext.configure(connection)
-        assert context.get_current_heads() == ("0026_measurement_retention",)
+        assert context.get_current_heads() == ("0027_pa1_physical",)
+        command.downgrade(migration_config(connection), "0026_measurement_retention")
         command.downgrade(migration_config(connection), "0025_bench_monitor")
         assert connection.scalar(text("SELECT to_regclass('retention_events')")) is None
         command.downgrade(migration_config(connection), "0024_bench_drain")
@@ -143,7 +144,7 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
         )
         lookup = text("SELECT name FROM laboratories WHERE id=:id")
         upgrade(connection)
-        assert context.get_current_heads() == ("0026_measurement_retention",)
+        assert context.get_current_heads() == ("0027_pa1_physical",)
         assert connection.scalar(text("SELECT count(*) FROM attempts")) == 0
         assert connection.scalar(lookup, {"id": lab}) == "Lab S1"
         command.downgrade(migration_config(connection), "0004_access")

@@ -15,6 +15,7 @@ from crat_contracts.scenario import Scenario
 from crat_runner.demo import samples
 from crat_scenario.hardware import HardwareError, check_hardware, validate_profile
 
+from . import pa1
 from .attempts import load_attempt
 from .content import Content
 from .instrument_health import Health
@@ -145,6 +146,8 @@ def select_attempt(
     ticket: int | None = None,
 ) -> Attempt | None:
     """Lock one compatible FIFO candidate. Persist the run before committing this transaction."""
+    if lab_id == pa1.LAB:
+        return None
     check_ready(heartbeat, profile, claim)
     try:
         document = Content(db).version(profile.id)
