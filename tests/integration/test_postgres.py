@@ -2680,6 +2680,245 @@ def test_staff_attempt_journal(
         assert client.get(detail + "/report").status_code == 404
 
 
+def test_staff_bench_control(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastapi.testclient import TestClient
+    from httpx2 import Response
+
+    from crat_contracts.staff import Bench, Login
+    from crat_runner.demo import samples
+    from crat_scenario.hardware import get_platform
+    from crat_server import runner_http, runner_store, sessions, staff_access
+    from crat_server.main import app
+
+    for module in (runner_http, sessions, staff_access):
+        monkeypatch.setattr(module, "staff_engine", lambda: engine)
+    lab = sessions.DEFAULT_LAB
+    other = uuid4()
+    engineer = Login(schema_version="1.0", username="engineer", password="testing")
+    with engine.begin() as db:
+        actor = sessions.create_user(db, engineer, "Engineer")
+        db.execute(
+            text("INSERT INTO laboratories(id,name) VALUES(:other,'Other')"), {"other": other}
+        )
+        db.execute(
+            text("""
+            INSERT INTO lab_members(lab_id,staff_id,roles)
+            VALUES (:lab,:actor,ARRAY['engineer']),(:other,:actor,ARRAY['teacher'])
+        """),
+            {"lab": lab, "actor": actor, "other": other},
+        )
+    prefix = "/api/v1/staff"
+    k2 = "/api/v1/runner"
+    benches = prefix + f"/laboratories/{lab}/benches"
+    template = {"schema_version": "1.0"}
+    with (
+        TestClient(app, base_url="https://testserver") as user,
+        TestClient(app, base_url="https://testserver") as runner,
+    ):
+        assert user.get(benches).status_code == 401
+        session = prefix + "/session"
+        csrf = user.get(session).json()["csrf_token"]
+
+        def command() -> dict[str, str]:
+            return {"X-CSRF-Token": csrf, "Idempotency-Key": str(uuid4())}
+
+        csrf = user.post(session, json=engineer.model_dump(), headers=command()).json()[
+            "csrf_token"
+        ]
+
+        def profile(name: str, visibility: str = "LABORATORY") -> str:
+            body = template | {
+                "kind": "hardware_profile",
+                "name": name,
+                "visibility": visibility,
+                "source_yaml": (EXAMPLES / "profiles" / (name + ".yaml")).read_text("utf8"),
+            }
+            item = user.post(
+                prefix + f"/laboratories/{lab}/content", json=body, headers=command()
+            ).json()
+            version = user.post(
+                prefix + "/content/" + item["item_id"] + "/versions",
+                json=template | {"expected_revision": 1, "comment": "test"},
+                headers=command(),
+            ).json()
+            return version["reference"]["id"]
+
+        blue = profile("bluepill_basic")
+        black = profile("blackpill_basic")
+        private = profile("bluepill_basic", "PRIVATE")
+        config = template | {"name": "Virtual one", "profile_version_id": blue}
+        assert user.post(benches, json=config).status_code == 403
+        assert (
+            user.post(
+                benches, json=config | {"profile_version_id": private}, headers=command()
+            ).status_code
+            == 404
+        )
+        foreign = prefix + f"/laboratories/{other}/benches"
+        assert user.post(foreign, json=config, headers=command()).status_code == 403
+        key = command()
+        created = Bench.model_validate(user.post(benches, json=config, headers=key).json())
+        assert Bench.model_validate(user.post(benches, json=config, headers=key).json()) == created
+        assert created.state == "UNREGISTERED" and created.revision == 1
+        bench = prefix + f"/benches/{created.id}"
+
+        def current() -> Bench:
+            page = user.get(benches).json()
+            assert len(page["items"]) == 1
+            return Bench.model_validate(page["items"][0])
+
+        def revision() -> dict[str, object]:
+            return {"schema_version": "1.0", "expected_revision": current().revision}
+
+        def change(action: str) -> Response:
+            return user.post(
+                bench + "/commands",
+                headers=command(),
+                json=revision() | {"action": action, "reason": "test bench"},
+            )
+
+        def status(response: Response) -> str:
+            assert response.status_code == 202
+            return user.get(prefix + "/operations/" + response.json()["id"]).json()["status"]
+
+        assert user.get(foreign).json()["items"] == []
+        assert change("self_test").status_code == 409
+        update = config | revision() | {"name": "Updated"}
+        assert user.put(bench, json=update, headers=command()).json()["revision"] == 2
+        assert user.put(bench, json=update, headers=command()).status_code == 409
+        assert (
+            user.put(
+                bench, json=update | revision() | {"lab_id": str(other)}, headers=command()
+            ).status_code
+            == 422
+        )
+        invitations = bench + "/registration-tokens"
+        body = revision()
+        barrier = Barrier(2)
+
+        def invite(key: dict[str, str]) -> Response:
+            barrier.wait()
+            return user.post(invitations, headers=key, json=body)
+
+        keys = [command(), command()]
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(invite, keys))
+        assert sorted(r.status_code for r in results) == [200, 409]
+        winner = next(i for i, r in enumerate(results) if r.is_success)
+        first = results[winner].json()["token"]
+        retry = user.post(invitations, headers=keys[winner], json=body)
+        assert retry.status_code == 409 and first not in retry.text
+        assert user.post(invitations, headers=command(), json=revision()).status_code == 409
+        assert first not in user.get(benches).text and current().problem
+        with engine.begin() as db:
+            with pytest.raises(ValueError):
+                runner_store.issue_invitation(db, created.id, lab, UUID(blue))
+            assert (
+                db.scalar(
+                    text("""
+                SELECT response FROM staff_command_results WHERE operation='issueRegistrationToken'
+            """)
+                )
+                == {}
+            )
+            assert first not in str(db.execute(text("SELECT * FROM staff_audit")).all())
+            db.execute(text("UPDATE runner_benches SET invite_expires=clock_timestamp()"))
+        registration = template | {
+            "token": first,
+            "runner_version": "0.1.0",
+            "supported_schemas": ["1.0"],
+            "supported_protocols": ["1.0"],
+        }
+        assert runner.post(k2 + "/registrations", json=registration).status_code == 401
+        issued = user.post(invitations, headers=command(), json=revision()).json()
+        registration["token"] = issued["token"]
+        credentials = runner.post(k2 + "/registrations", json=registration).json()
+        auth = {"X-Runner-Protocol": "1.0", "Authorization": "Bearer " + credentials["token"]}
+        assert current().state == "INITIALIZING"
+        example = json.loads((EXAMPLES / "contracts/runner.json").read_bytes())
+        health = example["heartbeat"] | {"profile": credentials["profile"]}
+        pulse = k2 + "/heartbeats"
+
+        def heartbeat() -> str:
+            return runner.post(pulse, json=health, headers=auth).json()["action"]
+
+        def poll() -> Response:
+            return runner.post(
+                k2 + "/claims", headers=auth, json=example["claim"] | {"request_id": str(uuid4())}
+            )
+
+        assert heartbeat() == "CONTINUE" and current().state == "READY"
+        with engine.begin() as db:
+            db.execute(text("UPDATE runner_benches SET heartbeat_at=now()-interval '60 seconds'"))
+        assert current().state == "OFFLINE"
+        assert heartbeat() == "CONTINUE"
+        assert user.post(invitations, headers=command(), json=revision()).status_code == 409
+        changed = config | {"profile_version_id": black}
+        assert user.put(bench, headers=command(), json=changed | revision()).status_code == 409
+        service_key = command()
+        service = revision() | {"action": "maintenance", "reason": "test maintenance"}
+        response = user.post(bench + "/commands", headers=service_key, json=service)
+        assert status(response) == "SUCCEEDED"
+        assert (
+            user.post(bench + "/commands", headers=service_key, json=service).json()
+            == response.json()
+        )
+        assert user.post(bench + "/commands", headers=command(), json=service).status_code == 409
+        with engine.begin() as db:
+            assert db.scalar(text("SELECT count(*) FROM bench_operations")) == 1
+            assert (
+                db.scalar(text("SELECT reason FROM staff_audit WHERE action='commandBench'"))
+                == "maintenance test maintenance"
+            )
+        assert current().state == "MAINTENANCE" and heartbeat() == "MAINTENANCE"
+        assert poll().json()["code"] == "bench_not_ready"
+        assert user.put(bench, headers=command(), json=changed | revision()).status_code == 200
+        assert runner.get(k2 + "/profiles/" + blue, headers=auth).status_code == 404
+        ack = runner.post(
+            pulse,
+            json=health | {"state": "INITIALIZING", "self_test": "PENDING", "instruments": []},
+            headers=auth,
+        ).json()
+        assert ack["action"] == "RELOAD_PROFILE" and ack["profile"]["id"] == black
+        health["profile"] = ack["profile"]
+        assert heartbeat() == "MAINTENANCE"
+        resume = change("resume")
+        assert status(resume) == "PENDING" and poll().status_code == 409
+        assert (
+            heartbeat() == "SELF_TEST" and status(resume) == "RUNNING" and poll().status_code == 409
+        )
+        assert heartbeat() == "CONTINUE" and status(resume) == "SUCCEEDED"
+        test = change("self_test")
+        assert heartbeat() == "SELF_TEST"
+        runner.post(pulse, headers=auth, json=health | {"state": "FAULTED", "self_test": "FAILED"})
+        assert status(test) == "FAILED" and current().state == "FAULTED"
+        recover = change("recover")
+        assert current().state == "RECOVERING" and heartbeat() == "SELF_TEST"
+        assert heartbeat() == "CONTINUE" and status(recover) == "SUCCEEDED"
+
+        instance = uuid4()
+        source = (EXAMPLES / "scenarios/uart_gpio_control_f411.yaml").read_text("utf8")
+        _, deliveries = _deliveries(engine, instance, lab=lab, first_scenario=source)
+        meta = deliveries[0][0]
+        image = samples(get_platform("stm32f411ceu6"))[Firmware.PARTIAL]
+        firmware = meta.firmware.model_copy(
+            update={"sha256": hashlib.sha256(image).hexdigest(), "size_bytes": len(image)}
+        )
+        Attempts(engine, LocalFiles(tmp_path)).submit(
+            instance, meta.model_copy(update={"firmware": firmware}), image
+        )
+        assert poll().status_code == 200 and current().state == "BUSY"
+        assert change("maintenance").status_code == 409
+        assert user.put(bench, headers=command(), json=changed | revision()).status_code == 409
+        with engine.begin() as db:
+            db.execute(text("UPDATE lab_members SET roles=ARRAY['teacher']"))
+        assert current().state == "BUSY"
+        assert user.post(benches, json=config, headers=key).status_code == 403
+        assert user.get(prefix + "/operations/" + resume.json()["id"]).status_code == 403
+
+
 def test_live_runner_capacity(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
     from fastapi.testclient import TestClient
 
