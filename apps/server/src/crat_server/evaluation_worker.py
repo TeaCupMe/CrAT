@@ -53,13 +53,13 @@ def _compute(
     receipt = payload.receipt
     with engine.connect() as db:
         params = {"run": receipt.run_id, "attempt": payload.attempt_id}
-        wire = db.scalar(
+        wire, protocol = db.execute(
             text("""
-            SELECT assignment FROM runner_runs
+            SELECT assignment,protocol_version FROM runner_runs
             WHERE id=:run AND attempt_id=:attempt AND status='COMPLETED'
         """),
             params,
-        )
+        ).one()
         assignment = Assignment.model_validate(wire)
         attempt = load_attempt(db, payload.attempt_id)
         content = Content(db)
@@ -81,7 +81,12 @@ def _compute(
         source = content.version(check.scenario.id).source_yaml
         bundle = accepted_bundle(db, files, receipt)
     analysis = analyze_bundle(
-        bundle, assignment, receipt, parse_scenario(source), profile.source_yaml.encode()
+        bundle,
+        assignment,
+        receipt,
+        parse_scenario(source),
+        profile.source_yaml.encode(),
+        protocol_version=protocol,
     )
     with engine.connect() as db:
         result = evaluate_submission(Content(db), attempt.submission, analysis)

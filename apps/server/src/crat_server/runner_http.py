@@ -7,7 +7,7 @@ from hashlib import sha256
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import Connection
+from sqlalchemy import Connection, text
 from starlette.concurrency import run_in_threadpool
 
 from crat_contracts import api
@@ -36,7 +36,15 @@ def _https(request: Request, response: Response) -> None:
 def _authorize(db: Connection, request: Request) -> UUID:
     principal = authorize(request, "runner", partial(runner_store.verify, db))
     versions = request.headers.getlist(api.PROTOCOL_HEADER)
-    if len(versions) != 1 or versions[0] not in SUPPORTED.runner_protocols:
+    if (
+        len(versions) != 1
+        or versions[0] not in SUPPORTED.runner_protocols
+        or versions[0]
+        != db.scalar(
+            text("SELECT protocol_version FROM runner_benches WHERE runner_id=:id"),
+            {"id": principal.id},
+        )
+    ):
         raise ApiProblem(409, "incompatible_version")
     return principal.id
 

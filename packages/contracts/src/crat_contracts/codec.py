@@ -2,7 +2,7 @@
 
 from struct import Struct
 
-from .bundle import JournalIndex, JournalStep, uart_mode
+from .bundle import IndexedStep, Journal, uart_mode
 from .measurements import Event
 
 EMPTY_TX = "uart.send.timeout.empty"
@@ -112,7 +112,7 @@ def decode_samples(data: bytes, channels: int) -> bytes:
     return raw
 
 
-def check_empty_tx(index: JournalIndex, step: JournalStep, event: Event) -> None:
+def check_empty_tx(index: Journal, step: IndexedStep, event: Event) -> None:
     """A deadline before the first full frame is an event, never a zero-byte TX object."""
     if (
         event.name != EMPTY_TX

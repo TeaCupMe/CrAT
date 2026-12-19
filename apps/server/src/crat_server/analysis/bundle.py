@@ -10,12 +10,14 @@ from crat_contracts import codec
 from crat_contracts.api import Assignment, Receipt
 from crat_contracts.bundle import (
     Bundle,
-    JournalIndex,
-    JournalStep,
+    IndexedStep,
+    Journal,
     RecordRef,
     journal_id,
-    record_name,
+    read_journal,
+    record_address,
     report_digest,
+    requires_phase_journal,
     uart_mode,
 )
 from crat_contracts.hardware import CaptureNeed, HardwareProfile, UartMode
@@ -33,22 +35,22 @@ from crat_scenario.check_hardware import parse_document
 from crat_scenario.virtual_timing import DEFAULT_RATE, MAX_RECORDS, timed_bindings
 
 from . import Analysis, analyze
-from .journal import Journal, Records
+from .journal import Journal as LocalJournal
+from .journal import Records
 from .observations import Observation, Reception, Sample, Trace, Transmission
 from .signals import Samples
 
 
 def _verify(
-    bundle: Bundle, assignment: Assignment, receipt: Receipt
-) -> tuple[ResultManifest, JournalIndex]:
+    bundle: Bundle, assignment: Assignment, receipt: Receipt, *, phase_journal: bool
+) -> tuple[ResultManifest, Journal]:
     if (
         receipt.run_id != assignment.run.id
         or sha256(bundle.manifest).hexdigest() != receipt.manifest_sha256
     ):
         raise ValueError("Unconfirmed manifest")
     manifest = ResultManifest.model_validate_json(bundle.manifest)
-    key = journal_id(receipt.run_id)
-    if manifest.run_id != receipt.run_id or key not in bundle.objects:
+    if manifest.run_id != receipt.run_id:
         raise ValueError("Wrong run or missing journal")
     if set(bundle.objects) != {obj.object_id for obj in manifest.objects}:
         raise ValueError("Unexpected object set")
@@ -56,7 +58,7 @@ def _verify(
         data = bundle.objects[obj.object_id]
         if len(data) != obj.size_bytes or sha256(data).hexdigest() != obj.sha256:
             raise ValueError("Corrupt object")
-    index = JournalIndex.model_validate_json(bundle.objects[key])
+    index = read_journal(bundle.objects, receipt.run_id, phase_journal=phase_journal)
     if (
         index.run_id != receipt.run_id
         or index.image_sha256 != assignment.firmware.sha256
@@ -68,7 +70,7 @@ def _verify(
 
 
 def _check_context(
-    index: JournalIndex,
+    index: Journal,
     assignment: Assignment,
     lab: ParsedScenario,
     profile: bytes,
@@ -109,8 +111,8 @@ _CAPABILITIES = {
 
 
 def _samples(
-    index: JournalIndex,
-    step: JournalStep,
+    index: Journal,
+    step: IndexedStep,
     ref: RecordRef,
     item: DigitalSamples,
     raw: bytes,
@@ -161,8 +163,8 @@ class _EmptyTransmission(Observation):
 
 
 def _observation(
-    index: JournalIndex,
-    step: JournalStep,
+    index: Journal,
+    step: IndexedStep,
     ref: RecordRef,
     item: Reading,
     objects: dict[UUID, bytes],
@@ -277,9 +279,14 @@ def restore_report(
     profile: bytes,
     *,
     virtual_timing: bool = False,
+    protocol_version: str = "1.0",
 ) -> dict[str, Any]:
     """Return the original JSON value, including diagnostics and skipped calls, or fail closed."""
-    manifest, index = _verify(bundle, assignment, receipt)
+    if protocol_version not in ("1.0", "1.1"):
+        raise ValueError("Unknown protocol")
+    # Historical 1.0 uploads may contain nonempty test teardown at the last iteration.
+    phase_journal = protocol_version == "1.1" and requires_phase_journal(lab.model)
+    manifest, index = _verify(bundle, assignment, receipt, phase_journal=phase_journal)
     _check_context(index, assignment, lab, profile, virtual_timing=virtual_timing)
     sample_counts: Counter[str] = Counter()
     for measurement in manifest.measurements:
@@ -291,7 +298,7 @@ def restore_report(
     result = index.model_dump(
         mode="json", exclude={"schema_version", "kind", "run_id", "report_sha256"}
     )
-    used = {journal_id(index.run_id)}
+    used = {journal_id(index.run_id, phase_journal=phase_journal)}
     count = 0
     starts: dict[str, int] = {}
     for pos, step in enumerate(index.steps):
@@ -304,11 +311,7 @@ def restore_report(
                 raise ValueError("Missing measurement")
             item = manifest.measurements[ref.index].root
             late = field == "late"
-            if (
-                item.test != step.test
-                or item.iteration != step.iteration
-                or item.measurement != record_name(step, pos, late)
-            ):
+            if (item.test, item.iteration, item.measurement) != record_address(step, pos, late):
                 raise ValueError("Wrong measurement address")
             if (
                 isinstance(item, DigitalSamples)
@@ -326,7 +329,7 @@ def restore_report(
         raise ValueError("Unreferenced data in bundle")
     if report_digest(result) != index.report_sha256:
         raise ValueError("Restored journal hash mismatch")
-    Records(Journal.model_validate(result))
+    Records(LocalJournal.model_validate(result))
     return result
 
 
@@ -338,9 +341,16 @@ def analyze_bundle(
     profile: bytes,
     *,
     virtual_timing: bool = False,
+    protocol_version: str = "1.0",
 ) -> Analysis:
     restored = restore_report(
-        bundle, assignment, receipt, lab, profile, virtual_timing=virtual_timing
+        bundle,
+        assignment,
+        receipt,
+        lab,
+        profile,
+        virtual_timing=virtual_timing,
+        protocol_version=protocol_version,
     )
     result = analyze(lab, restored)
     if any(s["operation"] == "uart.send" and s["status"] == "timeout" for s in restored["steps"]):

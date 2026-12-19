@@ -10,7 +10,7 @@ from pydantic.json_schema import models_json_schema
 
 from crat_contracts import api, moodle, staff
 from crat_contracts.attempts import Attempt, CheckVersion, GradeRevision
-from crat_contracts.bundle import JournalIndex
+from crat_contracts.bundle import JournalIndex, JournalIndexV11
 from crat_contracts.hardware import HardwareProfile, HardwareRequirements, Platform
 from crat_contracts.ipc import WorkerCommand, WorkerEvent
 from crat_contracts.jobs import JobRequest, JobSnapshot
@@ -49,6 +49,7 @@ DOCUMENTS = (
     api.RunSnapshot,
     api.RunFailure,
     JournalIndex,
+    JournalIndexV11,
     moodle.AssignmentBinding,
     moodle.MoodleSubmission,
     moodle.LmsAttempt,

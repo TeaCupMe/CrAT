@@ -14,7 +14,7 @@ from uuid import UUID
 
 from crat_contracts import ipc
 from crat_contracts.api import Assignment, Lease, RunSnapshot
-from crat_contracts.bundle import Bundle, JournalIndex, journal_id
+from crat_contracts.bundle import Bundle, read_journal, requires_phase_journal
 from crat_contracts.measurements import ResultManifest
 from crat_contracts.runs import RunStatus
 
@@ -112,7 +112,12 @@ async def _spawn(directory: Path) -> asyncio.subprocess.Process:
 
 
 async def _read_bundle(
-    reader: asyncio.StreamReader, run_id: UUID, request: ipc.Prepare, result: ipc.Finished
+    reader: asyncio.StreamReader,
+    run_id: UUID,
+    request: ipc.Prepare,
+    result: ipc.Finished,
+    *,
+    phase_journal: bool,
 ) -> Bundle:
     if result.manifest_bytes > request.max_result_bytes:
         raise ValueError("Manifest exceeds result limit")
@@ -132,7 +137,7 @@ async def _read_bundle(
         if sha256(blob).hexdigest() != item.sha256:
             raise ValueError("Corrupt result object")
         objects[item.object_id] = blob
-    journal = JournalIndex.model_validate_json(objects.get(journal_id(run_id), b""))
+    journal = read_journal(objects, run_id, phase_journal=phase_journal)
     if (
         journal.run_id != run_id
         or journal.image_sha256 != request.firmware_sha256
@@ -161,6 +166,7 @@ class LocalRun:
         *,
         max_result_bytes: int,
         timeout_seconds: int,
+        protocol_version: str = "1.0",
     ):
         self.run_id = assignment.run.id
         self._lease_id = assignment.lease.lease_id
@@ -169,7 +175,9 @@ class LocalRun:
         self._lease_end = assignment.lease.local_deadline_ns(sent_ns)
         self._timeout_ns = timeout_seconds * 1_000_000_000
         self._files = files
-        self._request = files.prepare(assignment, max_result_bytes)
+        self._request = files.prepare(
+            assignment, max_result_bytes, protocol_version=protocol_version
+        )
         self._started = False
         self._cancel = asyncio.Event()
         self._events: list[ipc.WorkerEvent] = []
@@ -236,7 +244,13 @@ class LocalRun:
                 raise _Stop(event.reason)
             if isinstance(event, (ipc.Failed, ipc.Finished)):
                 result = (
-                    await _read_bundle(reader, self.run_id, self._request, event)
+                    await _read_bundle(
+                        reader,
+                        self.run_id,
+                        self._request,
+                        event,
+                        phase_journal=requires_phase_journal(self._files.lab.model),
+                    )
                     if isinstance(event, ipc.Finished)
                     else None
                 )
