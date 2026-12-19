@@ -9,6 +9,7 @@ from importlib.metadata import version
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import monotonic, sleep
+from uuid import UUID
 
 from crat_contracts.api import Registration, RunnerCredentials
 from crat_contracts.common import Contract
@@ -16,6 +17,7 @@ from crat_contracts.rest import SUPPORTED
 
 from .claims import ClaimError, HTTPSClaims, Rejected
 from .controller import Controller
+from .storage import DEFAULT_POLICY, StoragePolicy, set_protection
 
 
 class Identity(Contract):
@@ -93,6 +95,8 @@ def _loop(controller: Controller, once: bool) -> int:
                 return 2
             sleep(delay)
             continue
+        if controller.pressure == "warning":
+            print("Мало свободного места на диске раннера", file=sys.stderr)
         print(result, flush=True)
         if once or result == "STOP":
             return 0 if result in {"COMPLETED", "IDLE", "STOP"} else 1
@@ -100,11 +104,27 @@ def _loop(controller: Controller, once: bool) -> int:
             poll_at = monotonic() + controller.timing.poll_seconds
         if result in {"READY", "IDLE"}:
             sleep(max(0.0, min(poll_at - monotonic(), controller.timing.heartbeat_seconds)))
-        elif result in {"MAINTENANCE", "SELF_TEST", "RELOAD_PROFILE"}:
+        elif result in {"MAINTENANCE", "SELF_TEST", "RELOAD_PROFILE", "STORAGE_FULL"}:
             sleep(controller.timing.heartbeat_seconds)
 
 
-def serve(directory: Path, ca_file: str | None, once: bool) -> int:
+def protect_result(directory: Path, run_id: UUID, *, release: bool) -> int:
+    try:
+        _private(directory)
+        database = directory / "controller.sqlite"
+        if database.is_symlink() or not database.is_file():
+            raise ValueError("Missing database")
+        with closing(sqlite3.connect(database)) as db:
+            set_protection(db, run_id, not release)
+        return 0
+    except (OSError, ValueError, sqlite3.Error):
+        print("Не удалось найти комплект или изменить защиту", file=sys.stderr)
+        return 2
+
+
+def serve(
+    directory: Path, ca_file: str | None, once: bool, *, storage: StoragePolicy = DEFAULT_POLICY
+) -> int:
     try:
         path = _private(directory)
         # A second process must not mark an executing run as interrupted.
@@ -119,7 +139,12 @@ def serve(directory: Path, ca_file: str | None, once: bool) -> int:
             with closing(
                 sqlite3.connect(directory / "controller.sqlite", check_same_thread=False)
             ) as db:
-                return _loop(Controller(db, identity.credentials, remote, save_identity=save), once)
+                return _loop(
+                    Controller(
+                        db, identity.credentials, remote, save_identity=save, storage=storage
+                    ),
+                    once,
+                )
     except (OSError, ValueError, sqlite3.Error):
         print("Проверьте параметры, доступ и каталог состояния раннера", file=sys.stderr)
         return 2
