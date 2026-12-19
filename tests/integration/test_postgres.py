@@ -80,7 +80,9 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
     with engine.begin() as connection:
         upgrade(connection)
         context = MigrationContext.configure(connection)
-        assert context.get_current_heads() == ("0021_test_runs",)
+        assert context.get_current_heads() == ("0022_instrument_health",)
+        command.downgrade(migration_config(connection), "0021_test_runs")
+        assert connection.scalar(text("SELECT to_regclass('extra_runs')")) is None
         command.downgrade(migration_config(connection), "0020_queue_allocation")
         assert connection.scalar(text("SELECT to_regclass('test_requests')")) is None
         command.downgrade(migration_config(connection), "0019_runner_protocol")
@@ -130,7 +132,7 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
         )
         lookup = text("SELECT name FROM laboratories WHERE id=:id")
         upgrade(connection)
-        assert context.get_current_heads() == ("0021_test_runs",)
+        assert context.get_current_heads() == ("0022_instrument_health",)
         assert connection.scalar(text("SELECT count(*) FROM attempts")) == 0
         assert connection.scalar(lookup, {"id": lab}) == "Lab S1"
         command.downgrade(migration_config(connection), "0004_access")
@@ -2425,6 +2427,29 @@ def test_network_runner_exchange(
                     "course_id": metadata.course_id,
                 }
                 assert client.post("/api/v1/lms/check-catalog", json=access).is_success
+                # A second HTTPS client must obtain its own staff session. The K4 key
+                # does not substitute for current permissions on an assignment.
+                measures = f"/api/v1/staff/attempts/{attempt.id}/measurements"
+                monkeypatch.setattr("crat_server.staff_access.staff_engine", lambda: engine)
+                monkeypatch.setattr(sessions, "staff_engine", lambda: engine)
+                with httpx2.Client(
+                    base_url=origin,
+                    verify=ssl.create_default_context(cafile=str(cert)),
+                    trust_env=False,
+                ) as reader:
+                    sign_in = "/api/v1/staff/session"
+                    token = reader.get(sign_in).json()["csrf_token"]
+                    assert reader.post(
+                        sign_in,
+                        json={"schema_version": "1.0", "username": "u5", "password": "temporary"},
+                        headers={"X-CSRF-Token": token, "Idempotency-Key": str(uuid4())},
+                    ).is_success
+                    historical = reader.get(measures).json()
+                    assert historical["available"], historical
+                    old_fragment = historical["fragments"][0]["id"]
+                    previous_page = measures + "/" + old_fragment
+                    assert reader.get(previous_page).is_success
+                    staff_cookies = reader.cookies
                 actor = Principal("staff", teacher)
                 with engine.begin() as db:
                     preview = recalculations.enqueue(
@@ -2448,6 +2473,17 @@ def test_network_runner_exchange(
                 assert job and job.status == "SUCCEEDED"
                 updated = LmsAttempt.model_validate(client.get(url, params=address).json())
                 assert updated.grade and updated.grade.revision == 2
+                with httpx2.Client(
+                    base_url=origin,
+                    verify=ssl.create_default_context(cafile=str(cert)),
+                    cookies=staff_cookies,
+                    trust_env=False,
+                ) as refreshed:
+                    current = refreshed.get(measures).json()
+                    assert current["available"] and current["run_id"] == historical["run_id"]
+                    assert current["evaluation_id"] == str(row.evaluation_id)
+                    assert refreshed.get(previous_page).status_code == 404
+                    assert refreshed.get(measures + "/" + current["fragments"][0]["id"]).is_success
                 with engine.begin() as db:
                     assert db.scalar(text("SELECT count(*) FROM runner_runs")) == 1
                     assert (
@@ -3272,6 +3308,64 @@ def test_staff_attempt_journal(
         report = client.get(detail + "/report")
         assert report.headers["Cache-Control"] == "no-store"
         assert report.json()["delivery"] == "pending" and report.json()["criteria"]
+        measurements = detail + "/measurements"
+        listing = client.get(measurements)
+        assert listing.status_code == 200 and listing.headers["Cache-Control"] == "no-store"
+        index = listing.json()
+        assert index["available"] and index["reason"] is None
+        assert index["attempt_id"] == ids[1] and index["test_id"] is None
+        assert index["run_id"] == report.json()["run_id"]
+        assert index["evaluation_id"] == report.json()["evaluation_id"]
+        assert index["scenario_sha256"] == hashlib.sha256(LAB.encode()).hexdigest()
+        assert "object_id" not in listing.text
+        entries = {item["measurement"]: item for item in index["fragments"]}
+        gpio = entries["first_on.trace"]
+        assert gpio["channels"] == ["PA5"] and "switching" in gpio["criteria_ids"]
+        assert any(item["quantity"] == "rose" and item["value"] for item in gpio["metrics"])
+        assert gpio["limits"][0]["quantity"] == "stable_window"
+        address = measurements + "/" + gpio["id"]
+        raw = client.get(address).json()
+        channel = raw["channels"][0]
+        assert channel["name"] == "PA5" and channel["initial"] is False
+        edge = channel["edges"][0]
+        assert edge["value"] is True
+        instant = client.get(
+            address, params={"from_ns": edge["at_ns"], "to_ns": edge["at_ns"]}
+        ).json()
+        assert instant["channels"][0]["edges"] == [edge]
+        cropped = client.get(address, params={"from_ns": edge["at_ns"] + 1}).json()
+        assert cropped["channels"][0] == {"name": "PA5", "initial": True, "edges": []}
+        assert client.get(address, params={"to_ns": 0}).status_code == 422
+        assert client.get(address, params={"object_id": str(uuid4())}).status_code == 422
+        assert client.get(measurements + "/" + str(uuid4())).status_code == 404
+        assert client.get(address.replace(ids[1], ids[0])).status_code == 404
+        reply = entries["boot.reply"]
+        assert reply["limits"][0]["max_ns"] == 500_000_000
+        assert any(metric["quantity"] == "elapsed_ns" for metric in reply["metrics"])
+        reply_url = measurements + "/" + reply["id"]
+        original_uart = client.get(reply_url).json()["uart"]
+        assert (
+            bytes.fromhex("".join(e["hex"] for e in original_uart if e["direction"] == "rx"))
+            == b"OFF\r\n"
+        )
+        with monkeypatch.context() as small_pages:
+            small_pages.setattr("crat_server.measurements.PAGE_SIZE", 2)
+            page = client.get(reply_url).json()
+            events = page["uart"]
+            assert len(events) == 2 and page["next_cursor"]
+            params = {"cursor": page["next_cursor"]}
+            assert client.get(address, params=params).status_code == 400
+            assert client.get(reply_url, params=params | {"from_ns": 0}).status_code == 400
+            while page["next_cursor"]:
+                page = client.get(reply_url, params={"cursor": page["next_cursor"]}).json()
+                events.extend(page["uart"])
+            assert events == original_uart
+        with engine.begin() as db:
+            db.execute(
+                text("UPDATE virtual_runs SET journal='{}' WHERE attempt_id=:id"), {"id": ids[0]}
+            )
+        corrupt = client.get(measurements.replace(ids[1], ids[0])).json()
+        assert not corrupt["available"] and corrupt["reason"] and not corrupt["fragments"]
         context = {
             k: data["attempt"]["submission"][k]
             for k in (
@@ -3363,6 +3457,8 @@ def test_staff_attempt_journal(
             )
         assert client.get(path).json()["items"] == []
         assert client.get(detail + "/report").status_code == 404
+        assert client.get(measurements).status_code == 404
+        assert client.get(address).status_code == 404
 
 
 def test_staff_bench_control(
@@ -3634,7 +3730,7 @@ def test_virtual_test_run(engine: Engine, tmp_path: Path, monkeypatch: pytest.Mo
         version = content.publish(draft.item_id, expected_revision=1)
         rubric = content.publish(
             content.create(
-                "rubric", (EXAMPLES / "rubrics/uart_gpio_points.yaml").read_text("utf8")
+                "rubric", (EXAMPLES / "rubrics/uart_gpio_models.yaml").read_text("utf8")
             ).item_id,
             expected_revision=1,
         )
@@ -3847,6 +3943,41 @@ def test_virtual_test_run(engine: Engine, tmp_path: Path, monkeypatch: pytest.Mo
         assert runner.post(run + "/complete", headers=auth, json=completion).json() == result.json()
         assert user.get(operation).json()["status"] == "SUCCEEDED"
         assert user.get(path).json()["status"] == "COMPLETED"
+        measurement_url = path + "/measurements"
+        index = user.get(measurement_url).json()
+        assert index["available"] and index["test_id"] == index["run_id"] == test_id
+        assert index["attempt_id"] is None and index["evaluation_id"] is None
+        fragment = next(f for f in index["fragments"] if f["measurement"] == "first_on.trace")
+        assert "output" in fragment["criteria_ids"]
+        limits = {
+            (limit["criterion_id"], limit["quantity"], limit["max_ns"])
+            for f in index["fragments"]
+            for limit in f["limits"]
+            if limit["criterion_id"]
+        }
+        assert limits == {
+            ("boot_time", "up_to", 10_000_000),
+            ("boot_time", "up_to", 20_000_000),
+            ("on_time", "full_at", 10_000_000),
+            ("on_time", "zero_at", 50_000_000),
+        }
+        trace_url = measurement_url + "/" + fragment["id"]
+        assert user.get(trace_url).json()["channels"][0]["edges"]
+        assert (
+            user.get(measurement_url + "/" + str(assignment.firmware.object_id)).status_code == 404
+        )
+        with TestClient(app, base_url="https://testserver") as stranger:
+            peer_headers = headers() | {
+                "X-CSRF-Token": stranger.get(base + "/session").json()["csrf_token"]
+            }
+            assert (
+                stranger.post(
+                    base + "/session", json=other_login.model_dump(), headers=peer_headers
+                ).status_code
+                == 200
+            )
+            assert stranger.get(measurement_url).status_code == 404
+            assert stranger.get(trace_url).status_code == 404
         with engine.begin() as db:
             assert (
                 accepted_bundle(db, LocalFiles(tmp_path), api.Receipt.model_validate(result.json()))
@@ -3882,6 +4013,8 @@ def test_virtual_test_run(engine: Engine, tmp_path: Path, monkeypatch: pytest.Mo
             db.execute(text("UPDATE attempts SET available_at='infinity'"))
         assert user.get(path).status_code == 404
         assert user.get(operation).status_code == 404
+        assert user.get(measurement_url).status_code == 404
+        assert user.get(trace_url).status_code == 404
         assert launch(body, key).status_code == 404
         ready()
         assert claim().status_code == 204
