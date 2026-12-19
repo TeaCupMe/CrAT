@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import type { Schema, StaffClient } from "./client";
 import { createTrial, explainTrial, readChoices, readTrial, trialHistory } from "./testLaunch";
 import { Icon } from "./ui";
 import "./trial.css";
+
+const MeasurementViewer = lazy(() => import("./MeasurementViewer"));
 
 type Props = { api: StaffClient; actor: string; lab: Schema["Laboratory"]; exit: () => void };
 type Choices = Awaited<ReturnType<typeof readChoices>>;
@@ -17,7 +19,10 @@ const states = {
   FAILED: "Запуск не завершён", SUCCEEDED: "Измерения получены",
 };
 
-function Tracking({ api, id, forget }: Pick<Props, "api"> & { id: string; forget: () => void }) {
+function Tracking({ api, id, recent, forget }: Pick<Props, "api"> & {
+  id: string; recent: string[]; forget: (completed: boolean) => void;
+}) {
+  const [open, measure] = useState(false);
   const [result, update] = useState<Progress>();
   const [error, fail] = useState("");
   const [retry, refresh] = useState(0);
@@ -54,8 +59,14 @@ function Tracking({ api, id, forget }: Pick<Props, "api"> & { id: string; forget
     {!terminal && <p>Можно вернуться к лабораториям. Закрытие окна не отменяет запуск.</p>}
     <div className="actions">
       {error && <button onClick={() => refresh(retry + 1)}>Проверить статус</button>}
-      {(terminal || error) && <button onClick={forget}>{terminal ? "Новый запуск" : "Убрать из отслеживания"}</button>}
+      {result?.operation.status === "SUCCEEDED" &&
+        <button onClick={() => measure(true)}>Измерения</button>}
+      {(terminal || error) && <button onClick={() => forget(result?.operation.status === "SUCCEEDED")}>{terminal ? "Новый запуск" : "Убрать из отслеживания"}</button>}
     </div>
+    {open && result?.operation.status === "SUCCEEDED" && <Suspense fallback={<p role="status">Открываем измерения…</p>}>
+      <MeasurementViewer api={api} source={{ kind: "test", id }} close={() => measure(false)}
+        alternatives={recent.filter((other) => other !== id).map((other) => ({ id: other, label: "TEST · " + other }))} />
+    </Suspense>}
   </section>;
 }
 
@@ -82,6 +93,7 @@ function choices(items: Choices["targets"]) {
 }
 
 export default function TestLaunchPanel({ api, actor, lab, exit }: Props) {
+  const [recent, rememberRun] = useState<string[]>([]);
   const [history] = useState(() => trialHistory(actor, lab.id));
   const [id, track] = useState(history.read);
   const [stored, remember] = useState(true);
@@ -119,7 +131,10 @@ export default function TestLaunchPanel({ api, actor, lab, exit }: Props) {
     </div>
     <p>{lab.name} · Виртуальный стенд. Весь сценарий выполняется без оценки и без отправки в Moodle.</p>
     {!stored && <p role="alert">Хранилище вкладки недоступно. После перезагрузки статус может потеряться.</p>}
-    {id ? <Tracking key={id} api={api} id={id} forget={() => follow("")} /> :
+    {id ? <Tracking key={id} api={api} id={id} recent={recent} forget={(completed) => {
+      if (completed) rememberRun([id, ...recent].slice(0, 10));
+      follow("");
+    }} /> :
       <div className="trial-grid">
         <section className="card box">
           <div className="between">
