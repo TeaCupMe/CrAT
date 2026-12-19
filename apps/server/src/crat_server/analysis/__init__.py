@@ -17,10 +17,13 @@ from .functions import GpioWindow as GpioWindow
 from .functions import Outcome, gpio_window, uart_line
 from .journal import Journal, Records
 from .observations import Reception, Sample, Trace, Transmission
+from .signals import FUNCTIONS, Acquisition, calculate_signal, plan_signal
 
 VERSIONS = {
     name: AnalysisVersion(function=name, version="1.0.0") for name in ("gpio_window", "uart_line")
 }
+# The online grading path accepts only algorithms supported by its rubric engine.
+REPLAY_VERSIONS = VERSIONS | FUNCTIONS
 
 
 class MetricResult(Outcome):
@@ -61,16 +64,42 @@ class Plan:
     sample: str = ""
     at: int = 0
     duration: int = 0
+    acquisition: Acquisition | None = None
 
 
 def _plan(parsed: ParsedScenario, metric: dsl.Metric) -> Plan:
     """Resolve timings and signal names from the scenario, never from test identifiers."""
     source = metric.source
-    if metric.function not in VERSIONS or not isinstance(source, dsl.ObservationSource):
+    if metric.function not in REPLAY_VERSIONS or not isinstance(source, dsl.ObservationSource):
         raise ValueError(f"Не поддерживается метрика {metric.id} ({metric.function})")
     doc = parsed.model
     test = next(t for t in doc.tests if t.id == source.test)
     prefix, _, name = source.measurement.rpartition(".")
+    if metric.function in FUNCTIONS:
+        collection = test.steps
+        call_index = None
+        if prefix:
+            for index, step in enumerate(test.steps):
+                if isinstance(step, dsl.CallStep) and step.id == prefix:
+                    collection = doc.sequences[step.args.sequence].steps
+                    call_index = index
+                    break
+            else:
+                raise ValueError(f"Неизвестный вызов {prefix}")
+        signal = plan_signal(parsed, metric, collection, name)
+        if prefix and signal.tx:
+            signal = replace(signal, tx=f"{prefix}.{signal.tx}")
+        return Plan(
+            metric,
+            source,
+            prefix,
+            signal.position if call_index is None else call_index,
+            signal.tx,
+            signal.interface,
+            test.iterations or doc.defaults.iterations,
+            policy=signal.policy,
+            acquisition=signal,
+        )
     for index, step in enumerate(test.steps):
         if isinstance(step, dsl.CallStep) and step.id == prefix:
             position = index
@@ -128,6 +157,8 @@ def _plan(parsed: ParsedScenario, metric: dsl.Metric) -> Plan:
 def _calculate(records: Records, plan: Plan, iteration: int) -> Outcome:
     test = plan.source.test
     key = (test, iteration, plan.source.measurement)
+    if plan.acquisition is not None:
+        return calculate_signal(records, key, plan.acquisition)
     tx = records.read(Transmission, (test, iteration, plan.tx), "uart.send", "uart", plan.interface)
     if plan.metric.function == "gpio_window":
         trace = records.read(Trace, key, "gpio.capture.stop", "edge_detection", plan.pin)
@@ -215,7 +246,7 @@ def analyze(parsed: ParsedScenario, data: dict[str, Any]) -> Analysis:
                     test=test,
                     iteration=i,
                     measurement=plan.source.measurement,
-                    algorithm=VERSIONS[plan.metric.function],
+                    algorithm=REPLAY_VERSIONS[plan.metric.function],
                     **outcome.model_dump(),
                 )
             )

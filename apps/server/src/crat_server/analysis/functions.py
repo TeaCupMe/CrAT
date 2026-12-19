@@ -16,9 +16,27 @@ class GpioWindow(Contract):
     unchanged_high: bool
 
 
+class Statistics(Contract):
+    minimum: float
+    maximum: float
+    mean: float
+    stddev: float
+
+
+class PwmStats(Contract):
+    periods: int
+    enough_periods: bool
+    constant: bool | None
+    window_high_percent: float
+    period_ns: Statistics | None
+    frequency_hz: Statistics | None
+    duty_percent: Statistics | None
+    aggregate_frequency_hz: float | None
+
+
 class Outcome(Contract):
     status: Literal["ok", "timeout", "skipped", "uncertain", "technical_error"]
-    value: GpioWindow | str | None = None
+    value: GpioWindow | PwmStats | str | float | bool | None = None
     reason: str | None = None
     uncertainty_ns: int | None = None
     elapsed_ns: int | None = None
@@ -40,9 +58,14 @@ def _check_tx(tx: Transmission, *records: Observation) -> None:
 
 
 def uart_line(
-    tx: Transmission, rx: Reception, timeout_ns: int, late: Reception | None = None
+    tx: Transmission,
+    rx: Reception,
+    timeout_ns: int,
+    late: Reception | None = None,
+    *,
+    expected: bytes | None = None,
 ) -> Outcome:
-    """Use the first complete CR LF and its last byte, never the wait return time."""
+    """Use the byte completing the first line or fixed-length binary packet."""
     _check_tx(tx, rx)
     deadline = tx.end_ns + timeout_ns
     if rx.source != tx.source or rx.deadline_ns != deadline or rx.status == "flushed":
@@ -66,19 +89,27 @@ def uart_line(
         data += bytes.fromhex(late.data_hex)
         times += late.byte_times_ns
         precision = max(precision, _precision(tx) + _precision(late))
-    delimiter = data.find(b"\r\n")
-    lf = times[delimiter + 1] if delimiter >= 0 else None
-    required_end = min(deadline, lf) if lf is not None else deadline
+    if expected is not None:
+        if not expected:
+            raise ValueError("empty_packet")
+        length = len(expected)
+    else:
+        delimiter = data.find(b"\r\n")
+        length = delimiter + 2 if delimiter >= 0 else 0
+    last = times[length - 1] if 0 < length <= len(times) else None
+    required_end = min(deadline, last) if last is not None else deadline
     if rx.end_ns < required_end:
         raise ValueError("short_receive_window")
     rx.require_complete_through(required_end + precision)
-    if lf is not None:
-        elapsed = lf - tx.end_ns
+    if last is not None:
+        elapsed = last - tx.end_ns
         if elapsed + precision <= timeout_ns:
             # Latin-1 preserves all bytes. Non-ASCII lines cannot equal the expected ASCII.
             return Outcome(
                 status="ok",
-                value=data[: delimiter + 2].decode("latin1"),
+                value=data[:length].decode("latin1")
+                if expected is None
+                else data[:length] == expected,
                 uncertainty_ns=precision,
                 elapsed_ns=elapsed,
                 limit_ns=timeout_ns,
@@ -86,7 +117,7 @@ def uart_line(
         if elapsed - precision <= timeout_ns:
             return Outcome(
                 status="uncertain",
-                reason="lf_near_deadline",
+                reason="lf_near_deadline" if expected is None else "packet_near_deadline",
                 uncertainty_ns=precision,
                 elapsed_ns=elapsed,
                 limit_ns=timeout_ns,
@@ -98,10 +129,12 @@ def uart_line(
             uncertainty_ns=precision,
             limit_ns=timeout_ns,
         )
+    missing = "no_complete_line" if expected is None else "short_packet"
+    delayed = "late_lf" if expected is None else "late_packet"
     return Outcome(
         status="timeout",
-        reason="late_lf" if lf is not None else "no_complete_line",
-        elapsed_ns=None if lf is None else lf - tx.end_ns,
+        reason=delayed if last is not None else missing,
+        elapsed_ns=None if last is None else last - tx.end_ns,
         limit_ns=timeout_ns,
         uncertainty_ns=precision,
     )
