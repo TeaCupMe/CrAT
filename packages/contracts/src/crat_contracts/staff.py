@@ -416,6 +416,22 @@ class RetentionChange(Revision):
     reason: Annotated[Text, Field(max_length=1024)]
 
 
+class EvidenceRun(Contract):
+    run_id: UUID
+    mode: Literal["demo", "virtual", "physical"]
+    profile: VersionRef | None
+    runner_version: Text | None
+    manifest_sha256: Sha256 | None
+    accepted_at: AwareDatetime | None
+
+
+class AttemptEvidence(Document):
+    attempt_id: UUID
+    run_id: UUID | None
+    evaluation_id: UUID | None
+    runs: tuple[EvidenceRun, ...]
+
+
 class MeasurementIndex(Document):
     attempt_id: UUID | None
     test_id: UUID | None

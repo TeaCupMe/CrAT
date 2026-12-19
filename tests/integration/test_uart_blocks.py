@@ -297,3 +297,40 @@ def test_block_limits_apply_independently() -> None:
     codec.check_block_budget(65_536, 1_048_576)
     with pytest.raises(ValueError):
         codec.check_block_budget(256, 1_048_577)
+
+
+def test_block_window_without_grade() -> None:
+    from uuid import uuid4
+
+    from crat_contracts import staff
+    from crat_server.analysis.journal import Journal
+    from crat_server.authorization import Principal
+    from crat_server.measurements import Window, fragments
+    from crat_server.pagination import Pagination
+
+    report, job, lab = _fixture()
+    bundle = pack_physical_journal(report, job.run.id, job.profile)
+    journal = Journal.model_validate(_restore(bundle, job, lab))
+    rows = list(fragments(job.run.id, None, journal, None, [], None))
+    data = staff.MeasurementIndex(
+        schema_version="1.0",
+        attempt_id=uuid4(),
+        test_id=None,
+        run_id=job.run.id,
+        scenario_sha256=journal.scenario_sha256,
+        evaluation_id=None,
+        available=True,
+        reason=None,
+        fragments=tuple(row.info for row in rows),
+    )
+    assert all(not item.metrics and not item.criteria_ids for item in data.fragments)
+    reply = next(row for row in rows if row.info.measurement == "boot.reply")
+    assert reply.info.clock == "linux.monotonic"
+    page = Pagination(b"test", Principal("staff", uuid4()), "test", {})
+    blocks = reply.page(data, Window(), page).uart
+    assert [bytes.fromhex(e.hex) for e in blocks] == [b"O", b"FF\r\n"]
+    assert blocks[0].at_ns == blocks[1].at_ns
+    assert (
+        reply.page(data, Window(from_ns=blocks[0].at_ns, to_ns=blocks[0].at_ns), page).uart
+        == blocks
+    )

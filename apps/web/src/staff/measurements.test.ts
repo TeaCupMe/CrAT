@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createStaffClient } from "./client";
-import { readIndex, readWindow, validateIndex, fullWindow, type Source, type Index, type Page, type Fragment } from "./measurements";
+import { createStaffClient, type Schema } from "./client";
+import { compareSource, readIndex, readWindow, validateIndex, fullWindow, type Source, type Index, type Page, type Fragment } from "./measurements";
 import { alignedWindow, adjustWindow, edgeTimes, searchBytes, serialText, delta } from "./traceMath";
 import { digitalVcd, exportTrace, summaryCsv } from "./traceExport";
 
@@ -34,6 +34,29 @@ const bounds = fullWindow(part);
 const signal = new AbortController().signal;
 
 describe("K5 measurement windows and ownership", () => {
+  it("accepts only the selected physical run without a grade and exports distinct host blocks", async () => {
+    const evidence: Schema["EvidenceRun"] = { mode: "physical", run_id: index.run_id, runner_version: "1.1",
+      profile: { id: crypto.randomUUID(), sha256: "a".repeat(64), version: 1 },
+      manifest_sha256: "b".repeat(64), accepted_at: new Date().toISOString() };
+    const hardware = { ...source, evidence };
+    const data = { ...index, evaluation_id: null };
+    const blocks = [{ at_ns: 125, direction: "rx", hex: "4f" }, { at_ns: 125, direction: "rx", hex: "4b" }];
+    const client = createStaffClient(async (url) => Response.json(
+      String(url).endsWith("measurements") ? data : { ...page, channels: [], uart: blocks }));
+    expect(() => validateIndex(source, data)).toThrow();
+    expect(() => validateIndex(hardware, { ...data, run_id: crypto.randomUUID() })).toThrow();
+    const live = await readIndex(client, hardware, signal);
+    const json = await exportTrace(client, hardware, live, part.id, bounds, "window.json", signal);
+    expect(JSON.parse(await json.text())).toMatchObject({
+      mode: "physical", uart_calibrated: false, uart_rx: "host_block_timestamps", page: { uart: blocks },
+    });
+    const other = crypto.randomUUID();
+    const virtual = createStaffClient(async () => Response.json({
+      schema_version: "1.0", attempt_id: other, evaluation_id: index.evaluation_id,
+      run_id: evidence.run_id, runs: [{ ...evidence, mode: "virtual" }],
+    }));
+    await expect(compareSource(virtual, hardware, other, signal)).rejects.toThrow("типа стенда");
+  });
   it("never accepts a different test, attempt, run, unsafe time or missing bounds", async () => {
     expect(() => validateIndex(source, { ...index, attempt_id: "another" })).toThrow();
     expect(() => validateIndex(test, { ...index, attempt_id: null, test_id: test.id })).toThrow();

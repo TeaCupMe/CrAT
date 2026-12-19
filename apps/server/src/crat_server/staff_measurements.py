@@ -1,4 +1,4 @@
-"""K5. Read only the journal selected by a staff report or the caller's own TEST."""
+"""K5. Read accepted, authorized evidence for a submission or the caller's own TEST."""
 
 from dataclasses import dataclass
 from hashlib import sha256
@@ -16,7 +16,7 @@ from crat_scenario import ParsedScenario, parse_scenario
 from . import staff_access as access
 from . import staff_journal, staff_trials
 from .analysis import Analysis, analyze, metric_plans
-from .analysis.bundle import restore_report
+from .analysis.bundle import restore_physical_report, restore_report
 from .analysis.journal import Journal
 from .artifacts import IntegrityError, configured_files
 from .attempts import load_attempt
@@ -49,7 +49,7 @@ class Source:
     def _network(self, db: Connection) -> tuple[ParsedScenario, dict[str, Any]]:
         row = db.execute(
             text("""
-            SELECT assignment,receipt,protocol_version FROM runner_runs
+            SELECT assignment,receipt,protocol_version,mode FROM runner_runs
             WHERE id=:run AND status='COMPLETED'
               AND (attempt_id=:attempt OR test_id=:test)
         """),
@@ -65,9 +65,26 @@ class Source:
         receipt = api.Receipt.model_validate(row.receipt)
         if assignment.run.id != self.run or receipt.run_id != self.run:
             raise ValueError("Mismatched receipt")
+        origin = assignment.run.origin
+        if self.attempt is not None:
+            submission = load_attempt(db, self.attempt).submission
+            if (
+                origin.type != "STUDENT"
+                or origin.attempt_id != self.attempt
+                or assignment.firmware.sha256 != submission.firmware.sha256
+            ):
+                raise ValueError("Mismatched submission")
+        elif origin.type != "TEST" or origin.request_id != self.run:
+            raise ValueError("Mismatched TEST")
         bundle = accepted_bundle(db, configured_files(), receipt)
         lab = parse_scenario(scenario_source(db, assignment))
         profile = Content(db).version(assignment.profile.id).source_yaml.encode()
+        if row.mode == "physical" and self.attempt is not None:
+            return lab, restore_physical_report(
+                bundle, assignment, lab, profile, manifest_sha256=receipt.manifest_sha256
+            )
+        if row.mode != "virtual" or (self.attempt is not None and self.evaluation is None):
+            raise ValueError("Unexpected evidence source")
         return lab, restore_report(
             bundle, assignment, receipt, lab, profile, protocol_version=row.protocol_version
         )
@@ -81,6 +98,10 @@ class Source:
                 # TEST can be used before a scenario has supported metrics.
                 return lab, raw, None
             return lab, raw, analysis
+        if self.evaluation is None:
+            # Accepted physical measurements are useful even without a grade.
+            lab, raw = self._network(db)
+            return lab, raw, None
         attempt = load_attempt(db, self.attempt)
         run, analysis, _ = saved_source(db, attempt)
         if run:
@@ -137,7 +158,7 @@ class Source:
                 reason = (
                     "Срок хранения исходных измерений истёк. Анализ сигналов и экспорт недоступны."
                 )
-                if self.attempt:
+                if self.evaluation:
                     reason += " Сохранённые метрики остаются в отчёте."
         index = staff.MeasurementIndex(
             schema_version="1.0",
@@ -153,17 +174,81 @@ class Source:
         return index, by_id
 
 
-def _attempt(db: Connection, actor: Principal, key: UUID) -> Source:
+def _selection(
+    db: Connection, actor: Principal, key: UUID
+) -> tuple[staff.AttemptEvidence, UUID | None]:
     access.require(db, actor, staff_journal.scope(db, actor, key), "read_attempts")
-    row = staff_journal.report_state(db, key)
+    Owner(key, False).lock(db, write=False)
+    attempt = load_attempt(db, key)
+    runs: list[staff.EvidenceRun] = []
+    selected: UUID | None = None
+    evaluation: UUID | None = None
+    rubric: UUID | None = None
+    for r in db.execute(
+        text("""
+            SELECT id,mode,runner_version,assignment->'profile' AS profile,receipt
+            FROM runner_runs WHERE attempt_id=:key ORDER BY number
+        """),
+        {"key": key},
+    ):
+        receipt = api.Receipt.model_validate(r.receipt) if r.receipt else None
+        if receipt and receipt.run_id != r.id:
+            raise ApiProblem(404, "not_found")
+        runs.append(
+            staff.EvidenceRun(
+                run_id=r.id,
+                mode=r.mode,
+                runner_version=r.runner_version,
+                profile=r.profile,
+                manifest_sha256=receipt.manifest_sha256 if receipt else None,
+                accepted_at=receipt.accepted_at if receipt else None,
+            )
+        )
+        if receipt and r.mode == "physical":
+            selected = r.id
+    if attempt.grade:
+        row = staff_journal.report_state(db, key)
+        selected = row["run_id"]
+        evaluation = row["evaluation_id"] or uuid5(key, "virtual-evaluation")
+        rubric = (
+            row["rubric_id"]
+            or Content(db).check_version(attempt.submission.check_version_id).rubric.id
+        )
+        if not selected:
+            selected = uuid5(key, "virtual-run")
+            runs.append(
+                staff.EvidenceRun(
+                    run_id=selected,
+                    mode="demo",
+                    profile=None,
+                    runner_version=None,
+                    manifest_sha256=None,
+                    accepted_at=None,
+                )
+            )
+        elif not any(r.run_id == selected and r.accepted_at for r in runs):
+            raise ApiProblem(404, "not_found")
+    return staff.AttemptEvidence(
+        schema_version="1.0",
+        attempt_id=key,
+        run_id=selected,
+        evaluation_id=evaluation,
+        runs=tuple(runs),
+    ), rubric
+
+
+@router.get("/attempts/{id}/evidence", operation_id="getAttemptEvidence")
+def attempt_evidence(request: Request, id: UUID) -> staff.AttemptEvidence:
+    with access.staff_engine().begin() as db:
+        return _selection(db, access.teacher(request, db), id)[0]
+
+
+def _attempt(db: Connection, actor: Principal, key: UUID) -> Source:
+    evidence, rubric = _selection(db, actor, key)
+    if evidence.run_id is None:
+        raise ApiProblem(404, "not_found")
     check = Content(db).check_version(load_attempt(db, key).submission.check_version_id)
-    return Source(
-        row["run_id"] or uuid5(key, "virtual-run"),
-        row["evaluation_id"] or uuid5(key, "virtual-evaluation"),
-        key,
-        row["rubric_id"] or check.rubric.id,
-        check.scenario.sha256,
-    )
+    return Source(evidence.run_id, evidence.evaluation_id, key, rubric, check.scenario.sha256)
 
 
 def _test(db: Connection, actor: Principal, key: UUID) -> Source:

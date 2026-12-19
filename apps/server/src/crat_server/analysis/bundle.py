@@ -153,7 +153,7 @@ def _samples(
     )
 
 
-class _BlockReception(Reception):
+class BlockReception(Reception):
     block_sizes: tuple[int, ...]
 
 
@@ -247,7 +247,7 @@ def _observation(
         else:
             data, times, sizes = codec.decode_rx_blocks(raw)
             codec.check_physical_uart(index, step, item, ref, late, times)
-            return _BlockReception.model_validate(
+            return BlockReception.model_validate(
                 dict(
                     base,
                     **loss,

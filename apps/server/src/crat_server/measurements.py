@@ -17,7 +17,7 @@ from crat_contracts.common import Contract, PositiveCount
 from crat_scenario.values import REF
 
 from .analysis import Analysis, MetricResult, Plan
-from .analysis.bundle import EmptyTransmission
+from .analysis.bundle import BlockReception, EmptyTransmission
 from .analysis.functions import AggregateValue
 from .analysis.journal import Address, Journal
 from .analysis.observations import Reception, Sample, Trace, Transmission
@@ -133,6 +133,16 @@ def _uart_events(item: Transmission | Reception) -> Iterator[_Event]:
         # The journal records one interval per send, not invented byte times.
         for start in range(0, len(item.data_hex), 1024):
             yield _Event(item.start_ns, "", item.data_hex[start : start + 1024].lower(), "tx")
+    elif isinstance(item, BlockReception):
+        # Linux timestamps a read, not each byte. Preserve even adjacent reads
+        # with identical timestamps. K3 has already checked block dimensions.
+        start = 0
+        for size in item.block_sizes:
+            end = start + size
+            yield _Event(
+                item.byte_times_ns[start], "", item.data_hex[start * 2 : end * 2].lower(), "rx"
+            )
+            start = end
     else:
         for index, at in enumerate(item.byte_times_ns):
             yield _Event(at, "", item.data_hex[2 * index : 2 * index + 2].lower(), "rx")
@@ -225,6 +235,12 @@ class Fragment:
         )
 
 
+def _reception(data: dict[str, object]) -> Reception:
+    if "block_sizes" in data:
+        return BlockReception.model_validate(data)
+    return Reception.model_validate(data)
+
+
 def _readings(journal: Journal) -> dict[Address, _Reading]:
     records: dict[Address, _Reading] = {}
     for position, step in enumerate(journal.steps):
@@ -249,10 +265,10 @@ def _readings(journal: Journal) -> dict[Address, _Reading]:
                 else Transmission.model_validate(data)
             )
         elif step.operation in ("uart.receive.wait", "uart.flush"):
-            value = Reception.model_validate(data)
+            value = _reception(data)
         else:
             continue
-        late = Reception.model_validate(step.late) if step.late else None
+        late = _reception(step.late) if step.late else None
         # The K3 1.1 namespace is disjoint from per-iteration measurements.
         name = f"@phase/{position}" if phase else step.measurement
         assert name

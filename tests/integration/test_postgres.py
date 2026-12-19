@@ -3328,7 +3328,7 @@ def test_staff_attempt_journal(
             client.post("/api/v1/lms/check-catalog", json=access, headers=headers).status_code
             == 200
         )
-        for suffix in ("", "/report"):
+        for suffix in ("", "/report", "/evidence", "/measurements"):
             assert client.get(f"{prefix}/attempts/{hidden.id}" + suffix).status_code == 404
         first = client.get(path, params={"limit": 1}).json()
         assert len(first["items"]) == 1 and first["next_cursor"]
@@ -3356,6 +3356,11 @@ def test_staff_attempt_journal(
         assert index["attempt_id"] == ids[1] and index["test_id"] is None
         assert index["run_id"] == report.json()["run_id"]
         assert index["evaluation_id"] == report.json()["evaluation_id"]
+        evidence = client.get(detail + "/evidence").json()
+        assert evidence["run_id"] == index["run_id"]
+        assert evidence["evaluation_id"] == index["evaluation_id"]
+        assert [run["mode"] for run in evidence["runs"]] == ["demo"]
+        assert evidence["runs"][0]["manifest_sha256"] is None
         assert index["scenario_sha256"] == hashlib.sha256(LAB.encode()).hexdigest()
         assert "object_id" not in listing.text
         entries = {item["measurement"]: item for item in index["fragments"]}
