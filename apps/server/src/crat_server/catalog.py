@@ -255,6 +255,26 @@ ENDPOINTS = (
     ),
     Endpoint("put", "staff/benches/{id}", "updateBench", staff.UpdateBench, staff.Bench),
     Endpoint("get", "staff/benches/{id}/health", "getBenchHealth", None, staff.BenchHealth),
+    Endpoint(
+        "get", "staff/attempts/{id}/retention", "getAttemptRetention", None, staff.RetentionView
+    ),
+    Endpoint(
+        "put",
+        "staff/attempts/{id}/retention",
+        "setAttemptRetention",
+        staff.RetentionChange,
+        staff.RetentionView,
+    ),
+    Endpoint(
+        "get", "staff/test-runs/{id}/retention", "getTestRetention", None, staff.RetentionView
+    ),
+    Endpoint(
+        "put",
+        "staff/test-runs/{id}/retention",
+        "setTestRetention",
+        staff.RetentionChange,
+        staff.RetentionView,
+    ),
     Endpoint("get", "staff/benches/{id}/profile", "getBenchProfile", None, staff.BenchProfile),
     Endpoint(
         "post",
@@ -527,6 +547,8 @@ def operation(endpoint: Endpoint) -> Json:
             "setMemberRoles",
             "renameLaboratory",
             "setReportPolicy",
+            "setTestRetention",
+            "setAttemptRetention",
             "resolveGradeConflict",
             "setManualGrade",
             "confirmRecalculation",
