@@ -6,15 +6,13 @@ import re
 import sys
 from hashlib import sha256
 from pathlib import Path
-from typing import Literal
 
+from crat_runner.jlink_capture import PLATFORM, check_identity
 from crat_runner.pi_inventory import pinned
-from crat_scenario.hardware import get_platform
 from crat_scenario.image import MAX_FIRMWARE_BYTES, image_error
 
 BASELINE = Path(__file__).resolve().parents[1] / "firmware/f411/SHA256SUMS"
 PAIR = ("reference", "partial")
-PLATFORM = get_platform("stm32f411ceu6")
 
 
 class CheckError(ValueError):
@@ -62,22 +60,15 @@ def known_pair(directory: Path) -> dict[str, bytes]:
     return pair
 
 
-def _register(path: Path, size: Literal[2, 4]) -> int:
-    raw = _read(path, size)
-    if len(raw) != size:
-        raise CheckError("short_register")
-    return int.from_bytes(raw, "little")
-
-
 def verify_readbacks(pair: dict[str, bytes], records: Path) -> None:
     """Compare two saved snapshots. Files cannot establish provenance, H1 or H3."""
     for key in PAIR:
-        # ST RM0383 and the CMSIS STM32F411xE device header.
-        # Device ID is shared with xC. Confirm the Flash-size register separately.
-        idcode = _register(records / f"{key}.idcode.bin", 4)
-        size_kib = _register(records / f"{key}.flash-kib.bin", 2)
-        if idcode & 0xFFF != 0x431 or size_kib * 1024 != PLATFORM.flash.size_bytes:
-            raise CheckError("unexpected_target")
+        idcode = _read(records / f"{key}.idcode.bin", 4)
+        size_kib = _read(records / f"{key}.flash-kib.bin", 2)
+        try:
+            check_identity(idcode, size_kib)
+        except ValueError as error:
+            raise CheckError("unexpected_target") from error
         if _read(records / f"{key}.readback.bin", MAX_FIRMWARE_BYTES) != pair[key]:
             raise CheckError("readback_mismatch_" + key)
 
