@@ -112,12 +112,15 @@ class Jobs:
             JobRequest(schema_version="1.0", payload=Maintenance(kind=kind, slot=slot))
         )
 
-    def claim(self, worker_id: UUID, *, seconds: int = 60) -> JobSnapshot | None:
+    def claim(
+        self, worker_id: UUID, *, seconds: int = 60, kind: str | None = None
+    ) -> JobSnapshot | None:
         return self._one(
             """
             WITH ready AS (
                 SELECT id FROM background_jobs
                 WHERE status IN ('PENDING','RETRY_WAIT') AND available_at <= statement_timestamp()
+                AND (CAST(:kind AS text) IS NULL OR request->'payload'->>'kind'=:kind)
                 ORDER BY available_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
             )
             UPDATE background_jobs AS j SET status='RUNNING', tries=tries+1,
@@ -125,6 +128,7 @@ class Jobs:
             FROM ready WHERE j.id=ready.id RETURNING j.*
         """,
             worker=worker_id,
+            kind=kind,
             token=uuid4(),
             duration=_duration(seconds),
         )
@@ -203,14 +207,18 @@ class Jobs:
         with self.db.begin_nested():
             return self._failure(self._lock(job_id, token), error, on_terminal)
 
-    def recover_one(self, on_terminal: Effect) -> JobSnapshot | None:
+    def recover_one(self, on_terminal: Effect, *, kind: str | None = None) -> JobSnapshot | None:
         """Scheduler handles a lost worker even when it held the last allowed try."""
         with self.db.begin_nested():
-            expired = self._one("""
+            expired = self._one(
+                """
                 SELECT * FROM background_jobs
                 WHERE status='RUNNING' AND expires_at<=statement_timestamp()
+                AND (CAST(:kind AS text) IS NULL OR request->'payload'->>'kind'=:kind)
                 ORDER BY expires_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
-            """)
+            """,
+                kind=kind,
+            )
             return self._failure(expired, "lease_expired", on_terminal) if expired else None
 
     def restart(self, job_id: UUID, generation: int, on_restart: Effect) -> JobSnapshot:

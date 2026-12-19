@@ -78,7 +78,9 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
     with engine.begin() as connection:
         upgrade(connection)
         context = MigrationContext.configure(connection)
-        assert context.get_current_heads() == ("0011_runner_results",)
+        assert context.get_current_heads() == ("0012_evaluations",)
+        command.downgrade(migration_config(connection), "0011_runner_results")
+        assert connection.scalar(text("SELECT to_regclass('evaluations')")) is None
         command.downgrade(migration_config(connection), "0010_runner")
         assert connection.scalar(text("SELECT to_regclass('runner_parts')")) is None
         command.downgrade(migration_config(connection), "0009_virtual_runs")
