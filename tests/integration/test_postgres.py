@@ -395,7 +395,7 @@ def test_recover_primary_evaluation_after_crashes(engine: Engine) -> None:
     # S5/S6 boundary doubles. No unique constraint on effects to mask duplicate callbacks.
     with engine.begin() as db:
         db.execute(text("CREATE TABLE accepted (run_id uuid PRIMARY KEY)"))
-        db.execute(text("CREATE TABLE evaluations (run_id uuid, score text)"))
+        db.execute(text("CREATE TABLE trial_evaluations (run_id uuid, score text)"))
 
     def accept(db: Connection) -> JobSnapshot:
         db.execute(text("INSERT INTO accepted VALUES (:id)"), {"id": assignment.run.id})
@@ -467,7 +467,7 @@ def test_recover_primary_evaluation_after_crashes(engine: Engine) -> None:
     def persist(db: Connection, job: JobSnapshot) -> None:
         assert job.request == request
         db.execute(
-            text("INSERT INTO evaluations VALUES (:id,:score)"),
+            text("INSERT INTO trial_evaluations VALUES (:id,:score)"),
             {"id": task.receipt.run_id, "score": score},
         )
         Jobs(db).enqueue(delivery)
@@ -489,7 +489,7 @@ def test_recover_primary_evaluation_after_crashes(engine: Engine) -> None:
 
         with pytest.raises(LeaseLost):
             queue.complete(current.id, token, expires_during_write)
-        assert db.scalar(text("SELECT count(*) FROM evaluations")) == 0
+        assert db.scalar(text("SELECT count(*) FROM trial_evaluations")) == 0
         assert db.scalar(text("SELECT count(*) FROM background_jobs")) == 1
         _expire(db)
     with engine.begin() as db:
@@ -511,7 +511,9 @@ def test_recover_primary_evaluation_after_crashes(engine: Engine) -> None:
         assert follow_up and follow_up.request == delivery and follow_up.token
         queue.fail(follow_up.id, follow_up.token, "service_unavailable", _unexpected)
         assert queue.claim(uuid4()) is None
-        assert db.execute(text("SELECT * FROM evaluations")).all() == [(assignment.run.id, "4.25")]
+        assert db.execute(text("SELECT * FROM trial_evaluations")).all() == [
+            (assignment.run.id, "4.25")
+        ]
         assert db.scalar(text("SELECT count(*) FROM background_jobs")) == 2
         next_delivery = JobRequest(
             schema_version="1.0",
