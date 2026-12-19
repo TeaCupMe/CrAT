@@ -10,7 +10,7 @@ export type StaffView = {
 
 export type Command = { username: string; password: string } | "logout" | { membersOf: string };
 
-async function readPages<T>(
+export async function readPages<T>(
   signal: AbortSignal,
   fetchPage: (cursor?: string) => Promise<{ items: T[]; next_cursor: string | null }>,
 ): Promise<T[]> {

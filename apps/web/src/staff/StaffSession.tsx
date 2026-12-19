@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createStaffClient } from "./client";
 import { readStaff, type Command, type StaffView } from "./session";
 import { Icon, roles } from "./ui";
@@ -8,6 +8,8 @@ import { Logo, preferredTheme, themeProps } from "../brand";
 import "./panel.css";
 import "./session.css";
 
+const Scenarios = lazy(() => import("./Scenarios"));
+
 export function StaffSession() {
   const [api] = useState(() => createStaffClient());
   const [view, show] = useState<StaffView>();
@@ -15,12 +17,15 @@ export function StaffSession() {
   const request = useRef<AbortController | null>(null);
   const [journal, setJournal] = useState("");
   const active = view?.labs.find((lab) => lab.id === journal && lab.permissions.includes("read_attempts"));
+  const [editor, setEditor] = useState("");
+  const editing = view?.labs.find((lab) => lab.id === editor && lab.permissions.includes("edit_scenarios"));
   const secure = location.protocol === "https:";
   const load = useCallback(
     async (command?: Command) => {
       request.current?.abort();
       const controller = new AbortController();
       request.current = controller;
+      setEditor("");
       setJournal("");
       show(undefined);
       fail("");
@@ -42,19 +47,36 @@ export function StaffSession() {
   }, [load, secure]);
   useEffect(() => {
     if (!view?.user) return;
-    const refresh = () => void load();
+    // A file picker or a second tab returns focus while the user still owns an unsaved buffer.
+    // Refresh the cookie without unmounting the editor for the same staff account.
+    const controller = new AbortController();
+    const identity = view.user.id;
+    const refresh = async () => {
+      if (!editing) return load();
+      try {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+        const session = await api("getSession", { signal });
+        if (controller.signal.aborted) return;
+        if (session.user?.id !== identity) return load();
+        const expires = Date.parse(session.expires_at);
+        if (expires !== view.expires) show({ ...view, expires });
+      } catch {
+        if (!controller.signal.aborted && view.expires <= Date.now()) void load();
+      }
+    };
     const timer = setTimeout(refresh, Math.max(1000, view.expires - Date.now()));
     window.addEventListener("focus", refresh);
     return () => {
+      controller.abort();
       clearTimeout(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [load, view]);
+  }, [api, editing, load, view]);
 
   const theme = preferredTheme();
   return (
     <div className="panel" {...themeProps(theme)}>
-      <main className="staff-session">
+      <main className={editing ? "scenario-screen" : "staff-session"}>
         <header className="between">
           <div className="brand">
             <Logo theme={theme} compact />
@@ -75,6 +97,10 @@ export function StaffSession() {
           </section>
         ) : !view ? (
           <p role="status">Проверяем сеанс…</p>
+        ) : editing ? (
+          <Suspense fallback={<p role="status">Открываем сценарии…</p>}>
+            <Scenarios key={editing.id} api={api} lab={editing} exit={() => void load()} />
+          </Suspense>
         ) : view.user ? (
           <>
             <section className="heading">
@@ -103,6 +129,12 @@ export function StaffSession() {
                   {lab.id === view.labs.find((item) => item.roles.includes("teacher"))?.id && (
                     <MoodleLink api={api} lab={lab.id} />
                   )}
+                  <div className="actions">
+                  {lab.permissions.includes("edit_scenarios") && (
+                    <button onClick={() => setEditor(lab.id)}>
+                      <Icon name="code" />Сценарии
+                    </button>
+                  )}
                   {lab.permissions.includes("read_attempts") && (
                     <button aria-expanded={active?.id === lab.id} onClick={() => setJournal(active?.id === lab.id ? "" : lab.id)}>
                       <Icon name="list" />{active?.id === lab.id ? "Скрыть журнал" : "Журнал сдач"}
@@ -118,6 +150,7 @@ export function StaffSession() {
                       {view.members?.lab === lab.id ? "Скрыть участников" : "Показать участников"}
                     </button>
                   )}
+                  </div>
                   {view.members?.lab === lab.id && (
                     <div className="lab-members">
                       <h3>Участники · {view.members.items.length}</h3>
