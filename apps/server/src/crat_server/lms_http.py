@@ -1,6 +1,6 @@
 """K4 delivery and status. The authenticated integration owns the external identifiers."""
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from functools import partial
 from typing import Annotated
@@ -28,7 +28,9 @@ router = APIRouter(prefix=API_PREFIX + "/lms", responses={422: {"model": ErrorRe
 
 
 @contextmanager
-def _transaction(request: Request, response: Response) -> Iterator[tuple[Connection, UUID]]:
+def _transaction(
+    request: Request, response: Response
+) -> Generator[tuple[Connection, UUID], None, None]:
     if request.url.scheme != "https":
         raise ApiProblem(403, "forbidden")
     response.headers["Cache-Control"] = "no-store"
