@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { StaffError } from "./client";
-import { readAttempt, resolveGrade, type RecordView } from "./journalData";
+import GradeDecision from "./GradeDecisionForm";
+import { readAttempt, type RecordView } from "./journalData";
 import type { Schema, StaffClient } from "./client";
 import { Badge, Icon, status, type Row, type ScreenProps } from "./ui";
 
@@ -15,50 +15,6 @@ const reasons: Record<string, string> = {
   checks_failed: "Выполнена часть проверок", skipped: "Пропущено", timeout: "Истекло время",
 };
 const score = (g: Schema["GradeRevision"]) => g.value + " / " + g.scale.maximum;
-
-function Resolution({ api, row, onSaved }: { api: StaffClient; row: Row; onSaved: () => void }) {
-  const [busy, pending] = useState(false);
-  const [message, warn] = useState("");
-  if (!row.grade) return null;
-  return (
-    <form className="resolution" onSubmit={async (event) => {
-      event.preventDefault();
-      if (busy) return;
-      const data = new FormData(event.currentTarget);
-      pending(true);
-      warn("");
-      try {
-        await resolveGrade(api, row, String(data.get("value")), String(data.get("reason")));
-        onSaved();
-      } catch (error) {
-        if (error instanceof StaffError && error.status === 403)
-          warn("Проверьте балл и подтвердите доступ заново в Moodle.");
-        else if (error instanceof StaffError && error.status === 409)
-          warn("Оценка изменилась. Обновите журнал перед повторной записью.");
-        else warn("Запись не подтверждена. Сначала проверьте историю оценок.");
-      } finally {
-        pending(false);
-      }
-    }}>
-      <h3>Решение преподавателя</h3>
-      <p>
-        Откройте «Настроить CrAT» в задании Moodle. Для конфликта этой попытки разрешите запись
-        итогового балла и в течение 60 секунд подтвердите здесь то же значение.
-        Если изменилась шкала, нужен отдельный пересчёт.
-      </p>
-      <label>Итог из {row.grade.scale.maximum}
-        <input name="value" type="number" min="0" max={row.grade.scale.maximum} step="0.00001" required />
-      </label>
-      <label>Основание решения
-        <input name="reason" pattern=".*\S.*" maxLength={500} required />
-      </label>
-      <button type="submit" className="primary" disabled={busy}>
-        {busy ? "Записываем…" : "Подтвердить новую оценку"}
-      </button>
-      {message && <p role="alert">{message}</p>}
-    </form>
-  );
-}
 
 function Detail({ api, row, onSaved }: { api: StaffClient; row: Row; onSaved: () => void }) {
   const [record, set] = useState<RecordView>();
@@ -92,7 +48,7 @@ function Detail({ api, row, onSaved }: { api: StaffClient; row: Row; onSaved: ()
       {report && (
         <>
           <h3>{receipt[report.delivery]}</h3>
-          {report.delivery === "blocked" && <Resolution api={api} row={row} onSaved={onSaved} />}
+          {report.delivery === "blocked" && <GradeDecision api={api} row={row} onSaved={onSaved} />}
           <p>{report.feedback}</p>
           <h3>Критерии проверки</h3>
           {report.criteria.map((criterion) => (
@@ -127,10 +83,26 @@ export function Journal({ api, lab, initialAssignment }: ScreenProps & { initial
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
     api("listAttempts", { path: { lab: lab.id }, query: { limit: 15, ...filter }, signal })
-      .then((data) => { if (!controller.signal.aborted) setPage(data); })
-      .catch(() => { if (!controller.signal.aborted) fail(true); });
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        setPage(data);
+        fail(false);
+        select((id) => data.items.some((item) => item.id === id) ? id : "");
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setPage(undefined);
+        select("");
+        fail(true);
+      });
     return () => controller.abort();
   }, [api, lab.id, filter]);
+  useEffect(() => {
+    // Returning from Moodle must not discard an unfinished decision or reveal a revoked assignment.
+    const refresh = () => change((current) => ({ ...current }));
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, []);
   useEffect(() => {
     const timer = setTimeout(() => load({ ...filter }), 5 * 60 * 1000);
     return () => clearTimeout(timer);
