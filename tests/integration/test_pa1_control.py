@@ -20,6 +20,7 @@ from crat_runner.demo import samples
 from crat_runner.simulation import Firmware
 from crat_scenario.hardware import get_platform
 from crat_server import (
+    evaluation_worker,
     lms_catalog,
     lms_http,
     lms_keys,
@@ -30,6 +31,7 @@ from crat_server import (
     sessions,
     staff_access,
 )
+from crat_server.artifacts import LocalFiles
 from crat_server.main import app
 
 K4 = "/api/v1/lms"
@@ -256,6 +258,16 @@ def test_pa1_control(control: Control) -> None:
         ).one() == ("physical", "0.1.0", "COMPLETED")
         with pytest.raises(ValueError):
             pa1_admin.invite(db, control.actor, control.attempt, "No second authorization")
+    result = evaluation_worker.process_one(control.engine, LocalFiles(control.root))
+    assert result and result.status == "SUCCEEDED", result
+    response = control.client.get(
+        f"{K4}/attempts/{control.attempt}",
+        headers=control.moodle,
+        params={"course_id": "7", "assignment_id": "42", "student_id": "19"},
+    )
+    assert response.json()["status"] == "COMPLETED", response.text
+    assert response.json()["grade"]["value"] == "100.00"
+    assert "не калиброваны" in response.json()["feedback"]
 
 
 def test_pa1_control_revoke(control: Control) -> None:

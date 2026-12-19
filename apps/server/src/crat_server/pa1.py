@@ -4,7 +4,7 @@ from uuid import UUID
 
 from sqlalchemy import Connection, text
 
-from crat_contracts.attempts import Attempt
+from crat_contracts.attempts import AnalysisVersion, Attempt
 
 from .content import Content
 from .rest import ApiProblem
@@ -16,6 +16,10 @@ SIZE = 972
 SCENARIO = "7ee06bd04a24ecb953ebf564ed343305fe5f5bc60bbe10a1db02f62449e2c8e2"
 PROFILE = "550a88a0a02ba2be5d9e724c57622b10e21c113f9e69d29db4463c9b5f2236b6"
 RUBRIC = "3fb85baa090af7d14f52cc86b24dc092443ae25651de819874d72d1fff708e41"
+ALGORITHMS = {
+    key: AnalysisVersion(function=key, version="1.0.0-pa1.1")
+    for key in ("gpio_window", "uart_line")
+}
 DRIVERS = {"probe": "linux.openocd_jlink", "serial": "linux.cp210x", "host_gpio": "linux.gpio_v2"}
 
 
@@ -33,6 +37,7 @@ def pinned(db: Connection, check_id: UUID, profile_id: UUID | None = None) -> bo
     return (
         check.scenario.sha256 == SCENARIO
         and check.rubric.sha256 == RUBRIC
+        and check.analysis == tuple(ALGORITHMS.values())
         and content.version(config.profile_id).reference().sha256 == PROFILE
     )
 

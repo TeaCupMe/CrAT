@@ -16,9 +16,10 @@ from crat_runner.demo import samples
 from crat_scenario import parse_scenario
 from crat_scenario.hardware import validate_profile
 
-from . import recalculation_worker, retention_worker
+from . import pa1, recalculation_worker, retention_worker
 from .analysis import Analysis
-from .analysis.bundle import analyze_bundle
+from .analysis.bundle import analyze_bundle, restore_physical_report
+from .analysis.pa1_functional import analyze_pa1
 from .artifacts import BlobStore, configured_files
 from .attempts import load_attempt
 from .content import Content
@@ -54,9 +55,9 @@ def _compute(
     receipt = payload.receipt
     with engine.connect() as db:
         params = {"run": receipt.run_id, "attempt": payload.attempt_id}
-        wire, protocol = db.execute(
+        wire, protocol, mode = db.execute(
             text("""
-            SELECT assignment,protocol_version FROM runner_runs
+            SELECT assignment,protocol_version,mode FROM runner_runs
             WHERE id=:run AND attempt_id=:attempt AND status='COMPLETED'
         """),
             params,
@@ -67,7 +68,16 @@ def _compute(
         check = content.check_version(payload.check_version_id)
         profile = content.version(assignment.profile.id)
         platform = validate_profile(HardwareProfile.model_validate(profile.document_jsonb))
-        allowed = {sha256(image).hexdigest() for image in samples(platform).values()}
+        if mode == "physical":
+            if (
+                not pa1.pinned(db, check.id, profile.id)
+                or assignment.firmware.size_bytes != pa1.SIZE
+                or protocol != "1.1"
+            ):
+                raise ValueError("Unapproved hardware assignment")
+            allowed = {pa1.IMAGE}
+        else:
+            allowed = {sha256(image).hexdigest() for image in samples(platform).values()}
         if (
             attempt.submission.check_version_id != check.id
             or attempt.status != "EVALUATING"
@@ -81,14 +91,25 @@ def _compute(
             raise ValueError("Inconsistent assignment or submission")
         source = content.version(check.scenario.id).source_yaml
         bundle = accepted_bundle(db, files, receipt)
-    analysis = analyze_bundle(
-        bundle,
-        assignment,
-        receipt,
-        parse_scenario(source),
-        profile.source_yaml.encode(),
-        protocol_version=protocol,
-    )
+    if mode == "physical":
+        lab = parse_scenario(source)
+        restored = restore_physical_report(
+            bundle,
+            assignment,
+            lab,
+            profile.source_yaml.encode(),
+            manifest_sha256=receipt.manifest_sha256,
+        )
+        analysis = analyze_pa1(lab, restored)
+    else:
+        analysis = analyze_bundle(
+            bundle,
+            assignment,
+            receipt,
+            parse_scenario(source),
+            profile.source_yaml.encode(),
+            protocol_version=protocol,
+        )
     with engine.connect() as db:
         result = evaluate_submission(
             Content(db), attempt.submission, analysis, engine_version=payload.engine_version
@@ -123,10 +144,18 @@ def _persist(
             "result": result.model_dump_json(),
         },
     )
+    physical = (
+        db.scalar(text("SELECT mode FROM runner_runs WHERE id=:id"), {"id": payload.receipt.run_id})
+        == "physical"
+    )
     if result.grade is None:
         db.execute(
-            text("UPDATE attempts SET status=:status WHERE id=:id"),
-            {"status": result.status, "id": attempt.id},
+            text("UPDATE attempts SET status=:status,feedback=:feedback WHERE id=:id"),
+            {
+                "status": result.status,
+                "id": attempt.id,
+                "feedback": "Неполные измерения PA1. Оценка не выставлена." if physical else None,
+            },
         )
         return
     save_result(
@@ -134,7 +163,12 @@ def _persist(
         attempt.id,
         GradeRevision(value=result.grade.value, scale=result.grade.scale, revision=1),
         public_report(db, attempt, result, analysis),
-        feedback="Расчёт по измерениям виртуального раннера. Прошивка не исполнялась.",
+        feedback=(
+            "Физический запуск BlackPill. Проверены ответы USART1 и переходы PA1. "
+            "Временные метки хоста не калиброваны. Точность по времени не оценивалась."
+        )
+        if physical
+        else "Расчёт по измерениям виртуального раннера. Прошивка не исполнялась.",
     )
 
 

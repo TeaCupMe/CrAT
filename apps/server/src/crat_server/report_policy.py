@@ -11,6 +11,7 @@ from crat_contracts.rest import PageQuery
 from crat_scenario import parse_scenario
 from crat_scenario.values import REF
 
+from . import pa1
 from .authorization import Principal
 from .content import Content, Version
 from .documents import Proportional, Rubric, WeightedCheck
@@ -125,7 +126,9 @@ def options(db: Connection, row: RowMapping) -> staff.AssignmentReportPolicy:
             criterion_ids=tuple(refs["metrics." + m.id]),
         )
         for m in scenario.model.metrics
-        if m.function == "uart_line" and "metrics." + m.id in refs
+        if m.function == "uart_line"
+        and "metrics." + m.id in refs
+        and check.rubric.sha256 != pa1.RUBRIC
     )
     changed = row["changed_at"]
     effective = (

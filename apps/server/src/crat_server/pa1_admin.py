@@ -82,9 +82,7 @@ def provision(db: Connection, staff: UUID, examples: Path) -> UUID:
                 "scenario_version_id": str(scenario.id),
                 "rubric_version_id": str(rubric.id),
                 "requirements_version_id": str(requirements.id),
-                "analysis": [
-                    {"function": name, "version": "1.0.0"} for name in ("gpio_window", "uart_line")
-                ],
+                "analysis": [a.model_dump() for a in pa1.ALGORITHMS.values()],
             }
         ),
     )

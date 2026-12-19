@@ -16,8 +16,9 @@ from crat_contracts.scenario import Scenario
 from crat_runner.demo import DEMO_LAB_ID, samples
 from crat_scenario.hardware import get_platform
 
+from . import pa1
 from .pagination import Position
-from .runner_store import ACTIVE, Capacity
+from .runner_store import ACTIVE, TIMING, Capacity
 
 
 class QueueQuery(PageQuery):
@@ -176,7 +177,28 @@ def entries(
                     reason=None,
                 )
                 continue
-            if row["origin"] == "TEST":
+            if lab == pa1.LAB:
+                # The reserved bench never counts toward shared capacity and a
+                # permit for a different submission cannot make this work ready.
+                permit = db.execute(
+                    text("""
+                    SELECT b.bench_id,b.heartbeat,b.heartbeat_at>=clock_timestamp()
+                       - make_interval(secs=>:ttl) AS fresh
+                    FROM pa1_permits p JOIN runner_benches b USING(bench_id)
+                    WHERE p.attempt_id=:id AND p.expires_at>clock_timestamp()
+                       AND b.mode='physical' AND b.token_digest IS NOT NULL
+                """),
+                    {"id": row["work_id"], "ttl": TIMING.offline_seconds},
+                ).one_or_none()
+                ready = bool(
+                    permit
+                    and permit.fresh
+                    and permit.heartbeat
+                    and permit.heartbeat["state"] == "READY"
+                    and permit.heartbeat["self_test"] == "PASSED"
+                )
+                match = Match({permit.bench_id} if permit else set(), int(ready))
+            elif row["origin"] == "TEST":
                 match = Match(
                     *capacity.trial(
                         lab, row["profile_id"], row["bench_id"], row["channels"], row["phases"]
