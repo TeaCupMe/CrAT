@@ -1080,11 +1080,9 @@
             "type": "integer"
           },
           "kind": {
-            "type": "string",
-            "enum": [
-              "binary"
-            ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "const": "binary",
+            "title": "Kind",
+            "type": "string"
           },
           "loop_indices": {
             "default": [],
@@ -1452,11 +1450,9 @@
         "additionalProperties": false,
         "properties": {
           "capability": {
-            "type": "string",
-            "enum": [
-              "logic_capture"
-            ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "const": "logic_capture",
+            "title": "Capability",
+            "type": "string"
           },
           "duration_ns": {
             "anyOf": [
@@ -2537,11 +2533,9 @@
             "type": "string"
           },
           "type": {
-            "type": "string",
-            "enum": [
-              "DIAGNOSTIC"
-            ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "const": "DIAGNOSTIC",
+            "title": "Type",
+            "type": "string"
           }
         },
         "required": [
@@ -2588,11 +2582,9 @@
             "type": "integer"
           },
           "kind": {
-            "type": "string",
-            "enum": [
-              "digital_edges"
-            ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "const": "digital_edges",
+            "title": "Kind",
+            "type": "string"
           },
           "loop_indices": {
             "default": [],
@@ -2691,11 +2683,9 @@
             "type": "integer"
           },
           "kind": {
-            "type": "string",
-            "enum": [
-              "digital_samples"
-            ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "const": "digital_samples",
+            "title": "Kind",
+            "type": "string"
           },
           "loop_indices": {
             "default": [],
@@ -2844,11 +2834,9 @@
             "type": "integer"
           },
           "kind": {
-            "type": "string",
-            "enum": [
-              "event"
-            ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "const": "event",
+            "title": "Kind",
+            "type": "string"
           },
           "loop_indices": {
             "default": [],
@@ -3163,11 +3151,9 @@
         "additionalProperties": false,
         "properties": {
           "capability": {
-            "type": "string",
-            "enum": [
-              "pwm_generation"
-            ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "const": "pwm_generation",
+            "title": "Capability",
+            "type": "string"
           },
           "frequency_hz": {
             "exclusiveMinimum": 0,
@@ -3220,12 +3206,12 @@
             "type": "string"
           },
           "role": {
-            "type": "string",
             "enum": [
               "drive",
               "observe"
             ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "title": "Role",
+            "type": "string"
           }
         },
         "required": [
@@ -3649,11 +3635,9 @@
             "type": "array"
           },
           "driver": {
-            "type": "string",
-            "enum": [
-              "rpi_gpio"
-            ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "const": "rpi_gpio",
+            "title": "Driver",
+            "type": "string"
           },
           "idle": {
             "const": "high_impedance",
@@ -5285,13 +5269,13 @@
         "additionalProperties": false,
         "properties": {
           "capability": {
-            "type": "string",
             "enum": [
               "digital_input",
               "digital_output",
               "edge_detection"
             ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "title": "Capability",
+            "type": "string"
           },
           "instrument": {
             "anyOf": [
@@ -5501,11 +5485,9 @@
         "additionalProperties": false,
         "properties": {
           "driver": {
-            "type": "string",
-            "enum": [
-              "jlink"
-            ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "const": "jlink",
+            "title": "Driver",
+            "type": "string"
           },
           "model": {
             "pattern": "\\S",
@@ -5810,11 +5792,9 @@
         "additionalProperties": false,
         "properties": {
           "capability": {
-            "type": "string",
-            "enum": [
-              "pulse_generation"
-            ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "const": "pulse_generation",
+            "title": "Capability",
+            "type": "string"
           },
           "duration_ns": {
             "anyOf": [
@@ -6896,11 +6876,9 @@
             "type": "string"
           },
           "role": {
-            "type": "string",
-            "enum": [
-              "reset"
-            ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "const": "reset",
+            "title": "Role",
+            "type": "string"
           }
         },
         "required": [
@@ -7413,11 +7391,9 @@
             "type": "integer"
           },
           "kind": {
-            "type": "string",
-            "enum": [
-              "scalar"
-            ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "const": "scalar",
+            "title": "Kind",
+            "type": "string"
           },
           "loop_indices": {
             "default": [],
@@ -8244,11 +8220,9 @@
             "type": "string"
           },
           "type": {
-            "type": "string",
-            "enum": [
-              "STUDENT"
-            ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "const": "STUDENT",
+            "title": "Type",
+            "type": "string"
           }
         },
         "required": [
@@ -8388,11 +8362,9 @@
             "type": "string"
           },
           "role": {
-            "type": "string",
-            "enum": [
-              "program"
-            ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "const": "program",
+            "title": "Role",
+            "type": "string"
           },
           "swclk": {
             "pattern": "\\S",
@@ -8612,11 +8584,9 @@
             "type": "string"
           },
           "type": {
-            "type": "string",
-            "enum": [
-              "TEST"
-            ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "const": "TEST",
+            "title": "Type",
+            "type": "string"
           }
         },
         "required": [
@@ -8731,11 +8701,9 @@
             "type": "string"
           },
           "role": {
-            "type": "string",
-            "enum": [
-              "uart"
-            ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "const": "uart",
+            "title": "Role",
+            "type": "string"
           }
         },
         "required": [
@@ -8796,11 +8764,9 @@
         "additionalProperties": false,
         "properties": {
           "capability": {
-            "type": "string",
-            "enum": [
-              "uart"
-            ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "const": "uart",
+            "title": "Capability",
+            "type": "string"
           },
           "instrument": {
             "anyOf": [
@@ -8908,11 +8874,9 @@
             "type": "integer"
           },
           "kind": {
-            "type": "string",
-            "enum": [
-              "uart_stream"
-            ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "const": "uart_stream",
+            "title": "Kind",
+            "type": "string"
           },
           "loop_indices": {
             "default": [],
@@ -9095,11 +9059,9 @@
         "additionalProperties": false,
         "properties": {
           "driver": {
-            "type": "string",
-            "enum": [
-              "usb_uart"
-            ],
-            "description": "discriminator enum property added by openapi-typescript"
+            "const": "usb_uart",
+            "title": "Driver",
+            "type": "string"
           },
           "model": {
             "pattern": "\\S",

@@ -2,6 +2,7 @@
 
 import argparse
 import time
+from hashlib import sha256
 from uuid import uuid4
 
 from sqlalchemy import Connection, Engine, text
@@ -9,8 +10,11 @@ from sqlalchemy.exc import OperationalError
 
 from crat_contracts.api import Assignment
 from crat_contracts.attempts import Attempt, GradeRevision
+from crat_contracts.hardware import HardwareProfile
 from crat_contracts.jobs import JobError, JobSnapshot, PrimaryEvaluation
+from crat_runner.demo import samples
 from crat_scenario import parse_scenario
+from crat_scenario.hardware import validate_profile
 
 from .analysis import Analysis
 from .analysis.bundle import analyze_bundle
@@ -60,6 +64,8 @@ def _compute(
         content = Content(db)
         check = content.check_version(payload.check_version_id)
         profile = content.version(assignment.profile.id)
+        platform = validate_profile(HardwareProfile.model_validate(profile.document_jsonb))
+        allowed = {sha256(image).hexdigest() for image in samples(platform).values()}
         if (
             attempt.submission.check_version_id != check.id
             or attempt.status != "EVALUATING"
@@ -67,6 +73,7 @@ def _compute(
             or assignment.run.origin.attempt_id != attempt.id
             or assignment.scenario != check.scenario
             or assignment.firmware != attempt.submission.firmware
+            or assignment.firmware.sha256 not in allowed
             or assignment.profile != profile.reference()
         ):
             raise ValueError("Inconsistent assignment or submission")
