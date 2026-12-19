@@ -5,18 +5,22 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from heapq import merge
 from itertools import islice
+from math import ceil
 from typing import Annotated, Literal
 from uuid import UUID, uuid5
 
 from pydantic import BaseModel, Field, JsonValue
 
 from crat_contracts import staff
+from crat_contracts.bundle import PHASES
 from crat_contracts.common import Contract, PositiveCount
 from crat_scenario.values import REF
 
 from .analysis import Analysis, MetricResult, Plan
+from .analysis.functions import AggregateValue
 from .analysis.journal import Address, Journal
 from .analysis.observations import Reception, Sample, Trace, Transmission
+from .analysis.series import REDUCTIONS, UNITS
 from .analysis.signals import Samples
 from .documents import Linear, Rubric, Stepped
 from .pagination import Pagination
@@ -57,7 +61,29 @@ def _values(quantity: str, value: JsonValue) -> Iterator[tuple[str, str | bool |
         yield quantity or "value", value if isinstance(value, bool) or value is None else str(value)
 
 
-def _quantity(metric: MetricResult) -> Iterator[staff.MeasurementMetric]:
+def _quantity(metric: MetricResult, plan: Plan | None) -> Iterator[staff.MeasurementMetric]:
+    if metric.algorithm.function in REDUCTIONS:
+        summary = metric.value
+        unit = uncertainty = value = None
+        quantity = "series." + metric.algorithm.function
+        if isinstance(summary, AggregateValue):
+            quantity = "series." + summary.quantity
+            suffix = summary.quantity.rpartition(".")[2]
+            value = str(summary.value)
+            if suffix in UNITS:
+                unit = suffix
+                uncertainty = ceil(summary.error * UNITS[suffix])
+            elif suffix == "percent":
+                unit = "%"
+        yield staff.MeasurementMetric(
+            id=metric.id,
+            quantity=quantity,
+            unit=unit,
+            value=value,
+            uncertainty_ns=uncertainty,
+            status=metric.status,
+        )
+        return
     values = list(_values("", metric.model_dump(mode="json")["value"]))
     if metric.elapsed_ns is not None or metric.limit_ns is not None:
         values.append(
@@ -74,8 +100,8 @@ def _quantity(metric: MetricResult) -> Iterator[staff.MeasurementMetric]:
             if field.endswith("_percent")
             else None
         )
-        if metric.algorithm.function in ("edge_delay", "edge_skew"):
-            unit = "ns"
+        if plan and name == "value" and metric.algorithm.function in ("edge_delay", "edge_skew"):
+            unit = plan.metric.unit or "ns"
         yield staff.MeasurementMetric(
             id=metric.id,
             quantity=name,
@@ -200,8 +226,11 @@ class Fragment:
 
 def _readings(journal: Journal) -> dict[Address, _Reading]:
     records: dict[Address, _Reading] = {}
-    for step in journal.steps:
-        if not step.test or not step.measurement or not step.reading or not step.endpoint:
+    for position, step in enumerate(journal.steps):
+        if not step.reading or not step.endpoint:
+            continue
+        phase = step.phase in PHASES
+        if not phase and (not step.test or not step.measurement):
             continue
         data = step.reading
         if step.operation in ("gpio.capture.stop", "wait_event"):
@@ -214,12 +243,15 @@ def _readings(journal: Journal) -> dict[Address, _Reading]:
             value = Sample.model_validate(data)
         elif step.operation == "uart.send":
             value = Transmission.model_validate(data)
-        elif step.operation == "uart.receive.wait":
+        elif step.operation in ("uart.receive.wait", "uart.flush"):
             value = Reception.model_validate(data)
         else:
             continue
         late = Reception.model_validate(step.late) if step.late else None
-        key = step.test, step.iteration, step.measurement
+        # The K3 1.1 namespace is disjoint from per-iteration measurements.
+        name = f"@phase/{position}" if phase else step.measurement
+        assert name
+        key = step.test or "@scenario", step.iteration or 1, name
         if (
             key in records
             or value.clock_id != journal.clock_id
@@ -294,11 +326,17 @@ def fragments(
                 rules[metric].append(rule.id)
     results: dict[Address, list[MetricResult]] = defaultdict(list)
     if analysis:
+        series: dict[str, list[MetricResult]] = defaultdict(list)
         for metric in analysis.metrics:
+            if metric.algorithm.function in REDUCTIONS:
+                series[metric.measurement].append(metric)
+        for metric in analysis.metrics:
+            if metric.algorithm.function in REDUCTIONS:
+                continue
             measurement = metric.measurement
             if metric.algorithm.function == "identity":
                 measurement = measurement.removesuffix(".received")
-            results[metric.test, metric.iteration, measurement].append(metric)
+            results[metric.test, metric.iteration, measurement].extend([metric, *series[metric.id]])
     plans_by_id = {plan.metric.id: plan for plan in plans}
     for address, record in readings.items():
         test, iteration, name = address
@@ -314,9 +352,9 @@ def fragments(
             uart.append(record.late)
             end = max(end, record.late.end_ns)
         for metric in results[address]:
-            metrics.extend(_quantity(metric))
-            criteria.update(rules[metric.id])
             plan = plans_by_id.get(metric.id)
+            metrics.extend(_quantity(metric, plan))
+            criteria.update(rules[metric.id])
             if plan and plan.tx:
                 tx = readings.get((test, iteration, plan.tx))
                 if tx and isinstance(tx.value, Transmission):
