@@ -182,6 +182,40 @@ def test_passive_cli(rig: Rig, capsys: pytest.CaptureFixture[str]) -> None:
     assert "SECRET" not in json.dumps(report)
 
 
+def test_installed_blackpill_ports(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "venv"))
+    for path in (SCENARIO, PROFILE, MAP):
+        (tmp_path / path.name).write_bytes(path.read_bytes())
+    original = json.loads(MAP.read_bytes())
+    updated = json.loads(MAP.read_bytes())
+    updated["probe"]["port"] = "1-1.5"
+    updated["serial"]["port"] = "1-1.4"
+    encoded = json.dumps(updated)
+    (tmp_path / MAP.name).write_text(encoded, encoding="utf-8")
+    assert (
+        main(
+            [
+                "diagnose-pi",
+                "--verify-jlink",
+                "--blackpill-usb",
+                original["probe"]["port"],
+                original["serial"]["port"],
+            ]
+        )
+        == 0
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] and report["jlink_verification"] == "matched"
+    assert (tmp_path / MAP.name).read_text("utf8") == encoded
+    before = rig.checked.copy()
+    for port in ("../bad", "1-1.4"):
+        assert main(["diagnose-pi", "--blackpill-usb", port, "1-1.4"]) == 1
+        assert json.loads(capsys.readouterr().out)["problems"] == ["invalid_map"]
+        assert rig.checked == before
+
+
 def test_descriptor_read_requires_opt_in(rig: Rig) -> None:
     rig.put(PROBE + "/descriptors", b"broken")
     rig.monitored.clear()

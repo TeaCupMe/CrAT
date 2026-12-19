@@ -52,7 +52,19 @@ sudo /usr/bin/python3 -I deploy/runner/install.py diagnose
 
 Установите версию раннера с этой командой. Если служба уже установлена, используйте `sudo /usr/bin/python3 -I deploy/runner/install.py update` из доверенной копии репозитория. Проверьте наличие команды через `/opt/crat-runner/current/venv/bin/crat-runner diagnose-pi --help`.
 
-В [образце карты](../examples/bench/pi3-map.json) стоят учебные порты. Перед проверкой сверьте их с `python3 tools/bench_inventory.py`. Пример ниже подставляет порты из предыдущего прогона Raspberry Pi 3, где J-Link был на `1-1.5`, CP2102 на `1-1.4`. Если порт изменился, исправьте локальную копию. Канал BCM27 указывает на проектную привязку в профиле.
+В [образце карты](../examples/bench/pi3-map.json) стоят учебные порты.
+Сверьте адреса с `python3 tools/bench_inventory.py`. Установщик 0.13 включает
+тестовый сценарий и профиль BlackPill. После установки достаточно одной команды,
+где первым указан порт J-Link, вторым — CP2102. Для ранее проверенного Pi 3
+это `1-1.5` и `1-1.4`. Канал BCM27 соответствует проектной привязке в профиле.
+Адреса для этого вызова заменяются только в памяти.
+
+```sh
+sudo -u crat-runner -- /opt/crat-runner/current/venv/bin/crat-runner diagnose-pi --blackpill-usb 1-1.5 1-1.4 --verify-jlink
+```
+
+Чтобы проверить собственную карту или другой сценарий, передайте файлы явно.
+Если порты изменились, укажите новые значения в локальной копии карты.
 
 ```sh
 work=$(mktemp -d /tmp/crat-pi.XXXXXXXX)

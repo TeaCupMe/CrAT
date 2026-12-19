@@ -24,6 +24,7 @@ UNIT = Path("/etc/systemd/system/crat-runner.service")
 UV = Path("/opt/crat-runner-tools/bin/uv")
 UV_VERSION = "0.12.23"
 PROFILES = ("bluepill_basic.yaml", "blackpill_basic.yaml")
+PI_EXAMPLES = ("scenarios/uart_gpio_control_f411.yaml", "bench/pi3-map.json")
 SYSTEM_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 
 
@@ -143,6 +144,7 @@ def revision() -> str:
         )
     ]
     files.extend(REPO / "examples/profiles" / name for name in PROFILES)
+    files.extend(REPO / "examples" / name for name in PI_EXAMPLES)
     for package in ("apps/runner", "packages/contracts", "packages/scenario"):
         files.append(REPO / package / "pyproject.toml")
         files.extend(
@@ -178,6 +180,8 @@ def build(target: Path) -> None:
     )
     for name in PROFILES:
         shutil.copyfile(REPO / "examples/profiles" / name, target / name)
+    for name in PI_EXAMPLES:
+        shutil.copyfile(REPO / "examples" / name, target / Path(name).name)
 
 
 def diagnose(target: Path) -> None:

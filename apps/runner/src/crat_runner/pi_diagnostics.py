@@ -100,6 +100,7 @@ def _check(
     root: Path,
     machine: str,
     uid: int,
+    ports: tuple[str, str] | None = None,
 ) -> None:
     if uid == 0:
         report["problems"] = ["privileged_user"]
@@ -112,6 +113,10 @@ def _check(
         lab.check_execution()
         stage = "map"
         selectors = BenchMap.model_validate(json.loads(_input(mapping), object_pairs_hook=_unique))
+        if ports:
+            updated = selectors.model_dump(by_alias=True)
+            updated["probe"]["port"], updated["serial"]["port"] = ports
+            selectors = BenchMap.model_validate(updated)
         issues = map_issues(hardware, lab.check_profile(hardware), selectors)
     except (ScenarioError, HardwareError) as exc:
         report["problems"] = [exc.code]
@@ -189,7 +194,13 @@ def _initial(verify_jlink: bool) -> dict[str, Any]:
 
 
 def diagnose(
-    scenario: Path, profile: Path, mapping: Path, *, verify_jlink: bool, timeout: int
+    scenario: Path,
+    profile: Path,
+    mapping: Path,
+    *,
+    verify_jlink: bool,
+    timeout: int,
+    ports: tuple[str, str] | None = None,
 ) -> dict[str, Any]:
     report = _initial(verify_jlink)
     if sys.platform != "linux":
@@ -210,6 +221,7 @@ def diagnose(
             Path("/"),
             os.uname().machine,
             os.geteuid(),
+            ports,
         )
     except Expired:
         report.update(ok=False, problems=["diagnostic_timeout"])

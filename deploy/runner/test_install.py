@@ -113,6 +113,11 @@ class StagedInstall(unittest.TestCase):
         self.assertEqual(self.builds, 2)
         self.assertEqual((self.app / "current").resolve(), self.app / "releases/second")
         self.assertTrue((self.app / "releases/first/ready").is_file())
+        for name in install.PI_EXAMPLES:
+            self.assertEqual(
+                (self.app / "current" / Path(name).name).read_bytes(),
+                (install.REPO / "examples" / name).read_bytes(),
+            )
         self.assertTrue(
             all((p.stat().st_ino, p.read_bytes()) == original for p, original in before.items())
         )

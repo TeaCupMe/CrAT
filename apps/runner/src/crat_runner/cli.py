@@ -42,9 +42,16 @@ def main(argv: list[str] | None = None) -> int:
         help="Подавить ответ на команду с указанным номером (с 1)",
     )
     pi = commands.add_parser("diagnose-pi", help="Проверить Raspberry Pi без подключения к DUT")
-    pi.add_argument("scenario", type=Path)
-    pi.add_argument("--profile", type=Path, required=True)
-    pi.add_argument("--map", dest="mapping", type=Path, required=True)
+    pi.add_argument("scenario", type=Path, nargs="?")
+    pi.add_argument("--profile", type=Path)
+    pi_input = pi.add_mutually_exclusive_group(required=True)
+    pi_input.add_argument("--map", dest="mapping", type=Path)
+    pi_input.add_argument(
+        "--blackpill-usb",
+        nargs=2,
+        metavar=("JLINK", "CP2102"),
+        help="Проверить установленный пример BlackPill на двух заданных USB-портах",
+    )
     pi.add_argument("--timeout", type=int, default=10, help="Общий срок проверки в секундах, 1–60")
     pi.add_argument(
         "--verify-jlink", action="store_true", help="Сверить дескриптор USB через sysfs"
@@ -72,12 +79,24 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "diagnose-pi":
         from .pi_diagnostics import diagnose as diagnose_pi
 
+        ports = None
+        if args.blackpill_usb:
+            if args.scenario or args.profile:
+                pi.error("--blackpill-usb использует установленный сценарий и профиль")
+            release = Path(sys.prefix).resolve().parent
+            args.scenario = release / "uart_gpio_control_f411.yaml"
+            args.profile = release / "blackpill_basic.yaml"
+            args.mapping = release / "pi3-map.json"
+            ports = (args.blackpill_usb[0], args.blackpill_usb[1])
+        elif not args.scenario or not args.profile:
+            pi.error("Для --map укажите сценарий и --profile")
         result = diagnose_pi(
             args.scenario,
             args.profile,
             args.mapping,
             verify_jlink=args.verify_jlink,
             timeout=args.timeout,
+            ports=ports,
         )
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0 if result["ok"] else 1
