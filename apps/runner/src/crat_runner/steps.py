@@ -10,7 +10,7 @@ from crat_scenario.requirements import uart_mode
 from crat_scenario.values import QUANTITY, REF, UNITS
 
 from .bench import Bench
-from .instruments import Capture, DriverError, Receiver
+from .instruments import Capture, DriverError, Receiver, SendDeadline
 from .report import StepResult
 
 # Bounded post-deadline drain before a timeout breaks a chain. Never extends the verdict.
@@ -66,12 +66,10 @@ def validate_subset(doc: dsl.Scenario) -> None:
                 args = step.args
                 if len(args.pins) != 1 or args.sample_rate or args.max_channel_skew:
                     raise ValueError("Поддерживается только одноканальная регистрация фронтов")
-            elif isinstance(step, dsl.SendStep):
-                if step.args.timeout is not None or step.on_timeout:
-                    raise ValueError("Тайм-аут отправки пока не поддерживается")
             elif not isinstance(
                 step,
                 (
+                    dsl.SendStep,
                     dsl.ConfigureStep,
                     dsl.FlushStep,
                     dsl.ReceiveStartStep,
@@ -226,10 +224,20 @@ class Operations:
                     payload = value
                 else:
                     payload = bytes.fromhex(value["hex"])
-            record.reading = self.bench.uart(send.interface).send(
-                payload, deadline_ns=self.deadline
-            )
             record.measurement = record.path
+            deadline = self.deadline
+            if send.timeout is not None:
+                deadline = min(deadline, self.clock.now_ns + ns(scope.resolve(send.timeout)))
+            try:
+                record.reading = self.bench.uart(send.interface).send(payload, deadline_ns=deadline)
+            except SendDeadline as error:
+                if deadline >= self.deadline:
+                    raise
+                record.reading = error.transmission
+                record.status = "timeout"
+                action = step.on_timeout or "continue"
+                record.detail = action
+                return action
         elif isinstance(step, dsl.CaptureStartStep):
             pin = step.args.pins[0]
             record.endpoint = pin
