@@ -20,6 +20,7 @@ from .jobs import Jobs, primary_request
 from .rest import ApiProblem
 from .runner_protocol import RunProtocol, Upload
 from .runner_store import now
+from .trial_queue import scenario_source
 
 MAX_BODY = 4 * 1024 * 1024
 MAX_RESULT = 64 * 1024 * 1024
@@ -51,7 +52,7 @@ def store_manifest(
         hardware = HardwareProfile.model_validate(
             content.version(run.assignment.profile.id).document_jsonb
         )
-        lab = parse_scenario(content.version(run.assignment.scenario.id).source_yaml)
+        lab = parse_scenario(scenario_source(writer.db, run.assignment))
         try:
             require_journal_id(
                 plan.run_id,
@@ -170,7 +171,7 @@ def complete(
     run.upload = _load_upload(Artifacts(db, files), run_id)
     receipt = run.complete(now(db), body)
     content = Content(db)
-    scenario = content.version(run.assignment.scenario.id).source_yaml
+    scenario = scenario_source(db, run.assignment)
     profile = content.version(run.assignment.profile.id).source_yaml.encode()
     try:
         restore_report(
@@ -186,16 +187,23 @@ def complete(
 
     # Check the actual server clock after the last byte and the K3 journal were verified.
     run.receipt = receipt.model_copy(update={"accepted_at": now(db)})
-    attempt = db.scalar(
+    accepted = db.execute(
         text("""
         UPDATE runner_runs SET status='COMPLETED',receipt=CAST(:body AS jsonb)
         WHERE id=:id AND status='UPLOADING' AND expires_at>clock_timestamp()
-        RETURNING attempt_id
+        RETURNING attempt_id,test_id
     """),
         {"id": run_id, "body": run.receipt.model_dump_json()},
-    )
-    if not attempt:
+    ).one_or_none()
+    if not accepted:
         raise ApiProblem(409, "lease_expired")
+    if accepted.test_id:
+        db.execute(
+            text("UPDATE test_requests SET status='SUCCEEDED' WHERE id=:id"),
+            {"id": accepted.test_id},
+        )
+        return run.receipt
+    attempt = accepted.attempt_id
     db.execute(
         text("UPDATE attempts SET status='EVALUATING' WHERE id=:id AND status='RUNNING'"),
         {"id": attempt},

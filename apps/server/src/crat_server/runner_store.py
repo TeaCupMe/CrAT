@@ -16,7 +16,7 @@ from crat_contracts import api
 from crat_contracts.attempts import VersionRef
 from crat_contracts.hardware import HardwareProfile, HardwareRequirements
 from crat_contracts.rest import Audience
-from crat_contracts.runs import Run, RunStatus, StudentOrigin
+from crat_contracts.runs import Run, RunStatus, StudentOrigin, TestOrigin
 from crat_scenario.hardware import HardwareError, check_hardware
 
 from .assignment_queue import available_channels, select_attempt
@@ -27,6 +27,7 @@ from .home_exchange import DEMO_LAB
 from .queue_policy import choose_category, priority_limit
 from .rest import ApiProblem, negotiate
 from .runner_protocol import RegistrationGrant, RunProtocol, check_ready
+from .trial_queue import expire_pending, select_trial
 
 TIMING = api.RunnerTiming()
 ACTIVE = "status IN ('ASSIGNED','PREPARING','FLASHING','EXECUTING','UPLOADING')"
@@ -148,6 +149,10 @@ def verify(db: Connection, audience: Audience, token: str) -> Principal | None:
 
 def _release(db: Connection, run_id: UUID, flashed: bool) -> None:
     db.execute(
+        text("UPDATE test_requests SET status='FAILED' WHERE id=:id AND status='RUNNING'"),
+        {"id": run_id},
+    )
+    db.execute(
         text("""
         UPDATE attempts SET
           assignment_losses=assignment_losses+CASE WHEN :flashed THEN 0 ELSE 1 END,
@@ -170,6 +175,7 @@ def _release(db: Connection, run_id: UUID, flashed: bool) -> None:
 
 def expire_runs(db: Connection) -> int:
     """May be invoked by the scheduler or opportunistically before selecting work."""
+    expire_pending(db)
     rows = db.execute(
         text(f"""
         SELECT r.id,r.status FROM runner_runs r JOIN runner_benches b USING(bench_id)
@@ -506,19 +512,48 @@ class Runner:
             tags=frozenset(self.bench["queue_tags"]),
             ticket=ticket,
         )
-        assignment = None
-        if candidate:
-            self.db.execute(
-                text("UPDATE runner_benches SET priority_streak=0 WHERE bench_id=:bench"), params
+        trial = None
+        streak = self.bench["priority_streak"]
+        if (
+            candidate is None
+            or choose_category({"TEST", "STUDENT"}, streak, priority_limit()) == "TEST"
+        ):
+            trial = select_trial(
+                self.db,
+                self.bench["lab_id"],
+                self.bench["bench_id"],
+                self.profile,
+                heartbeat,
+                body,
+                self.bench["protocol_version"],
             )
-            run_id = uuid4()
-            check = Content(self.db).check_version(candidate.submission.check_version_id)
-            number = self.db.execute(
-                text("""
-                SELECT count(*)+1 FROM runner_runs WHERE attempt_id=:id
-            """),
-                {"id": candidate.id},
-            ).scalar_one()
+        assignment = None
+        if trial or candidate:
+            self.db.execute(
+                text("UPDATE runner_benches SET priority_streak=:streak WHERE bench_id=:bench"),
+                params | {"streak": streak + 1 if trial and candidate else 0},
+            )
+            if trial:
+                run_id = trial.id
+                number = 1
+                origin = TestOrigin(type="TEST", request_id=trial.id)
+                scenario, firmware = trial.scenario, trial.firmware
+                self.db.execute(
+                    text("UPDATE test_requests SET status='RUNNING' WHERE id=:id"), {"id": run_id}
+                )
+            else:
+                assert candidate
+                run_id = uuid4()
+                check = Content(self.db).check_version(candidate.submission.check_version_id)
+                number = self.db.execute(
+                    text("SELECT count(*)+1 FROM runner_runs WHERE attempt_id=:id"),
+                    {"id": candidate.id},
+                ).scalar_one()
+                origin = StudentOrigin(type="STUDENT", attempt_id=candidate.id)
+                scenario, firmware = check.scenario, candidate.submission.firmware
+                self.db.execute(
+                    text("UPDATE attempts SET status='RUNNING' WHERE id=:id"), {"id": candidate.id}
+                )
             stamp = now(self.db)
             if ticket is not None and not self.db.scalar(
                 text("SELECT 1 FROM runner_waiters WHERE ticket=:ticket AND expires_at>:now"),
@@ -532,7 +567,7 @@ class Runner:
                     schema_version="1.0",
                     id=run_id,
                     number=number,
-                    origin=StudentOrigin(type="STUDENT", attempt_id=candidate.id),
+                    origin=origin,
                     bench_id=self.bench["bench_id"],
                     status=RunStatus.ASSIGNED,
                     assigned_at=stamp,
@@ -545,28 +580,26 @@ class Runner:
                     expires_at=stamp + timedelta(seconds=TIMING.lease_seconds),
                 ),
                 profile=self.profile,
-                scenario=check.scenario,
-                firmware=candidate.submission.firmware,
+                scenario=scenario,
+                firmware=firmware,
             )
             self.db.execute(
                 text("""
-                INSERT INTO runner_runs(id,runner_id,bench_id,attempt_id,number,assignment,
+                INSERT INTO runner_runs(id,runner_id,bench_id,attempt_id,test_id,number,assignment,
                     expires_at,status,protocol_version)
-                VALUES(:id,:runner,:bench,:attempt,:number,CAST(:body AS jsonb),
+                VALUES(:id,:runner,:bench,:attempt,:test,:number,CAST(:body AS jsonb),
                        :expiry,'ASSIGNED',:protocol)
             """),
                 params
                 | {
                     "id": run_id,
-                    "attempt": candidate.id,
+                    "attempt": origin.attempt_id if isinstance(origin, StudentOrigin) else None,
+                    "test": trial.id if trial else None,
                     "number": number,
                     "body": assignment.model_dump_json(),
                     "expiry": assignment.lease.expires_at,
                     "protocol": self.bench["protocol_version"],
                 },
-            )
-            self.db.execute(
-                text("UPDATE attempts SET status='RUNNING' WHERE id=:id"), {"id": candidate.id}
             )
         self.db.execute(
             text("""
