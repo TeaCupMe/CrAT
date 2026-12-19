@@ -26,6 +26,10 @@ export const commands: Record<Command, string> = {
 
 export const localDemo = "15aee64c-147f-4bef-894b-fcfc58f9e3fa";
 
+export function canTest(lab: Lab) {
+  return lab.id !== localDemo && lab.permissions.includes("test_run");
+}
+
 export function mayManage(lab: Lab) {
   return lab.id !== localDemo && lab.permissions.includes("manage_benches");
 }
