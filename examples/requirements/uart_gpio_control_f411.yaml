@@ -6,5 +6,5 @@ requirements:
   - capability: uart
     interface: USART1
     mode: {baudrate: 115200, data_bits: 8, parity: none, stop_bits: "1"}
-  - {capability: edge_detection, pins: [PA5]}
-  - {capability: digital_input, pins: [PA5]}
+  - {capability: edge_detection, pins: [PA1]}
+  - {capability: digital_input, pins: [PA1]}

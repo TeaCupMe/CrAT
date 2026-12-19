@@ -83,9 +83,11 @@ def publish_demo(db: Connection, staff: UUID, examples: Path, *, network: bool =
             """),
             params,
         )
+    # Keep existing PA5 bindings intact when provisioning an upgraded installation.
+    check_title = f"{title} · PA1"
     existing = db.scalar(
         text("SELECT check_version_id FROM lms_checks WHERE lab_id=:lab AND name=:name"),
-        params,
+        {"lab": lab, "name": check_title},
     )
     if existing:
         return UUID(str(existing))
@@ -112,7 +114,7 @@ def publish_demo(db: Connection, staff: UUID, examples: Path, *, network: bool =
         ],
     }
     check = publish("check", json.dumps(config))
-    publish_check(db, lab, check.id, title, public_criteria=("initialization", "switching"))
+    publish_check(db, lab, check.id, check_title, public_criteria=("initialization", "switching"))
     return check.id
 
 

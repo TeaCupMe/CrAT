@@ -36,8 +36,8 @@ static void init(void) {
     (void)RCC_APB2ENR;
 
     if (VARIANT != SELFTEST) {
-        GPIOA_BSRR = 1u << (16 + 5); /* LOW before enabling the output */
-        GPIOA_MODER = (GPIOA_MODER & ~(3u << 10)) | (1u << 10);
+        GPIOA_BSRR = LAB_MASK << 16; /* LOW before enabling the output */
+        GPIOA_MODER = (GPIOA_MODER & ~(3u << (2 * LAB_PIN))) | (1u << (2 * LAB_PIN));
     }
     /* PA9 TX and PA10 RX use AF7. Keep the debug pins untouched. */
     GPIOA_AFRH = (GPIOA_AFRH & ~0xff0u) | 0x770u;
@@ -61,7 +61,7 @@ static void apply(void) {
             GPIOA_MODER &= ~0xff00u; /* release PA4..7 */
         }
     } else {
-        GPIOA_BSRR = outputs(&state, 0) ? 1u << 5 : 1u << (5 + 16);
+        GPIOA_BSRR = outputs(&state, 0) ? LAB_MASK : LAB_MASK << 16;
     }
 }
 

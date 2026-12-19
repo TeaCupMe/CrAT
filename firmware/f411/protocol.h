@@ -8,6 +8,10 @@
 #define EMPTY 4
 #define SELFTEST 5
 
+/* Lab 1 on BlackPill. The eight-line engineering mirror has separate wiring. */
+#define LAB_PIN 1u
+#define LAB_MASK (1u << LAB_PIN)
+
 #if !defined(VARIANT) || VARIANT < REFERENCE || VARIANT > SELFTEST
 #error Choose one firmware variant
 #endif
@@ -28,5 +32,5 @@ void reject_line(struct device *state);
 static inline uint32_t outputs(const struct device *state, uint32_t inputs) {
     if (VARIANT == SELFTEST)
         return state->mirror ? (inputs & 15u) << 4 : 0;
-    return VARIANT != FAKE && state->on ? (1u << 5) : 0;
+    return VARIANT != FAKE && state->on ? LAB_MASK : 0;
 }

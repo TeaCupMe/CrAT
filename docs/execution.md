@@ -25,9 +25,9 @@ uv run --locked crat-runner run-virtual examples/scenarios/uart_gpio_control.yam
 ## Виртуальный BlackPill со STM32F411CEU6
 
 Для [варианта BlackPill](blackpill-f411.md) подтверждена маркировка МК.
-Ревизия PCB и фактическая разводка пока неизвестны. [Профиль](../examples/profiles/blackpill_basic.yaml)
+На тестовом стенде PA1 соединён с BCM27. Ревизия PCB пока неизвестна. [Профиль](../examples/profiles/blackpill_basic.yaml)
 проектный, он описывает только необходимые для лабораторной линии SWD, NRST,
-USART1 и PA5. Выводы корпуса UFQFPN48, альтернативные функции и карта памяти
+USART1 и PA1. Выводы корпуса UFQFPN48, альтернативные функции и карта памяти
 в [каталоге](../packages/scenario/src/crat_scenario/platforms/stm32f411ceu6.json)
 сверены с [DS10314 Rev 8, рис. 10 и 14, табл. 8](https://www.st.com/resource/en/datasheet/stm32f411ce.pdf).
 Принадлежность вывода к корпусу не гарантирует его доступность на плате.
@@ -43,7 +43,7 @@ uv run --locked crat-analyze examples/scenarios/uart_gpio_control_f411.yaml f411
 uv run --locked crat-grade examples/rubrics/uart_gpio_points.yaml f411-analysis.json --maximum 100
 ```
 
-В `f411-run.json` ожидаются `platform=stm32f411ceu6`, `profile=blackpill_basic`,
+В `f411-run.json` ожидаются `platform=stm32f411ceu6`, `profile=blackpill_pa1`,
 `profile_version=1` и пять тестов. В `f411-analysis.json` должно быть 28 метрик.
 [Общая рубрика](evaluation.md) даёт 100 баллов для `reference` и 85 для
 `partial`. Для второй проверки замените значение `--firmware` и повторите

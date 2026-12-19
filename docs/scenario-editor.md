@@ -97,7 +97,7 @@ YAML обязателен уже для первой демонстрации. �
 ### Пример BlackPill STM32F411CEU6
 
 В деморежиме выберите «Сценарии» → «Пример BlackPill». Отдельный локальный
-буфер открывает [лабораторную по USART1 и PA5](../examples/scenarios/uart_gpio_control_f411.yaml)
+буфер открывает [лабораторную по USART1 и PA1](../examples/scenarios/uart_gpio_control_f411.yaml)
 в YAML и блоках. Измените `offset` в `exchange`, экспортируйте
 `uart_gpio_control_f411.yaml` и вернитесь к черновику BluePill. Правки в двух
 буферах независимы до выхода из редактора. У примера нет сохранения в K5,

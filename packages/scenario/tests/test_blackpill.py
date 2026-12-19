@@ -22,7 +22,7 @@ def test_f411_ufqfpn48_catalog() -> None:
     assert (F411.sram.start, F411.sram.size_bytes) == (0x20000000, 128 * 1024)
     assert len(set(F411.gpio)) == len(F411.gpio) == 36
     assert not set(F411.gpio).intersection(("PB11", "PD0", "PD1"))
-    assert {"PH0", "PH1", "PA5", "PA9", "PA10"} <= set(F411.gpio)
+    assert {"PH0", "PH1", "PA1", "PA5", "PA9", "PA10"} <= set(F411.gpio)
     assert F411.reserved == {"PA13": "SWDIO", "PA14": "SWCLK"}
     assert set(F411.uart) == {"USART1", "USART2", "USART6"}
     for routes in F411.uart.values():
@@ -45,7 +45,10 @@ def test_lab_compatibility_matrix(board: str, scenario: str) -> None:
             lab.check_profile(profile)
         return
     assert profile.target.platform == (F411.id if board == "blackpill" else F103.id)
-    assert lab.check_profile(profile) == check_hardware(profile, requirements)
+    bindings = lab.check_profile(profile)
+    assert bindings == check_hardware(profile, requirements)
+    observed = {(b.endpoint, b.channel) for b in bindings if b.capability == "digital_input"}
+    assert observed == {("PA1" if board == "blackpill" else "PA5", "BCM27")}
     assert len(lab.model.tests) == 5 and lab.operations == 140 and len(lab.metric_order) == 28
 
 
@@ -63,7 +66,7 @@ def test_f411_wiring_conflict(pin: str, error: str) -> None:
     profile = read_document(EXAMPLES / "profiles/blackpill_basic.yaml", HardwareProfile)
     raw = profile.model_dump(mode="json")
     wires = raw["connections"]
-    wires[pin] = wires.pop("PA5")
+    wires[pin] = wires.pop("PA1")
     with pytest.raises(HardwareError, match=error):
         validate_profile(HardwareProfile.model_validate(raw))
 

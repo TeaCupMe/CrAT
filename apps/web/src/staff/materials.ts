@@ -31,7 +31,7 @@ export const examples: Record<Kind, Record<string, string>> = {
     "События GPIO": events,
     "Циклы и условия": loops,
   },
-  hardware_requirements: { "BluePill · USART1 и PA5": f103, "BlackPill · USART1 и PA5": f411 },
+  hardware_requirements: { "BluePill · USART1 и PA5": f103, "BlackPill · USART1 и PA1": f411 },
   hardware_profile: { "BluePill · базовый стенд": blueProfile, "BlackPill · базовый стенд": blackProfile },
   rubric: { "UART и GPIO · Баллы": rubric },
   check: {},

@@ -1,0 +1,6 @@
+ExitOnError 1
+ClrRESET
+Sleep 50
+SetRESET
+Sleep 100
+Exit

@@ -44,3 +44,19 @@ add_custom_target(check ALL
 add_custom_target(verify-baseline
   COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol "${out}/SHA256SUMS" "${source}/SHA256SUMS"
   DEPENDS check VERBATIM)
+
+# Exact diagnostic image used for the PA1 / BCM27 bench trial. Its startup
+# and calibrated UART divider are independent of the five teaching variants.
+add_custom_command(
+  OUTPUT "${out}/bench.bin" "${out}/bench.elf"
+  COMMAND "${ARMCC}" -mcpu=cortex-m4 -mthumb -mfloat-abi=soft -Os -std=gnu11
+    -Wall -Wextra -Werror -ffreestanding -nostdlib -Wl,--build-id=none
+    -T bench.ld bench.c -o "${out}/bench.elf"
+  COMMAND "${OBJCOPY}" -O binary "${out}/bench.elf" "${out}/bench.bin"
+  WORKING_DIRECTORY "${source}/bench"
+  DEPENDS bench/bench.c bench/bench.ld
+  VERBATIM)
+add_custom_target(verify-bench
+  COMMAND "${CMAKE_COMMAND}" -E compare_files "${out}/bench.bin" "${source}/bench/bench.bin"
+  DEPENDS "${out}/bench.bin" VERBATIM)
+add_dependencies(verify-baseline verify-bench)

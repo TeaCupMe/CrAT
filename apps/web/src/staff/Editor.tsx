@@ -310,9 +310,9 @@ export function DraftEditor({ api, demo, initial, back, lab }: DraftProps) {
         </section>}
         {blackPill && visual && !locked ? null : blackPill ? (
           <aside className="card box">
-            <h2>Управление PA5 через USART1</h2>
+            <h2>Управление PA1 через USART1</h2>
             <p>Откройте «Блоки», чтобы изменить шаги. Редактор проверяет структуру DSL 1.0.
-              Для проверки совместимости в C4 используйте профиль blackpill_basic.</p>
+              Для проверки совместимости в C4 используйте профиль blackpill_basic.yaml (PA1).</p>
             <p className="note">Физический стенд требует допуска инженера. Пример не отправляется
               на оборудование и не влияет на публикации в Moodle.</p>
             <p>Правки черновика BluePill сохраняются при переключении. До выхода из раздела
