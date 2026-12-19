@@ -13,7 +13,7 @@ const on = ref("first_on_gpio.rose");
 const fields = inspect(base, scenario).fields;
 
 describe("U3 rubric model", () => {
-  it("loads both real rubric templates and validates their fields against BluePill and BlackPill", () => {
+  it("loads all rubric templates and validates their fields against BluePill and BlackPill", () => {
     for (const text of Object.values(examples.rubric)) {
       const { data } = parseRubric(text);
       expect(inspect(data, scenario).errors).toEqual([]);

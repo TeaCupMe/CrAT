@@ -13,6 +13,7 @@ type Props = ScreenProps & {
 };
 type Draft = Schema["ContentDraft"];
 
+const VersionComparison = lazy(() => import("./VersionComparison"));
 const RubricEditor = lazy(() => import("./RubricEditor"));
 const VisualEditor = lazy(() => import("./VisualEditor"));
 
@@ -427,6 +428,12 @@ export function DraftEditor({ api, demo, initial, back, lab }: DraftProps) {
               <pre className="revision" tabIndex={0}>
                 {version.source_yaml}
               </pre>
+              {versions && (
+                <Suspense fallback={<p>Готовим сравнение…</p>}>
+                  <VersionComparison api={api} base={version} versions={versions}
+                    draft={text} key={version.reference.id} />
+                </Suspense>
+              )}
               {eligible && (
                 <div className="note">
                   <p>Доступ получат преподаватели исходной лаборатории проверки. Назначьте проверку заданию отдельно в Moodle.</p>
