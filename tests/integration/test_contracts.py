@@ -368,7 +368,10 @@ def test_runner_headers_and_binary_operations() -> None:
         if "/runner/" in path
         for op in methods.values()
     }
-    assert len(operations) == 15
+    physical = {k for k in operations if k.startswith("physical")}
+    assert len(operations) == 28 and len(physical) == 13
+    assert operations["physicalRegisterRunner"]["security"] == []
+    assert operations["physicalStartFlashing"]["x-idempotency"] == "single-use"
     assert operations["registerMonitor"]["security"] == []
     heartbeat = operations["reportMonitorHeartbeat"]
     assert heartbeat["security"] == [{"runner": []}]
@@ -376,15 +379,17 @@ def test_runner_headers_and_binary_operations() -> None:
     assert model["$ref"].endswith("/MonitorHeartbeat")
     for name, op in operations.items():
         headers = {p["name"] for p in op["parameters"] if p["in"] == "header" and p["required"]}
-        registration = name in {"registerRunner", "registerMonitor"}
+        registration = name in {"registerRunner", "registerMonitor", "physicalRegisterRunner"}
         assert (api.PROTOCOL_HEADER in headers) == (not registration)
         if not registration:
             protocol = next(p for p in op["parameters"] if p["name"] == api.PROTOCOL_HEADER)
-            assert sorted(protocol["schema"]["enum"]) == ["1.0", "1.1"]
+            versions = ["1.1"] if name in physical else ["1.0", "1.1"]
+            assert sorted(protocol["schema"]["enum"]) == versions
+        base_name = name[8].lower() + name[9:] if name in physical else name
         assert (api.LEASE_HEADER in headers) == (
-            name in {"downloadRunFile", "putManifest", "putBlock"}
+            base_name in {"downloadRunFile", "putManifest", "putBlock"}
         )
-        assert (api.DIGEST_HEADER in headers) == (name in {"putManifest", "putBlock"})
+        assert (api.DIGEST_HEADER in headers) == (base_name in {"putManifest", "putBlock"})
         assert op["x-runner-errors"]["incompatible_version"] == 409
     for name in ("downloadProfile", "downloadRunFile"):
         response = operations[name]["responses"]["200"]
@@ -413,7 +418,7 @@ def test_planned_operations_specify_retry_and_authentication() -> None:
                 continue
             group = url.split("/")[3]
             assert op["x-idempotency"]
-            if op["operationId"] in {"registerRunner", "registerMonitor"}:
+            if op["operationId"] in {"registerRunner", "registerMonitor", "physicalRegisterRunner"}:
                 assert op["security"] == [] and op["x-idempotency"] == "single-use"
             elif op["operationId"] == "getSession":
                 assert op["security"] == [{}, {"staff": []}]

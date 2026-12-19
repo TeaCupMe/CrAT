@@ -12,6 +12,10 @@ export const staffRoutes = {
     "method": "GET",
     "path": "/api/v1/staff/attempts/{id}"
   },
+  "getAttemptEvidence": {
+    "method": "GET",
+    "path": "/api/v1/staff/attempts/{id}/evidence"
+  },
   "requestExtraRun": {
     "method": "POST",
     "path": "/api/v1/staff/attempts/{id}/extra-runs"
