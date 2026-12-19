@@ -6,7 +6,7 @@ import {
   initialRule, models, mutate, parseRubric, ref, scenarioOptions,
   type Condition, type Mutation, type Option, type Rubric,
 } from "./rubricModel";
-import { fmt, inspect, preview, sample, type Values } from "./rubricPreview";
+import { fmt, inspect, metricName, preview, PreviewProblem, sample, type Measurements, type Values } from "./rubricPreview";
 import { Constant, Controls, Optional, RuleForm } from "./RubricControls";
 import { Icon, type ScreenProps } from "./ui";
 import "./rubric.css";
@@ -17,44 +17,80 @@ type Props = ScreenProps & {
 
 function Results({ rubric, options }: { rubric: Rubric; options: Option[] }) {
   const [values, setValues] = useState<Values>({});
+  const [measurements, measure] = useState<Measurements>({ uncertainty: {}, timeouts: [] });
+  const [scale, setScale] = useState("100");
   const { errors, fields } = inspect(rubric, options);
+  const timed = fields.filter((f) => f.ref.endsWith(".elapsed_ns}"));
+  const timeouts = new Set(fields.filter((field) => field.type === "string" ||
+    field.quantity.endsWith(".ns")).map((field) => metricName(field.ref)));
+  function example(ms: number) {
+    setValues(sample(fields, ms));
+    measure({ uncertainty: Object.fromEntries(timed.map((field) => [field.ref, 0])), timeouts: [] });
+  }
   let summary;
   let message = "";
+  let issue = "";
   if (!errors.length) {
     try {
-      summary = preview(rubric, options, values);
+      summary = preview(rubric, options, values, measurements, scale.trim().replace(",", "."));
     } catch (error) {
       message = (error as Error).message;
+      if (error instanceof PreviewProblem) issue = error.status;
     }
   }
   return (
     <section className="card box">
       <h2>Предпросмотр</h2>
-      <p>Пробные значения без погрешности. Оценки студентов не меняются.</p>
+      <p>Один замер на поле. Оценки студентов не меняются.</p>
       {errors.length > 0 && <ul role="alert">{errors.map((error) => <li key={error}>{error}</li>)}</ul>}
       {fields.length > 0 && <>
         <div className="actions">
-          <button onClick={() => setValues(sample(fields, 5))}>Пример 5 мс</button>
-          <button onClick={() => setValues(sample(fields, 30))}>Пример 30 мс</button>
+          <button onClick={() => example(5)}>Пример 5 мс</button>
+          <button onClick={() => example(30)}>Пример 30 мс</button>
         </div>
+        <small>В примерах погрешность равна нулю, логические поля истинны.</small>
         <details>
           <summary>Значения метрик · {fields.length}</summary>
-          <small>Время вводится в наносекундах. В примерах все логические условия GPIO истинны.</small>
+          <small>Введите время и погрешность в наносекундах. Для неизвестной погрешности оставьте поле пустым.</small>
+          {[...timeouts].map((name) => <label key={name} className="timeout">
+            <input type="checkbox" checked={measurements.timeouts.includes(name)}
+              onChange={(e) => measure({ ...measurements, timeouts: e.target.checked
+                ? [...measurements.timeouts, name] : measurements.timeouts.filter((v) => v !== name) })} />
+            Тайм-аут · {name}
+          </label>)}
           {fields.map((field) => {
+            if (measurements.timeouts.includes(metricName(field.ref))) return null;
             const update = (value: Values[string]) => setValues({ ...values, [field.ref]: value });
-            const initial = field.type === "number" ? 0 : field.type === "boolean" ? false : "";
             return <div key={field.ref}>
-              {values[field.ref] === undefined
-                ? <button onClick={() => update(initial)}>Задать · {field.title}</button>
-                : <Constant label={field.title} value={values[field.ref]!} update={update} />}
+              {field.type === "number"
+                ? <label>{field.title}
+                  <input type="number" min="0" step="1" value={String(values[field.ref] ?? "")}
+                    onChange={(e) => update(e.target.value ? e.target.valueAsNumber : "")} />
+                </label>
+                : values[field.ref] === undefined
+                  ? <button onClick={() => update(field.type === "boolean" ? false : "")}>Задать · {field.title}</button>
+                  : <Constant label={field.title} value={values[field.ref]!} update={update} />}
+              {field.quantity.endsWith(".ns") && <label>Погрешность ± нс · {metricName(field.ref)}
+                <input type="number" min="0" step="1" value={measurements.uncertainty[field.ref] ?? ""}
+                  onChange={(e) => measure({ ...measurements, uncertainty: {
+                    ...measurements.uncertainty, [field.ref]: e.target.value ? e.target.valueAsNumber : null,
+                  } })} />
+              </label>}
             </div>;
           })}
         </details>
       </>}
-      {message && <p role="status">{message}</p>}
+      <label>Максимум оценки
+        <input inputMode="decimal" maxLength={30} value={scale} onChange={(e) => setScale(e.target.value)} />
+      </label>
+      {message && <div className="note" role="status">
+        <strong>{issue === "INCONCLUSIVE" ? "Неопределённый результат" : "Расчёт недоступен"}</strong>
+        <p>{message}</p><small>Оценка не выставлена</small>
+      </div>}
       {summary && <>
         <div className="rubric-total" role="status">
           <strong>{fmt(summary.earned)} из {fmt(summary.maximum)}</strong> · {fmt(summary.percent)} %
+          <div>Оценка · {summary.grade.replace(".", ",")} из {scale}</div>
         </div>
         {summary.rows.map((item, index) => <div className="breakdown" key={index}>
           <b>{item.rule.name}</b>
