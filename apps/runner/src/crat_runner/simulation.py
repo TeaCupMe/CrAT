@@ -3,7 +3,8 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
-from heapq import heappop, heappush
+from functools import partial
+from heapq import heapify, heappop, heappush
 
 
 class Firmware(StrEnum):
@@ -12,6 +13,7 @@ class Firmware(StrEnum):
     FAKE = "fake"
     EMPTY = "empty"
     SELFTEST = "selftest"
+    SIGNALS = "signals"
 
 
 @dataclass(frozen=True)
@@ -52,20 +54,22 @@ class VirtualClock:
     def __init__(self) -> None:
         self._now = 0
         self._order = 0
-        self._queue: list[tuple[int, int, Callable[[], None]]] = []
+        self._queue: list[tuple[int, int, Callable[[], None], bool]] = []
 
     @property
     def now_ns(self) -> int:
         return self._now
 
-    def schedule(self, at_ns: int, callback: Callable[[], None]) -> None:
+    def schedule(self, at_ns: int, callback: Callable[[], None], *, external: bool = False) -> None:
         if at_ns < self._now:
             raise ValueError("Событие в прошлом")
         self._order += 1
-        heappush(self._queue, (at_ns, self._order, callback))
+        heappush(self._queue, (at_ns, self._order, callback, external))
 
     def clear(self) -> None:
-        self._queue.clear()
+        # A reset cancels DUT events, but must not stop a running external generator.
+        self._queue = [item for item in self._queue if item[3]]
+        heapify(self._queue)
 
     def advance(self, deadline_ns: int, done: Callable[[], bool]) -> None:
         if deadline_ns < 0:
@@ -73,7 +77,7 @@ class VirtualClock:
         while self._queue and self._queue[0][0] <= deadline_ns:
             if done():
                 return
-            self._now, _, callback = heappop(self._queue)
+            self._now, _, callback, _ = heappop(self._queue)
             callback()
         if not done():
             self._now = max(self._now, deadline_ns)
@@ -110,10 +114,23 @@ class VirtualDut:
         else:
             self.inputs[pin] = level
         self.set_level(pin, bool(level))
+        if self.model.firmware == Firmware.SIGNALS and pin == "PA0" and not self.in_reset:
+            self.clock.schedule(
+                self.clock.now_ns + 125_000, partial(self.set_level, "PA5", bool(level))
+            )
         if self.model.firmware == Firmware.SELFTEST and not self.in_reset:
             mirror = {"PA0": "PA4", "PA1": "PA5", "PA2": "PA6", "PA3": "PA7"}.get(pin)
             if mirror:
                 self.set_level(mirror, bool(level))
+
+    def _signal_period(self) -> None:
+        # Deterministic output fixture. No edge depends on the start of a capture.
+        start = self.clock.now_ns
+        self.set_level("PA6", True)
+        self.clock.schedule(start + 3_000, partial(self.set_level, "PA4", True))
+        self.clock.schedule(start + 250_000, partial(self.set_level, "PA6", False))
+        self.clock.schedule(start + 253_000, partial(self.set_level, "PA4", False))
+        self.clock.schedule(start + 1_000_000, self._signal_period)
 
     def reset(self, *, hold: bool) -> None:
         self.generation += 1
@@ -125,6 +142,8 @@ class VirtualDut:
         for pin in tuple(self.levels):
             self.set_level(pin, self.inputs.get(pin, False))
         if not hold:
+            if self.model.firmware == Firmware.SIGNALS:
+                self.clock.schedule(self.ready_ns + 100_000, self._signal_period)
             for pin, value in self.inputs.items():
                 self.drive(pin, value)
 
@@ -150,6 +169,8 @@ class VirtualDut:
     def _command(self, command: bytes) -> bytes:
         self.command_count += 1
         behavior = self.model.firmware
+        if behavior == Firmware.SIGNALS and command == b"READ":
+            return b"" if self.command_count in self.model.silent_commands else b"A\r\nB"
         if behavior == Firmware.EMPTY:
             return b""
         if command in (b"ON", b"OFF"):

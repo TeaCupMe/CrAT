@@ -28,6 +28,9 @@ def main(argv: list[str] | None = None) -> int:
     run = commands.add_parser("run-virtual", help="Выполнить YAML-сценарий на виртуальном стенде")
     run.add_argument("scenario", type=Path)
     run.add_argument("--profile", type=Path, required=True)
+    run.add_argument(
+        "--virtual-timing", action="store_true", help="Имитировать синхронный захват и генератор"
+    )
     run.add_argument("--firmware", choices=list(Firmware), default=Firmware.REFERENCE)
     run.add_argument(
         "--silent-command",
@@ -57,11 +60,14 @@ def main(argv: list[str] | None = None) -> int:
         profile = read_document(args.profile, HardwareProfile)
         if args.command == "run-virtual":
             parsed = load_scenario(args.scenario)
-            parsed.check_profile(profile)
+            if not args.virtual_timing:
+                parsed.check_profile(profile)
             model = Simulation(
                 firmware=Firmware(args.firmware), silent_commands=frozenset(args.silent_command)
             )
-            bench = VirtualBench(profile, parsed.requirements, model)
+            bench = VirtualBench(
+                profile, parsed.requirements, model, virtual_timing=args.virtual_timing
+            )
             image = f"CrAT virtual fixture {model.firmware}".encode()
             execution = execute(parsed, bench, image, sha256=hashlib.sha256(image).hexdigest())
             report = execution.to_dict()

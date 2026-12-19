@@ -97,6 +97,7 @@ class EdgeDetection(Protocol):
     ) -> Trace: ...
 
 
+@runtime_checkable
 class PulseGeneration(Protocol):
     def pulse(self, channel: str, *, duration_ns: int, tolerance_ns: int) -> None: ...
 
@@ -106,6 +107,7 @@ class Waveform(Protocol):
     def cancel(self) -> None: ...
 
 
+@runtime_checkable
 class PwmGeneration(Protocol):
     def pwm(
         self, channel: str, *, frequency_hz: int, duty_percent: float, tolerance_ns: int
@@ -125,6 +127,7 @@ class Sampling(Protocol):
     def cancel(self) -> None: ...
 
 
+@runtime_checkable
 class LogicCapture(Protocol):
     def sample(
         self,
@@ -139,6 +142,14 @@ class LogicCapture(Protocol):
 @dataclass(frozen=True, kw_only=True)
 class Transmission(Record):
     data: bytes
+
+
+class SendDeadline(TimeoutError):
+    """Only whole bytes sent before the local transmit deadline."""
+
+    def __init__(self, transmission: Transmission):
+        self.transmission = transmission
+        super().__init__("Исчерпан лимит времени при передаче UART")
 
 
 @dataclass(frozen=True, kw_only=True)

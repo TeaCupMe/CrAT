@@ -27,12 +27,18 @@ from .instruments import (
     EdgeDetection,
     Instrument,
     Level,
+    LogicCapture,
     Programmer,
+    PulseGeneration,
+    PwmGeneration,
     Reset,
+    Sampling,
     Trace,
     Uart,
+    Waveform,
 )
 from .simulation import Simulation, VirtualDut
+from .timing import TimedGpio, timed_bindings
 from .virtual import VirtualGpio, VirtualInstrument, VirtualProgrammer
 from .virtual_uart import VirtualUart
 
@@ -43,6 +49,9 @@ _PROTOCOLS: dict[str, type] = {
     "uart": Uart,
     "flash": Programmer,
     "reset": Reset,
+    "pulse_generation": PulseGeneration,
+    "pwm_generation": PwmGeneration,
+    "logic_capture": LogicCapture,
 }
 
 
@@ -162,6 +171,26 @@ class Bench:
         driver, channel = self._resolve("edge_detection", pin, EdgeDetection)
         return driver.capture(channel)
 
+    def pulse(self, pin: str, duration_ns: int, tolerance_ns: int) -> None:
+        driver, channel = self._resolve("pulse_generation", pin, PulseGeneration)
+        driver.pulse(channel, duration_ns=duration_ns, tolerance_ns=tolerance_ns)
+
+    def pwm(self, pin: str, hz: int, duty: float, tolerance_ns: int) -> Waveform:
+        driver, channel = self._resolve("pwm_generation", pin, PwmGeneration)
+        return driver.pwm(channel, frequency_hz=hz, duty_percent=duty, tolerance_ns=tolerance_ns)
+
+    def sample(self, pins: tuple[str, ...], rate: int, skew: int | None, duration: int) -> Sampling:
+        routes = [self._resolve("logic_capture", pin, LogicCapture) for pin in pins]
+        driver = routes[0][0]
+        if any(device is not driver for device, _ in routes):
+            raise ValueError("Для захвата нужен один прибор")
+        return driver.sample(
+            tuple(channel for _, channel in routes),
+            rate_hz=rate,
+            max_channel_skew_ns=skew,
+            duration_ns=duration,
+        )
+
     def wait_edge(
         self, pin: str, edge: Literal["rising", "falling", "both"], deadline_ns: int
     ) -> Trace:
@@ -177,8 +206,10 @@ class VirtualBench(Bench):
         profile: HardwareProfile,
         requirements: HardwareRequirements,
         simulation: Simulation | None = None,
+        *,
+        virtual_timing: bool = False,
     ):
-        bindings = check_hardware(profile, requirements)
+        bindings = (timed_bindings if virtual_timing else check_hardware)(profile, requirements)
         simulation = simulation or Simulation()
         self.dut = VirtualDut(simulation)
         self.platform = get_platform(profile.target.platform)
@@ -196,9 +227,11 @@ class VirtualBench(Bench):
                         if isinstance(link, GpioLink) and link.instrument == name:
                             channels = observe if link.role == "observe" else drive
                             channels[link.channel] = pin
-                devices[name] = VirtualGpio(
-                    self.dut, name, frozenset(config.capabilities), observe, drive
+                gpio = TimedGpio if virtual_timing else VirtualGpio
+                capabilities = frozenset(config.capabilities) | frozenset(
+                    b.capability for b in bindings if b.instrument == name
                 )
+                devices[name] = gpio(self.dut, name, capabilities, observe, drive)
             elif isinstance(config, UsbUart):
                 devices[name] = VirtualUart(self.dut, name, binding.endpoint, config.modes)
             else:

@@ -11,7 +11,7 @@ from crat_scenario.hardware import get_platform
 from .bench import Bench
 from .instruments import DriverError, Transmission
 from .report import RunReport, StepResult, TestResult
-from .steps import MissingObservation, Operations, Scope, ns, validate_subset
+from .steps import MissingObservation, Operations, Scope, ns
 
 _PRIORITY = {"continue": 0, "skip_iteration": 1, "skip_test": 2, "abort_scenario": 3}
 
@@ -192,7 +192,6 @@ def execute(
 ) -> RunReport:
     """Flash once, execute in declaration order and close the bench on every exit."""
     doc = parsed.model
-    validate_subset(doc)
     if parsed.requirements != bench.requirements:
         raise ValueError("Стенд подготовлен для других требований сценария")
     address = get_platform(doc.target.platform).flash.start
