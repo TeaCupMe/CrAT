@@ -210,8 +210,9 @@ def test_staff_routes() -> None:
         if "/staff/" in path
         for op in methods.values()
     }
-    assert len(ops) == 61
+    assert len(ops) == 62
     for operation, resource in (
+        ("getAttemptEvidence", "AttemptEvidence"),
         ("getBenchHealth", "BenchHealth"),
         ("getRunBudget", "RunBudget"),
         ("getBenchProfile", "BenchProfile"),
