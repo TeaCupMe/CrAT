@@ -13,10 +13,60 @@ from tests.integration.test_postgres import engine as engine
 
 from crat_contracts import api, staff
 from crat_scenario import parse_scenario
-from crat_server import runner_store
+from crat_server import home_exchange, runner_store
+from crat_server.content import Content
 
 MON = K2 + "/monitors"
 OBSERVE = MON + "/heartbeats"
+
+
+def test_home_network_provisions_a_selectable_pa1_card_without_exposing_other_items(
+    rig: Rig,
+) -> None:
+    lab = home_exchange.NETWORK_LAB
+    root = f"{K5}/laboratories/{lab}"
+    with rig.engine.begin() as db:
+        actor = db.execute(text("SELECT id FROM staff_users WHERE username='teacher'")).scalar_one()
+        source = (EXAMPLES / "profiles/blackpill_basic.yaml").read_text("utf8")
+        content = Content(db)
+        legacy = content.publish(
+            content.create("hardware_profile", source).item_id, expected_revision=1
+        )
+        check = home_exchange.publish_demo(db, actor, EXAMPLES, network=True)
+        private = home_exchange.network_profile(db, EXAMPLES)
+        assert legacy.id != private and not runner_store.profile_allowed(db, lab, legacy.id)
+        db.execute(
+            text("""
+            UPDATE staff_content SET visibility='PRIVATE'
+            WHERE item_id=(SELECT item_id FROM published_versions WHERE id=:id)
+            """),
+            {"id": private},
+        )
+        assert home_exchange.publish_demo(db, actor, EXAMPLES, network=True) == check
+        published = home_exchange.network_profile(db, EXAMPLES)
+        assert published not in (legacy.id, private)
+        assert not runner_store.profile_allowed(db, lab, private)
+        assert runner_store.profile_allowed(db, lab, published)
+        assert not runner_store.profile_allowed(db, LAB_ID, published)
+        assert home_exchange.publish_demo(db, actor, EXAMPLES, network=True) == check
+        assert home_exchange.network_profile(db, EXAMPLES) == published
+        assert (
+            db.scalar(text("SELECT count(*) FROM staff_audit WHERE action='networkProfile'")) == 2
+        )
+    data = VERSION | {"name": "Pi 3", "profile_version_id": str(published)}
+    assert rig.user.post(root + "/monitors", headers=rig.headers(), json=data).status_code == 403
+    with rig.engine.begin() as db:
+        home_exchange.bootstrap_network_admin(db, actor)
+    cards = rig.user.get(root + "/content").json()["items"]
+    (card,) = [c for c in cards if c["visibility"] == "LABORATORY"]
+    assert card["published"]["id"] == str(published)
+    result = rig.user.post(root + "/monitors", headers=rig.headers(), json=data)
+    assert result.is_success, result.text
+    bench = result.json()["bench_id"]
+    profile = rig.user.get(K5 + f"/benches/{bench}/profile").json()["profile"]
+    assert profile["id"] == "blackpill_pa1"
+    assert profile["connections"]["PA1"][0]["channel"] == "BCM27"
+    assert "PA5" not in profile["connections"]
 
 
 def recent(rig: Rig) -> staff.BenchMonitor:

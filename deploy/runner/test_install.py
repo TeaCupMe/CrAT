@@ -186,6 +186,39 @@ class StagedInstall(unittest.TestCase):
         ):
             self.assertIn(directive, lines)
 
+    def test_optional_monitor_has_separate_identity_and_device_policy(self) -> None:
+        install.install(update=False)
+        self.assertFalse((self.root / "crat-monitor.service").exists())
+        source = (install.REPO / "deploy/runner/crat-monitor.service").read_text()
+        lines = source.splitlines()
+        self.assertEqual(
+            [line for line in lines if line.startswith("Exec")],
+            [
+                "ExecStart=/opt/crat-runner/current/venv/bin/crat-runner "
+                "monitor-pi --state /var/lib/crat-monitor --map /etc/crat-runner/pi3-map.json"
+            ],
+        )
+        self.assertEqual(
+            [line for line in lines if line.startswith("Device")],
+            ["DevicePolicy=closed", "DeviceAllow=/dev/gpiochip0 r"],
+        )
+        for directive in (
+            "User=crat-monitor",
+            "Group=crat-monitor",
+            "StateDirectory=crat-monitor",
+            "StateDirectoryMode=0700",
+            "ConditionPathExists=/var/lib/crat-monitor/monitor-identity.json",
+            "NoNewPrivileges=yes",
+            "ProtectSystem=strict",
+        ):
+            self.assertIn(directive, lines)
+        if shutil.which("systemd-analyze"):
+            candidate = self.root / "crat-monitor.service"
+            candidate.write_text(
+                source.replace("/opt/crat-runner/current/venv/bin/crat-runner", "/bin/true")
+            )
+            self.actual("systemd-analyze", "verify", candidate)
+
     def test_arm_userspace_and_word_size(self) -> None:
         with patch(
             "platform.freedesktop_os_release", return_value={"ID": "ubuntu", "VERSION_ID": "24.04"}

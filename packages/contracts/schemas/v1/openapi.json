@@ -13447,7 +13447,6 @@
           "runner"
         ],
         "x-idempotency": "state-snapshot",
-        "x-implementation-status": "planned",
         "x-runner-errors": {
           "incompatible_version": 409,
           "profile_mismatch": 409
@@ -13556,7 +13555,6 @@
           "runner"
         ],
         "x-idempotency": "single-use",
-        "x-implementation-status": "planned",
         "x-runner-errors": {
           "incompatible_version": 409,
           "unauthenticated": 401
@@ -17299,7 +17297,6 @@
           "staff"
         ],
         "x-idempotency": "single-use",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
@@ -20166,7 +20163,6 @@
           "staff"
         ],
         "x-idempotency": "safe",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "forbidden": 403,
           "not_found": 404
@@ -20306,7 +20302,6 @@
           "staff"
         ],
         "x-idempotency": "staff-key",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,

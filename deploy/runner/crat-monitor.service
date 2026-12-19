@@ -1,0 +1,35 @@
+[Unit]
+Description=CrAT passive Raspberry Pi equipment monitor (HTTPS)
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/var/lib/crat-monitor/monitor-identity.json
+ConditionPathExists=/etc/crat-runner/pi3-map.json
+
+[Service]
+Type=exec
+User=crat-monitor
+Group=crat-monitor
+StateDirectory=crat-monitor
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/crat-runner/current/venv/bin/crat-runner monitor-pi --state /var/lib/crat-monitor --map /etc/crat-runner/pi3-map.json
+Restart=on-failure
+RestartSec=15
+RestartPreventExitStatus=2
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+# Inspect USB and TTY metadata only. GPIO_GET_CHIPINFO needs a read-only chip fd.
+DevicePolicy=closed
+DeviceAllow=/dev/gpiochip0 r
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

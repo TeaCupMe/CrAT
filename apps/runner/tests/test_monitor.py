@@ -201,6 +201,27 @@ def test_invalid_profile_prevents_scan(
     peer.heartbeat.assert_not_called()
 
 
+def test_pi3_pa1_map_rejects_unwired_observation_before_scan(
+    tmp_path: Path, peer: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "monitor"
+    assert provision(folder) == 0
+    source = (EXAMPLES / "bench/blackpill-pa1-pi3.json").read_text("utf8")
+    selectors = BenchMap.model_validate_json(source)
+    assert (selectors.probe.port, selectors.serial.port) == ("1-1.5", "1-1.4")
+    scan = Mock(return_value=None)
+    monkeypatch.setattr(monitor, "scan", scan)
+    mapping = tmp_path / "map.json"
+    args = ["monitor-pi", "--state", str(folder), "--map", str(mapping), "--once"]
+    mapping.write_text(source.replace("BCM27", "BCM16"), encoding="utf8")
+    assert main(args) == 2
+    scan.assert_not_called()
+    peer.heartbeat.assert_not_called()
+    mapping.write_text(source, encoding="utf8")
+    assert main(args) == 0
+    scan.assert_called_once_with(selectors)
+
+
 def test_loop_resamples_on_retry_and_stops_on_revocation(
     tmp_path: Path, peer: Mock, monkeypatch: pytest.MonkeyPatch
 ) -> None:

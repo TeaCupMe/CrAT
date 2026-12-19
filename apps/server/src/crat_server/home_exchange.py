@@ -21,6 +21,7 @@ DEMO_TITLE = "CrAT · BlackPill (симуляция)"
 NETWORK_LAB = UUID("b69b95a3-b196-47a4-a189-04714d45c5b0")
 NETWORK_TITLE = "CrAT · BlackPill (сетевой раннер)"
 NETWORK_CHECK = f"{NETWORK_TITLE} · PA1"
+NETWORK_PROFILE = "BlackPill · STM32F411CEU6 · PA1 → BCM27"
 TOKEN = Path("/var/lib/crat/exchange/token")
 
 
@@ -84,6 +85,8 @@ def publish_demo(db: Connection, staff: UUID, examples: Path, *, network: bool =
             """),
             params,
         )
+    if network:
+        network_profile(db, examples, author=staff)
     # Keep existing PA5 bindings intact when provisioning an upgraded installation.
     check_title = NETWORK_CHECK if network else f"{DEMO_TITLE} · PA1"
     existing = db.scalar(
@@ -157,21 +160,42 @@ def bootstrap_network_admin(db: Connection, staff: UUID) -> None:
     )
 
 
-def network_profile(db: Connection, examples: Path) -> UUID:
+def network_profile(db: Connection, examples: Path, *, author: UUID | None = None) -> UUID:
+    """Return the lab's published PA1 card. Never expose unscoped or private content."""
     source = (examples / "profiles/blackpill_basic.yaml").read_text("utf8")
     db.execute(text("SELECT pg_advisory_xact_lock(152495603)"))
     existing = db.scalar(
         text("""
-        SELECT id FROM published_versions
-        WHERE kind='hardware_profile' AND source_yaml=:source AND version_number=1
-        ORDER BY published_at LIMIT 1
+        SELECT p.id FROM published_versions p JOIN staff_content s USING(item_id)
+        WHERE p.kind='hardware_profile' AND p.source_yaml=:source AND p.version_number=1
+            AND s.visibility='LABORATORY' AND s.lab_id=:lab AND s.name=:name
+            AND NOT EXISTS (SELECT FROM published_versions newer
+                WHERE newer.item_id=p.item_id AND newer.version_number>p.version_number)
+        ORDER BY p.published_at,p.id LIMIT 1
         """),
-        {"source": source},
+        {"source": source, "lab": NETWORK_LAB, "name": NETWORK_PROFILE},
     )
     if existing:
         return UUID(str(existing))
+    if author is None:
+        raise ValueError("Run crat_server.home_exchange network to publish the PA1 profile")
     content = Content(db)
     profile = content.create("hardware_profile", source)
+    params = {"id": profile.item_id, "lab": NETWORK_LAB, "staff": author, "name": NETWORK_PROFILE}
+    db.execute(
+        text("""
+        INSERT INTO staff_content(item_id,lab_id,author_id,name,visibility)
+        VALUES(:id,:lab,:staff,:name,'LABORATORY')
+        """),
+        params,
+    )
+    db.execute(
+        text("""
+        INSERT INTO staff_audit(actor_id,lab_id,action,object_id,reason)
+        VALUES (:staff,:lab,'networkProfile',:id,'Publish the PA1 lab profile via console')
+        """),
+        params,
+    )
     return content.publish(profile.item_id, expected_revision=1, comment=NETWORK_TITLE).id
 
 

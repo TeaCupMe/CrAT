@@ -21,7 +21,7 @@ from typing import Literal
 
 from crat_contracts import api
 from crat_contracts.common import Contract
-from crat_contracts.hardware import HardwareProfile
+from crat_contracts.hardware import GpioLink, HardwareProfile
 from crat_contracts.rest import SUPPORTED
 from crat_scenario.check_hardware import parse_document
 from crat_scenario.hardware import validate_profile
@@ -253,7 +253,19 @@ def _loop(
                     raise ValueError("Profile digest mismatch")
                 profile = parse_document(raw.decode("utf-8"), HardwareProfile)
                 validate_profile(profile)
-                if profile.version != auth.profile.version or map_issues(profile, (), selectors):
+                observable = {
+                    link.channel
+                    for links in profile.connections.values()
+                    for link in links
+                    if isinstance(link, GpioLink)
+                    and link.instrument == selectors.gpio.instrument
+                    and link.role == "observe"
+                }
+                if (
+                    profile.version != auth.profile.version
+                    or map_issues(profile, (), selectors)
+                    or not set(selectors.gpio.observe) <= observable
+                ):
                     raise ValueError("Profile map mismatch")
                 verified = True
             heartbeat = presence(auth, selectors, scan(selectors))

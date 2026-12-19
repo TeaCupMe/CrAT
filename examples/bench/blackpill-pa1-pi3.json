@@ -1,0 +1,6 @@
+{
+  "schema": "crat.bench.map/1",
+  "probe": {"instrument": "probe", "port": "1-1.5", "vid": "1366", "pid": "0105"},
+  "serial": {"instrument": "serial", "port": "1-1.4", "vid": "10c4", "pid": "ea60"},
+  "gpio": {"instrument": "host_gpio", "label": "pinctrl-bcm2835", "lines": 54, "observe": ["BCM27"]}
+}
