@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from crat_runner import pa1_trial
 from crat_runner.jlink_program import END, ORIGIN
+from crat_runner.pa1_exchange import IMAGE
 
 
 def approval() -> dict[str, Any]:
@@ -66,3 +67,29 @@ def test_unsafe_trial(key: str, value: object) -> None:
     raw[key] = value
     with pytest.raises((PermissionError, ValidationError)):
         pa1_trial.Approval.model_validate(raw, strict=True).permit(UUID(raw["request_id"]))
+
+
+def test_moodle_grant_is_bound_to_one_attempt_and_image() -> None:
+    raw = approval()
+    attempt = UUID(raw["request_id"])
+    raw.update(image_sha256=IMAGE)
+    local = pa1_trial.Approval.model_validate(raw, strict=True)
+    with pytest.raises(PermissionError, match="moodle_approval_required"):
+        local.permit(attempt, moodle=True)
+    raw.update(decision="RUN_MOODLE_REFERENCE_64K")
+    remote = pa1_trial.Approval.model_validate(raw, strict=True)
+    assert remote.permit(attempt, moodle=True).request_id == attempt
+    with pytest.raises(PermissionError, match="local_approval_required"):
+        remote.permit(attempt)
+    with pytest.raises(PermissionError, match="wrong_request"):
+        remote.permit(uuid4(), moodle=True)
+    for change in ({"role": "partial"}, {"image_sha256": "b" * 64}):
+        with pytest.raises(PermissionError, match="moodle_approval_required"):
+            remote.model_copy(update=change).permit(attempt, moodle=True)
+
+
+def test_partial_assignment_cannot_reach_devices() -> None:
+    with pytest.raises(PermissionError, match="local_only"):
+        pa1_trial.trial(uuid4(), image=b"untrusted")
+    with pytest.raises(PermissionError, match="incomplete_job"):
+        pa1_trial.trial(uuid4(), run_id=uuid4())
