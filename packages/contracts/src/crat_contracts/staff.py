@@ -11,6 +11,7 @@ from .attempts import AttemptStatus, AttemptSummary, Grade, GradeRevision, Grade
 from .common import Amount, Artifact, Contract, Count, Document, PositiveCount, Sha256, Text
 from .moodle import GradeAction
 from .rest import Page
+from .runs import RunStatus
 
 type Role = Literal["teacher", "engineer", "admin"]
 type Permission = Literal[
@@ -200,6 +201,47 @@ class FailureCounter(Contract):
 
 class InstrumentCounter(FailureCounter):
     instrument: Text
+
+
+type QueueState = Literal["QUEUED", "ACTIVE", "HISTORY"]
+type Severity = Literal["WARNING", "CRITICAL"]
+
+
+class QueueEntry(Contract):
+    id: UUID
+    origin: Literal["STUDENT", "TEST"]
+    state: QueueState
+    work_id: UUID
+    binding_id: UUID | None
+    bench_id: UUID | None
+    run_status: RunStatus | None
+    since: AwareDatetime
+    compatible: Count | None
+    available: Count | None
+    reason: (
+        Literal["NO_MATCH", "UNAVAILABLE", "READY", "PREVIOUS", "BACKOFF", "VIRTUAL_ONLY"] | None
+    )
+
+
+class QueuePage(Page[QueueEntry]):
+    observed_at: AwareDatetime
+    binding_ids: tuple[UUID, ...]
+
+
+class StaffNotification(Document):
+    id: UUID
+    severity: Severity
+    code: Literal["BENCH_FAULT", "INSTRUMENT_FAULT", "NO_CAPACITY", "LONG_WAIT"]
+    bench_id: UUID | None
+    instrument: Text | None
+    work_id: UUID | None
+    created_at: AwareDatetime
+    read_at: AwareDatetime | None
+    resolved_at: AwareDatetime | None
+
+
+class NotificationPage(Page[StaffNotification]):
+    unread_count: Count
 
 
 class BenchHealth(Document):
