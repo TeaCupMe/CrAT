@@ -73,13 +73,16 @@ def _select(
     return None
 
 
-def _public_report(db: Connection, attempt: Attempt, result: Evaluation) -> StudentReport:
+def public_report(db: Connection, attempt: Attempt, result: Evaluation) -> StudentReport:
     policy = db.execute(
         text("""
-            SELECT report_mode, public_criteria FROM lms_checks
-            WHERE check_version_id=:check AND lab_id=:lab
+            SELECT c.report_mode, c.public_criteria FROM lms_checks c
+            JOIN assignment_bindings b ON c.check_version_id=b.check_version_id
+              AND c.lab_id=b.lab_id
+            JOIN submission_inputs i USING(instance_id,binding_id)
+            WHERE c.check_version_id=:check AND i.attempt_id=:attempt
         """),
-        {"check": attempt.submission.check_version_id, "lab": DEMO_LAB_ID},
+        {"check": attempt.submission.check_version_id, "attempt": attempt.id},
     ).one_or_none()
     educational = policy is not None and policy.report_mode == "educational"
     allowed: set[str] = set(policy.public_criteria) if educational and policy else set()
@@ -160,7 +163,7 @@ def process_one(
             db,
             attempt.id,
             grade,
-            _public_report(db, attempt, result),
+            public_report(db, attempt, result),
             feedback="Демонстрационный прогон на виртуальном стенде без исполнения прошивки.",
         )
         return {"id": str(attempt.id), "status": result.status}

@@ -5,6 +5,7 @@ required-version = ">=0.12.23"
 members = ["apps/server", "apps/runner", "packages/contracts", "packages/scenario"]
 
 [tool.uv.sources]
+crat-runner = { workspace = true }
 crat-contracts = { workspace = true }
 crat-scenario = { workspace = true }
 
