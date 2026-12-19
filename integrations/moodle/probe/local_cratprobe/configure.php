@@ -22,6 +22,9 @@ if ($form = data_submitted()) {
     try {
         if (isset($form->linkcode)) {
             binding::link($cm, $form->linkcode);
+        } else if (isset($form->submission)) {
+            binding::approve($cm, (int)$form->submission, $form->conflict ?? '', $form->value ?? '');
+            redirect($url, 'В течение 60 секунд подтвердите тот же балл в журнале CrAT и укажите причину.');
         } else {
             binding::bind($cm, $form->version ?? '', ($form->previous ?? '') ?: null);
         }
@@ -29,7 +32,8 @@ if ($form = data_submitted()) {
     } catch (\RuntimeException | \InvalidArgumentException | \JsonException $exception) {
         $error = isset($form->linkcode)
             ? 'Связь не подтверждена. Проверьте права и запросите новый одноразовый код.'
-            : 'Настройка не подтверждена. Обновите страницу и повторите тот же выбор.';
+            : (isset($form->submission) ? 'Доступ не подтверждён. Проверьте конфликт и значение оценки.' :
+                'Настройка не подтверждена. Обновите страницу и повторите тот же выбор.');
     }
 }
 
@@ -52,6 +56,24 @@ function local_cratprobe_form_start(moodle_url $url): string {
 if (binding::linked()) {
     try {
         $items = binding::catalog($cm)['items'];
+        echo html_writer::tag('p', 'Доступ к журналу сдач в панели CrAT подтверждён на пять минут.');
+        foreach (binding::conflicts($cm) as $submission => $item) {
+            $proposal = $item['proposal'];
+            echo $OUTPUT->heading('Конфликт оценки · студент ' . (int)$item['student'] .
+                ' · попытка №' . ($item['number'] + 1), 3);
+            echo html_writer::tag('p', 'Moodle · ' . s($item['observed'] ?? 'нет оценки') .
+                ' · CrAT · ' . s($proposal['value']) . ' / ' . s($proposal['scale']['maximum']));
+            echo local_cratprobe_form_start($url);
+            echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'submission', 'value' => $submission]);
+            echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'conflict', 'value' => $item['id']]);
+            echo html_writer::label('Итоговый балл для подтверждения в CrAT', 'crat-value-' . $submission);
+            echo html_writer::empty_tag('input', ['type' => 'number', 'name' => 'value', 'id' => 'crat-value-' . $submission,
+                'min' => 0, 'max' => $proposal['scale']['maximum'], 'step' => '0.00001', 'required' => true,
+                'class' => 'form-control mb-2']);
+            echo html_writer::tag('button', 'Разрешить запись на 60 секунд',
+                ['type' => 'submit', 'class' => 'btn btn-secondary']);
+            echo html_writer::end_tag('form');
+        }
         $options = [];
         foreach ($items as $option) {
             $options[$option['version']['id']] = s($option['laboratory'] . ' · ' . $option['name'] . ' v' .
