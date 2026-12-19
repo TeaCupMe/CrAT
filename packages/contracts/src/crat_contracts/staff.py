@@ -400,6 +400,7 @@ class RetentionItem(Contract):
 
 
 class RetentionView(Document):
+    lab_id: UUID
     attempt_id: UUID | None
     test_id: UUID | None
     revision: PositiveCount
