@@ -26,6 +26,7 @@ from .documents import Rubric, validate_document
 from .measurements import Fragment, Window, fragments
 from .pagination import Pagination
 from .rest import ApiProblem
+from .retention import Owner
 from .runner_results import accepted_bundle
 from .saved_source import saved_source
 from .trial_queue import scenario_source
@@ -98,9 +99,20 @@ class Source:
         return lab, raw, analysis
 
     def read(self, db: Connection) -> tuple[staff.MeasurementIndex, dict[UUID, Fragment]]:
+        owner = Owner(self.attempt or self.run, self.attempt is None)
+        owner.lock(db, write=False)
+        expired = db.scalar(
+            text(f"""
+            SELECT 1 FROM retention_events WHERE {owner.reference}=:id AND run_id=:run
+                AND kind='measurements'
+        """),
+            {"id": owner.id, "run": self.run},
+        )
         reason = None
         by_id: dict[UUID, Fragment] = {}
         try:
+            if expired:
+                raise ValueError("Expired")
             lab, raw, analysis = self._evidence(db)
             journal = Journal.model_validate(raw)
             if self.scenario_sha256 != journal.scenario_sha256 or (
@@ -121,6 +133,12 @@ class Source:
                 reason = "Нет сохранённых измерений GPIO или UART"
         except (OSError, ValueError, IntegrityError, KeyError, OverflowError, ApiProblem):
             reason = "Сохранённые измерения недоступны или не прошли проверку"
+            if expired:
+                reason = (
+                    "Срок хранения исходных измерений истёк. Анализ сигналов и экспорт недоступны."
+                )
+                if self.attempt:
+                    reason += " Сохранённые метрики остаются в отчёте."
         index = staff.MeasurementIndex(
             schema_version="1.0",
             attempt_id=self.attempt,

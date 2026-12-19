@@ -377,6 +377,45 @@ class MeasurementFragment(Contract):
     limits: tuple[MeasurementLimit, ...]
 
 
+type RetentionReason = Literal[
+    "protected",
+    "in_progress",
+    "manual",
+    "dispute",
+    "delivery_pending",
+    "recalculating",
+    "no_course_end",
+    "not_final",
+    "unverified",
+]
+type RetentionKind = Literal["firmware", "measurements", "diagnostics"]
+
+
+class RetentionItem(Contract):
+    kind: RetentionKind
+    run_id: UUID | None
+    expires_at: AwareDatetime | None
+    deleted_at: AwareDatetime | None
+    reason_code: RetentionReason | None
+
+
+class RetentionView(Document):
+    lab_id: UUID
+    attempt_id: UUID | None
+    test_id: UUID | None
+    revision: PositiveCount
+    protected: StrictBool
+    can_protect: StrictBool
+    can_recalculate: StrictBool
+    enabled: StrictBool
+    artifacts: tuple[RetentionItem, ...]
+
+
+class RetentionChange(Revision):
+    protected: StrictBool
+    reason: Annotated[Text, Field(max_length=1024)]
+
+
 class MeasurementIndex(Document):
     attempt_id: UUID | None
     test_id: UUID | None

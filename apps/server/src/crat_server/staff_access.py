@@ -384,6 +384,12 @@ def download_firmware(request: Request, id: UUID) -> Response:
         if lab is None:
             raise ApiProblem(404, "not_found")
         require(db, actor, lab, "download_firmware")
+        db.execute(text("SELECT id FROM attempts WHERE id=:id FOR SHARE"), {"id": id}).one()
+        if db.scalar(
+            text("SELECT 1 FROM retention_events WHERE attempt_id=:id AND kind='firmware'"),
+            {"id": id},
+        ):
+            raise ApiProblem(404, "not_found")
         file = load_attempt(db, id).submission.firmware
         try:
             with Artifacts(db, configured_files()).verified(

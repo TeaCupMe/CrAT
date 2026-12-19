@@ -263,6 +263,10 @@ class Attempts:
             if MoodleSubmission.model_validate(existing["metadata"]) == request:
                 return _view(db, existing["attempt_id"], request)
             db.execute(
+                text("SELECT id FROM attempts WHERE id=:id FOR SHARE"),
+                {"id": existing["attempt_id"]},
+            ).one()
+            db.execute(
                 text("""
                     INSERT INTO submission_conflicts(attempt_id, metadata)
                     VALUES (:id, CAST(:metadata AS jsonb))
