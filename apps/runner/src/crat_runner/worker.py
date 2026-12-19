@@ -6,6 +6,7 @@ from time import monotonic_ns
 from uuid import UUID
 
 from crat_contracts import ipc
+from crat_contracts.bundle import requires_phase_journal
 from crat_contracts.measurements import ResultManifest
 from crat_scenario.hardware import get_platform
 
@@ -85,7 +86,12 @@ def run(channel: Channel, request: ipc.Prepare) -> None:
     if report.status == "technical_error":
         channel.emit(ipc.Failed(kind="failed", code="execution_failed"))
         return
-    bundle = pack_journal(report, channel.run_id, request.profile)
+    bundle = pack_journal(
+        report,
+        channel.run_id,
+        request.profile,
+        phase_journal=requires_phase_journal(scenario.model),
+    )
     if len(bundle.manifest) + sum(map(len, bundle.objects.values())) > request.max_result_bytes:
         channel.emit(ipc.Failed(kind="failed", code="result_limit"))
         return

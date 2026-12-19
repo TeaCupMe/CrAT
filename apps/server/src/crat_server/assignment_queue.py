@@ -7,7 +7,9 @@ from sqlalchemy import Connection, text
 
 from crat_contracts.api import Claim, Heartbeat
 from crat_contracts.attempts import Attempt, VersionRef
+from crat_contracts.bundle import requires_phase_journal
 from crat_contracts.hardware import HardwareProfile, HardwareRequirements
+from crat_contracts.scenario import Scenario
 from crat_runner.demo import samples
 from crat_scenario.hardware import HardwareError, check_hardware, validate_profile
 
@@ -41,6 +43,7 @@ def select_attempt(
     claim: Claim,
     *,
     virtual_queue: bool = False,
+    protocol_version: str = "1.0",
 ) -> Attempt | None:
     """Lock one compatible FIFO candidate. Persist the run before committing this transaction."""
     check_ready(heartbeat, profile, claim)
@@ -56,7 +59,7 @@ def select_attempt(
     # Resolve the original binding even for delayed submissions. Filter DUTs before
     # fetching requirements. An incompatible job must never block another bench.
     candidates = text("""
-        SELECT a.id, r.document_jsonb
+        SELECT a.id, r.document_jsonb, c.scenario_version_id
         FROM submission_inputs i
         JOIN attempts a ON a.id=i.attempt_id
         JOIN assignment_bindings b USING (instance_id,binding_id)
@@ -78,8 +81,9 @@ def select_attempt(
         "digests": digests,
         "virtual": virtual_queue,
     }
+    needs_phases: dict[UUID, bool] = {}
     with db.execute(candidates, params) as rows:
-        for attempt_id, requirements in rows:
+        for attempt_id, requirements, scenario_id in rows:
             try:
                 bindings = check_hardware(
                     hardware, HardwareRequirements.model_validate(requirements)
@@ -88,6 +92,14 @@ def select_attempt(
                 continue
             if any(b.channel not in available.get(b.instrument, ()) for b in bindings):
                 continue
+            if protocol_version != "1.1":
+                if scenario_id not in needs_phases:
+                    scenario = Content(db).version(scenario_id)
+                    needs_phases[scenario_id] = requires_phase_journal(
+                        Scenario.model_validate(scenario.document_jsonb)
+                    )
+                if needs_phases[scenario_id]:
+                    continue
             if virtual_queue and not _first_pending(db, attempt_id):
                 continue
             # A concurrent selection may have reserved this attempt during matching.

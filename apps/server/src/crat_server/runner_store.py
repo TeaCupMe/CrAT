@@ -120,12 +120,13 @@ def register(db: Connection, request: api.Registration) -> api.RunnerCredentials
         text("""
         UPDATE runner_benches SET invite_digest=NULL,invite_expires=NULL,
            token_digest=:digest,runner_id=:runner,heartbeat=NULL,heartbeat_at=NULL,
-           revision=revision+1,registered_at=clock_timestamp()
+           protocol_version=:protocol,revision=revision+1,registered_at=clock_timestamp()
         WHERE bench_id=:bench
     """),
         {
             "bench": credentials.bench_id,
             "runner": credentials.runner_id,
+            "protocol": credentials.protocol_version,
             "digest": sha256(credentials.token.encode()).digest(),
         },
     )
@@ -204,12 +205,13 @@ class Capacity:
     """Point-in-time virtual bench counts. Only the claim transaction reserves a bench."""
 
     def __init__(self, db: Connection, labs: set[UUID]):
-        self.pools: dict[UUID, dict[UUID, _Pool]] = {}
+        self.pools: dict[UUID, dict[tuple[UUID, str], _Pool]] = {}
         if not labs:
             return
         rows = db.execute(
             text(f"""
-            SELECT b.lab_id,b.profile_id,p.version_number,p.sha256,p.document_jsonb,
+            SELECT b.lab_id,b.profile_id,b.protocol_version,
+                   p.version_number,p.sha256,p.document_jsonb,
                 CASE WHEN NOT b.maintenance AND b.heartbeat_at + :ttl > statement_timestamp()
                 AND NOT EXISTS (
                     SELECT 1 FROM bench_operations WHERE bench_id=b.bench_id
@@ -224,9 +226,10 @@ class Capacity:
         )
         for row in rows:
             profiles = self.pools.setdefault(row.lab_id, {})
-            if row.profile_id not in profiles:
-                profiles[row.profile_id] = _Pool(HardwareProfile.model_validate(row.document_jsonb))
-            pool = profiles[row.profile_id]
+            key = (row.profile_id, row.protocol_version)
+            if key not in profiles:
+                profiles[key] = _Pool(HardwareProfile.model_validate(row.document_jsonb))
+            pool = profiles[key]
             pool.registered += 1
             if row.health:
                 health = api.Heartbeat.model_validate(row.health)
@@ -237,9 +240,13 @@ class Capacity:
                     if channels:
                         pool.ready.append(channels)
 
-    def counts(self, lab: UUID, requirements: HardwareRequirements) -> tuple[int, int]:
+    def counts(
+        self, lab: UUID, requirements: HardwareRequirements, *, phase_journal: bool = False
+    ) -> tuple[int, int]:
         compatible = available = 0
-        for pool in self.pools.get(lab, {}).values():
+        for (_, protocol), pool in self.pools.get(lab, {}).items():
+            if phase_journal and protocol != "1.1":
+                continue
             try:
                 bindings = check_hardware(pool.hardware, requirements)
             except HardwareError:
@@ -315,7 +322,10 @@ class Runner:
         return "SELF_TEST" if status == "RUNNING" else "CONTINUE"
 
     def heartbeat(self, body: api.Heartbeat) -> api.HeartbeatAck:
-        protocol = negotiate(body)
+        negotiate(body)
+        protocol = self.bench["protocol_version"]
+        if protocol not in body.supported_protocols:
+            raise ApiProblem(409, "incompatible_version")
         if body.run_id is not None:
             self.load(body.run_id)
         self.db.execute(
@@ -367,7 +377,13 @@ class Runner:
             raise ApiProblem(409, "bench_not_ready")
         heartbeat = api.Heartbeat.model_validate(self.bench["heartbeat"])
         candidate = select_attempt(
-            self.db, self.bench["lab_id"], self.profile, heartbeat, body, virtual_queue=True
+            self.db,
+            self.bench["lab_id"],
+            self.profile,
+            heartbeat,
+            body,
+            virtual_queue=True,
+            protocol_version=self.bench["protocol_version"],
         )
         assignment = None
         if candidate:
@@ -406,8 +422,9 @@ class Runner:
             self.db.execute(
                 text("""
                 INSERT INTO runner_runs(id,runner_id,bench_id,attempt_id,number,assignment,
-                    expires_at,status)
-                VALUES(:id,:runner,:bench,:attempt,:number,CAST(:body AS jsonb),:expiry,'ASSIGNED')
+                    expires_at,status,protocol_version)
+                VALUES(:id,:runner,:bench,:attempt,:number,CAST(:body AS jsonb),
+                       :expiry,'ASSIGNED',:protocol)
             """),
                 params
                 | {
@@ -416,6 +433,7 @@ class Runner:
                     "number": number,
                     "body": assignment.model_dump_json(),
                     "expiry": assignment.lease.expires_at,
+                    "protocol": self.bench["protocol_version"],
                 },
             )
             self.db.execute(
@@ -449,6 +467,7 @@ class Runner:
             self.id,
             api.Claim.model_validate(row["body"]),
             api.Assignment.model_validate(row["assignment"]),
+            protocol_version=row["protocol_version"],
         )
         run.status = RunStatus(row["status"])
         run.expiry = row["expires_at"]

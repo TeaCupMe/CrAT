@@ -7,7 +7,7 @@ from uuid import UUID
 from sqlalchemy import Connection, text
 
 from crat_contracts import api
-from crat_contracts.bundle import Bundle
+from crat_contracts.bundle import Bundle, require_journal_id, requires_phase_journal
 from crat_contracts.hardware import HardwareProfile
 from crat_contracts.measurements import ResultManifest
 from crat_scenario import parse_scenario
@@ -52,6 +52,14 @@ def store_manifest(
             content.version(run.assignment.profile.id).document_jsonb
         )
         lab = parse_scenario(content.version(run.assignment.scenario.id).source_yaml)
+        try:
+            require_journal_id(
+                plan.run_id,
+                set(objects),
+                phase_journal=run.protocol_version == "1.1" and requires_phase_journal(lab.model),
+            )
+        except ValueError as exc:
+            raise ApiProblem(409, "manifest_conflict") from exc
         expected = lab.check_profile(hardware)
         devices = {d.instrument: d for d in manifest.hardware.instruments}
         if set(devices) != {b.instrument for b in expected} or any(
@@ -166,7 +174,12 @@ def complete(
     profile = content.version(run.assignment.profile.id).source_yaml.encode()
     try:
         restore_report(
-            run.accepted_bundle(), run.assignment, receipt, parse_scenario(scenario), profile
+            run.accepted_bundle(),
+            run.assignment,
+            receipt,
+            parse_scenario(scenario),
+            profile,
+            protocol_version=run.protocol_version,
         )
     except (ValueError, KeyError, OverflowError) as exc:
         raise ApiProblem(422, "checksum_mismatch") from exc
