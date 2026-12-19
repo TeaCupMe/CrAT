@@ -4,7 +4,7 @@ defined('MOODLE_INTERNAL') || die();
 
 /** Select one action under the per-submission lock, using the value read from Moodle. */
 final class delivery {
-    private static function decimal(string $value): string {
+    public static function decimal(string $value): string {
         if (!preg_match('/^(0|[1-9][0-9]*)(\.[0-9]+)?$/D', $value)) {
             throw new \InvalidArgumentException('Invalid decimal');
         }
