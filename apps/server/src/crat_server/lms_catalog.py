@@ -20,6 +20,22 @@ from .rest import ApiProblem
 from .runner_store import Capacity
 
 
+def require_linked_teacher(db: Connection, staff: UUID, lab: UUID) -> None:
+    """Catalog exposure is lab-wide. Assignment capabilities stay with the Moodle plugin."""
+    if not db.scalar(
+        text("""
+        SELECT 1 FROM lab_members m
+        JOIN lms_teacher_links t ON t.staff_id=m.staff_id
+        JOIN lms_keys k ON k.instance_id=t.instance_id
+        WHERE m.lab_id=:lab AND m.staff_id=:staff AND 'teacher'=ANY(m.roles)
+          AND (CAST(:instance AS text) IS NULL OR CAST(t.instance_id AS text)=:instance)
+        ORDER BY t.instance_id LIMIT 1 FOR SHARE OF m,t,k
+    """),
+        {"lab": lab, "staff": staff, "instance": os.getenv("CRAT_MOODLE_INSTANCE")},
+    ):
+        raise ApiProblem(403, "forbidden")
+
+
 def publish_check(
     db: Connection,
     lab_id: UUID,
@@ -35,10 +51,11 @@ def publish_check(
     allowed = {c["id"] for c in rubric["criteria"]}
     if not name.strip() or not allowed.issuperset(public_criteria):
         raise ValueError("Invalid check name or unknown public criterion")
-    db.execute(
+    inserted = db.scalar(
         text("""
         INSERT INTO lms_checks(check_version_id,lab_id,name,report_mode,public_criteria)
         VALUES(:id,:lab,:name,:mode,:criteria)
+        ON CONFLICT (check_version_id) DO NOTHING RETURNING check_version_id
     """),
         {
             "id": check.id,
@@ -48,6 +65,20 @@ def publish_check(
             "criteria": list(public_criteria),
         },
     )
+    if inserted is None and not db.scalar(
+        text("""
+        SELECT 1 FROM lms_checks WHERE check_version_id=:id AND lab_id=:lab AND name=:name
+        AND report_mode=:mode AND public_criteria=CAST(:criteria AS text[])
+    """),
+        {
+            "id": check.id,
+            "lab": lab_id,
+            "name": name,
+            "mode": "educational" if public_criteria else "minimal",
+            "criteria": list(public_criteria),
+        },
+    ):
+        raise ApiProblem(409, "conflict")
 
 
 def issue_code(db: Connection, instance: UUID, staff_id: UUID) -> str:

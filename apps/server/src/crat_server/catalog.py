@@ -183,6 +183,9 @@ ENDPOINTS = (
     Endpoint("get", "staff/content/{id}/versions", "listVersions", None, api.VersionPage),
     Endpoint("get", "staff/versions/{id}", "getVersion", None, staff.PublishedContent),
     Endpoint(
+        "post", "staff/versions/{id}/moodle", "publishMoodleCheck", None, staff.PublishedContent
+    ),
+    Endpoint(
         "post", "staff/versions/{id}/restore", "restoreDraft", staff.Revision, staff.ContentDraft
     ),
     Endpoint("get", "staff/laboratories/{lab}/benches", "listBenches", None, staff.BenchPage),
