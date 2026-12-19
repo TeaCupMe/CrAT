@@ -78,7 +78,9 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
     with engine.begin() as connection:
         upgrade(connection)
         context = MigrationContext.configure(connection)
-        assert context.get_current_heads() == ("0008_moodle",)
+        assert context.get_current_heads() == ("0009_virtual_runs",)
+        command.downgrade(migration_config(connection), "0008_moodle")
+        assert connection.scalar(text("SELECT to_regclass('virtual_runs')")) is None
         command.downgrade(migration_config(connection), "0007_firmware_access")
         assert connection.scalar(text("SELECT to_regclass('lms_results')")) is None
         command.downgrade(migration_config(connection), "0006_lms_keys")
@@ -99,7 +101,7 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
         )
         lookup = text("SELECT name FROM laboratories WHERE id=:id")
         upgrade(connection)
-        assert context.get_current_heads() == ("0008_moodle",)
+        assert context.get_current_heads() == ("0009_virtual_runs",)
         assert connection.scalar(text("SELECT count(*) FROM attempts")) == 0
         assert connection.scalar(lookup, {"id": lab}) == "Lab S1"
         command.downgrade(migration_config(connection), "0004_access")
@@ -1303,3 +1305,127 @@ def test_moodle_attempt_routes(
         assert client.post(path, headers=auth | refreshed, content=body).status_code == 401
         assert client.get(target, headers=refreshed, params=query).status_code == 401
         assert client.get(target, headers=wrong, params=query).status_code == 404
+
+
+def test_demo_worker_samples(tmp_path: Path) -> None:
+    from crat_server.demo_worker import main
+
+    profile = EXAMPLES / "profiles/blackpill_basic.yaml"
+    args = ["samples", "--profile", str(profile), "--output", str(tmp_path)]
+    main(args)
+    main(args)
+    names = {
+        "reference.bin": "58b2c5c1c101c9905a364f688f96f9405a3174b22ee2d308110a32270fa4f2c2",
+        "partial.bin": "d5b6782efff7692eb57b4b6de3a01b7cf9b44feed022f372218b3efcf96273de",
+    }
+    for name, digest in names.items():
+        data = (tmp_path / name).read_bytes()
+        assert b"SIMULATION ONLY" in data and hashlib.sha256(data).hexdigest() == digest
+    existing = tmp_path / "reference.bin"
+    existing.write_bytes(b"keep")
+    with pytest.raises(SystemExit):
+        main(args)
+    assert existing.read_bytes() == b"keep"
+
+
+def test_demo_worker(engine: Engine, tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from crat_contracts.moodle import StudentReport
+    from crat_scenario.hardware import validate_profile
+    from crat_server.demo_worker import DEMO_LAB_ID, process_one, samples
+
+    instance = uuid4()
+    with engine.begin() as db:
+        db.execute(
+            text("INSERT INTO laboratories(id, name) VALUES (:id, 'demo')"),
+            {"id": DEMO_LAB_ID},
+        )
+    f411 = (EXAMPLES / "scenarios/uart_gpio_control_f411.yaml").read_text("utf8")
+    _, deliveries = _deliveries(engine, instance, lab=DEMO_LAB_ID, first_scenario=f411)
+    (old, _), (new, _) = deliveries
+    with engine.begin() as db:
+        db.execute(
+            text("""
+                INSERT INTO lms_checks(check_version_id,lab_id,name,report_mode,public_criteria)
+                VALUES (:id,:lab,'demo','educational',ARRAY['initialization'])
+            """),
+            {"id": old.check_version_id, "lab": DEMO_LAB_ID},
+        )
+    files = LocalFiles(tmp_path)
+    black = read_document(EXAMPLES / "profiles/blackpill_basic.yaml", HardwareProfile)
+    blue = read_document(EXAMPLES / "profiles/bluepill_basic.yaml", HardwareProfile)
+    images = samples(validate_profile(black))
+    attempts = Attempts(engine, files)
+
+    def submit(request: MoodleSubmission, image: bytes) -> UUID:
+        file = request.firmware.model_copy(
+            update={"size_bytes": len(image), "sha256": hashlib.sha256(image).hexdigest()}
+        )
+        meta = request.model_copy(update={"firmware": file, "external_attempt_id": str(uuid4())})
+        attempt = attempts.submit(instance, meta, image)
+        assert attempt.status == "QUEUED"
+        return attempt.id
+
+    def run() -> dict[str, str] | None:
+        return process_one(engine, files, black, instance, DEMO_LAB_ID)
+
+    unknown = submit(old, images[Firmware.REFERENCE] + b"x")
+    assert run() is None
+    broken = submit(old, images[Firmware.REFERENCE])
+    with engine.begin() as db:
+        file = load_attempt(db, broken).submission.firmware
+        (tmp_path / file.object_id.hex).write_bytes(bytes(file.size_bytes))
+    reference = submit(old, images[Firmware.REFERENCE])
+    partial = submit(old, images[Firmware.PARTIAL])
+    rebound = submit(new, samples(validate_profile(blue))[Firmware.PARTIAL])
+    with pytest.raises(ValueError):
+        process_one(engine, files, black, instance, uuid4())
+    assert process_one(engine, files, black, uuid4(), DEMO_LAB_ID) is None
+    assert run() == {"id": str(broken), "status": "TECHNICAL_ERROR"}
+
+    with patch("crat_server.demo_worker.save_result", side_effect=RuntimeError("crash")):
+        with pytest.raises(RuntimeError, match="crash"):
+            run()
+    engine.dispose()
+    with engine.begin() as db:
+        assert db.scalar(text("SELECT count(*) FROM virtual_runs")) == 0
+        assert db.scalar(text("SELECT count(*) FROM lms_results")) == 0
+        assert load_attempt(db, reference).status == "QUEUED"
+        db.execute(text("SELECT id FROM attempts WHERE id=:id FOR UPDATE"), {"id": reference})
+        assert run() == {"id": str(partial), "status": "COMPLETED"}
+        assert run() is None
+    assert run() == {"id": str(reference), "status": "COMPLETED"}
+    assert run() is None
+    with engine.begin() as db:
+        assert load_attempt(db, rebound).status == "QUEUED"
+        assert load_attempt(db, unknown).status == "QUEUED"
+        assert load_attempt(db, broken).grade is None
+
+    assert process_one(engine, files, blue, instance, DEMO_LAB_ID) == {
+        "id": str(rebound),
+        "status": "COMPLETED",
+    }
+    with engine.begin() as db:
+        assert db.scalar(text("SELECT count(*) FROM lms_results")) == 3
+        for aid, expected in ((reference, "100.00"), (partial, "85.00"), (rebound, "4.25")):
+            attempt = load_attempt(db, aid)
+            assert attempt.grade and attempt.grade.value == expected and attempt.grade.revision == 1
+            row = db.execute(
+                text("""
+                    SELECT * FROM virtual_runs v JOIN lms_results r USING(attempt_id)
+                    WHERE attempt_id=:id
+                """),
+                {"id": aid},
+            ).one()
+            assert row.journal["image_sha256"] == attempt.submission.firmware.sha256
+            assert len(row.analysis["metrics"]) == 28
+            assert row.evaluation["grade"]["value"] == expected
+            assert "виртуальном" in row.feedback
+            public = StudentReport.model_validate(row.report)
+            assert public.details == ()
+            if aid == rebound:
+                assert public.mode == "minimal" and not public.criteria
+            else:
+                assert public.mode == "educational"
+                assert [c.name for c in public.criteria] == ["Инициализация"]
