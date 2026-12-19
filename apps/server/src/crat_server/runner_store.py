@@ -30,6 +30,8 @@ from .rest import ApiProblem, negotiate
 from .runner_protocol import RegistrationGrant, RunProtocol, check_ready
 from .trial_queue import expire_pending, select_trial
 
+type Mode = Literal["virtual", "monitor"]
+
 TIMING = api.RunnerTiming()
 ACTIVE = "status IN ('ASSIGNED','PREPARING','FLASHING','EXECUTING','UPLOADING')"
 
@@ -54,19 +56,23 @@ def profile_allowed(db: Connection, lab: UUID, profile: UUID, *, trusted: bool =
     )
 
 
-def issue_invitation(db: Connection, bench_id: UUID, lab_id: UUID, profile_id: UUID) -> str:
-    """Provision a virtual bench from a trusted console. Never move an existing bench."""
+def issue_invitation(
+    db: Connection, bench_id: UUID, lab_id: UUID, profile_id: UUID, *, mode: Mode = "virtual"
+) -> str:
+    """Provision one fixed mode and profile. Never repurpose another enrollment."""
     if lab_id == DEMO_LAB or not profile_allowed(db, lab_id, profile_id, trusted=True):
         raise ValueError("Expected a non-demo lab and published hardware profile")
     token = token_urlsafe(32)
     issued = db.scalar(
         text("""
-        INSERT INTO runner_benches(bench_id,lab_id,profile_id,invite_digest,invite_expires)
-        VALUES(:bench,:lab,:profile,:digest,clock_timestamp()+interval '10 minutes')
+        INSERT INTO runner_benches(bench_id,lab_id,profile_id,invite_digest,invite_expires,
+            mode,maintenance,name)
+        VALUES(:bench,:lab,:profile,:digest,clock_timestamp()+interval '10 minutes',
+            :mode,:monitor,:name)
         ON CONFLICT(bench_id) DO UPDATE
         SET invite_digest=excluded.invite_digest,invite_expires=excluded.invite_expires,
             revision=runner_benches.revision+1
-        WHERE runner_benches.lab_id=excluded.lab_id
+        WHERE runner_benches.lab_id=excluded.lab_id AND runner_benches.mode=excluded.mode
           AND runner_benches.profile_id=excluded.profile_id AND runner_benches.token_digest IS NULL
           AND NOT EXISTS (SELECT FROM bench_operations WHERE bench_id=excluded.bench_id
               AND status='PENDING' AND drain_run_id IS NOT NULL)
@@ -78,6 +84,9 @@ def issue_invitation(db: Connection, bench_id: UUID, lab_id: UUID, profile_id: U
             "bench": bench_id,
             "lab": lab_id,
             "profile": profile_id,
+            "mode": mode,
+            "monitor": mode == "monitor",
+            "name": "Пассивное наблюдение" if mode == "monitor" else "Виртуальный стенд",
             "digest": sha256(token.encode()).digest(),
         },
     )
@@ -92,7 +101,8 @@ def revoke(db: Connection, bench_id: UUID) -> None:
     if not db.scalar(
         text("""
         UPDATE runner_benches SET invite_digest=NULL,invite_expires=NULL,token_digest=NULL,
-            registered_at=NULL,revision=revision+1,heartbeat=NULL, heartbeat_at=NULL
+            registered_at=NULL,revision=revision+1,heartbeat=NULL,heartbeat_at=NULL,
+            monitor_heartbeat=NULL
         WHERE bench_id=:id RETURNING bench_id
     """),
         {"id": bench_id},
@@ -101,13 +111,15 @@ def revoke(db: Connection, bench_id: UUID) -> None:
     cancel_operation(db, bench_id)
 
 
-def register(db: Connection, request: api.Registration) -> api.RunnerCredentials:
+def register(
+    db: Connection, request: api.Registration, *, mode: Mode = "virtual"
+) -> api.RunnerCredentials:
     bench = (
         db.execute(
             text("""
-        SELECT * FROM runner_benches WHERE invite_digest=:digest FOR UPDATE
+        SELECT * FROM runner_benches WHERE invite_digest=:digest AND mode=:mode FOR UPDATE
     """),
-            {"digest": sha256(request.token.encode()).digest()},
+            {"digest": sha256(request.token.encode()).digest(), "mode": mode},
         )
         .mappings()
         .one_or_none()
@@ -125,6 +137,7 @@ def register(db: Connection, request: api.Registration) -> api.RunnerCredentials
         text("""
         UPDATE runner_benches SET invite_digest=NULL,invite_expires=NULL,
            token_digest=:digest,runner_id=:runner,heartbeat=NULL,heartbeat_at=NULL,
+           monitor_heartbeat=NULL,
            protocol_version=:protocol,revision=revision+1,registered_at=clock_timestamp()
         WHERE bench_id=:bench
     """),
@@ -138,14 +151,57 @@ def register(db: Connection, request: api.Registration) -> api.RunnerCredentials
     return credentials
 
 
-def verify(db: Connection, audience: Audience, token: str) -> Principal | None:
+def monitor_heartbeat(
+    db: Connection, runner_id: UUID, body: api.MonitorHeartbeat
+) -> api.HeartbeatAck:
+    """Store only the exact, passive instrument map for this enrollment."""
+    negotiate(body)
+    row = db.execute(
+        text("""
+        SELECT b.profile_id,b.protocol_version,p.version_number,p.sha256,p.document_jsonb
+        FROM runner_benches b JOIN published_versions p ON p.id=b.profile_id
+        WHERE runner_id=:runner AND mode='monitor' AND token_digest IS NOT NULL FOR UPDATE OF b
+    """),
+        {"runner": runner_id},
+    ).one_or_none()
+    if not row:
+        raise ApiProblem(401, "unauthenticated")
+    if row.protocol_version not in body.supported_protocols:
+        raise ApiProblem(409, "incompatible_version")
+    profile = VersionRef(id=row.profile_id, version=row.version_number, sha256=row.sha256)
+    hardware = HardwareProfile.model_validate(row.document_jsonb)
+    expected = {name: instrument.driver for name, instrument in hardware.instruments.items()}
+    if body.profile != profile or {i.instrument: i.driver for i in body.instruments} != expected:
+        raise ApiProblem(409, "profile_mismatch")
+    # No paths, device identifiers, versions supplied by the host, or free text.
+    snapshot = body.model_dump_json(include={"state", "self_test", "profile", "instruments"})
+    db.execute(
+        text("""
+        UPDATE runner_benches SET monitor_heartbeat=CAST(:body AS jsonb),
+           heartbeat_at=clock_timestamp() WHERE runner_id=:runner AND mode='monitor'
+    """),
+        {"runner": runner_id, "body": snapshot},
+    )
+    return api.HeartbeatAck(
+        schema_version="1.0",
+        profile=profile,
+        protocol_version=row.protocol_version,
+        timing=TIMING,
+        action="MAINTENANCE",
+    )
+
+
+def verify(
+    db: Connection, audience: Audience, token: str, *, mode: Mode | None = "virtual"
+) -> Principal | None:
     if audience != "runner":
         return None
     runner = db.scalar(
         text("""
-        SELECT runner_id FROM runner_benches WHERE token_digest=:digest FOR UPDATE
+        SELECT runner_id FROM runner_benches WHERE token_digest=:digest
+          AND (CAST(:mode AS text) IS NULL OR mode=:mode) FOR UPDATE
     """),
-        {"digest": sha256(token.encode()).digest()},
+        {"digest": sha256(token.encode()).digest(), "mode": mode},
     )
     return Principal(audience, runner) if runner else None
 
@@ -243,6 +299,7 @@ class Capacity:
                 ) THEN b.heartbeat END AS health
             FROM runner_benches b JOIN published_versions p ON p.id=b.profile_id
             WHERE b.lab_id=ANY(CAST(:labs AS uuid[])) AND b.token_digest IS NOT NULL
+              AND b.mode='virtual'
         """),
             {
                 "quota": priority_limit(),
@@ -361,6 +418,8 @@ class Runner:
             .mappings()
             .one()
         )
+        if self.bench["mode"] != "virtual":
+            raise ApiProblem(401, "unauthenticated")
         self.health = instrument_health.Health.model_validate(self.bench["faults"])
         self.profile = Content(db).version(self.bench["profile_id"]).reference()
 
@@ -784,20 +843,29 @@ class Runner:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Регистрация виртуального стенда")
+    parser = argparse.ArgumentParser(
+        description="Регистрация виртуального стенда или пассивного монитора"
+    )
     actions = parser.add_subparsers(dest="action", required=True)
     invite = actions.add_parser("invite")
     invite.add_argument("bench", type=UUID)
     invite.add_argument("lab", type=UUID)
     invite.add_argument("profile", type=UUID)
     invite.add_argument("output", type=Path)
+    invite.add_argument("--monitor", action="store_true", help="Только пассивная инвентаризация")
     actions.add_parser("revoke").add_argument("bench", type=UUID)
     with database().begin() as db:
         args = parser.parse_args()
         if args.action == "revoke":
             revoke(db, args.bench)
         else:
-            token = issue_invitation(db, args.bench, args.lab, args.profile)
+            token = issue_invitation(
+                db,
+                args.bench,
+                args.lab,
+                args.profile,
+                mode="monitor" if args.monitor else "virtual",
+            )
             fd = os.open(args.output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             with os.fdopen(fd, "w", encoding="ascii") as f:
                 f.write(token)

@@ -90,7 +90,7 @@ def expire_pending(db: Connection) -> None:
                     SELECT 1 FROM lab_members m WHERE m.lab_id=t.lab_id
                       AND m.staff_id=t.actor_id AND cardinality(m.roles)>0
                 ) OR NOT EXISTS (
-                    SELECT 1 FROM runner_benches b WHERE b.lab_id=t.lab_id
+                    SELECT 1 FROM runner_benches b WHERE b.lab_id=t.lab_id AND b.mode='virtual'
                       AND b.token_digest IS NOT NULL AND b.profile_id=t.profile_id
                       AND (t.bench_id IS NULL OR t.bench_id=b.bench_id)
                       AND (NOT t.phase_journal OR b.protocol_version='1.1')

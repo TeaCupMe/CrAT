@@ -363,7 +363,8 @@ class Library:
                     text("""
                     SELECT b.bench_id,p.document_jsonb FROM runner_benches b
                     JOIN published_versions p ON p.id=b.profile_id
-                    WHERE b.lab_id=:lab AND b.token_digest IS NOT NULL ORDER BY b.bench_id
+                    WHERE b.lab_id=:lab AND b.token_digest IS NOT NULL
+                      AND b.mode='virtual' ORDER BY b.bench_id
                 """),
                     {"lab": item.lab},
                 ):
