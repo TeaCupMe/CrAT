@@ -11,11 +11,13 @@ from sqlalchemy import Connection, text
 
 from crat_contracts import moodle as m
 from crat_contracts.attempts import VersionRef
+from crat_contracts.hardware import HardwareRequirements
 
 from .attempts import record_binding, record_firmware_access
 from .content import Content
 from .database import database
 from .rest import ApiProblem
+from .runner_store import Capacity
 
 
 def publish_check(
@@ -112,10 +114,11 @@ def catalog(db: Connection, instance: UUID, access: m.CourseAccess) -> m.CheckCa
     if staff is None:
         raise ApiProblem(403, "forbidden")
     record_firmware_access(db, instance, staff, access, allowed=True)
-    rows = db.execute(
-        text("""
+    rows = (
+        db.execute(
+            text("""
         SELECT c.lab_id,l.name AS laboratory,c.name,p.item_id,p.id,p.version_number,p.sha256,
-               r.document_jsonb->'target'->>'platform' AS target
+               r.document_jsonb AS requirements
         FROM lms_checks c JOIN laboratories l ON l.id=c.lab_id
         JOIN lab_members m ON m.lab_id=c.lab_id
         JOIN published_versions p ON p.id=c.check_version_id
@@ -123,11 +126,17 @@ def catalog(db: Connection, instance: UUID, access: m.CourseAccess) -> m.CheckCa
         WHERE m.staff_id=:staff AND 'teacher'=ANY(m.roles)
         ORDER BY c.lab_id,c.name,p.item_id,p.version_number DESC FOR SHARE OF m,c
     """),
-        {"staff": staff},
-    ).mappings()
-    return m.CheckCatalog(
-        schema_version="1.0",
-        items=tuple(
+            {"staff": staff},
+        )
+        .mappings()
+        .all()
+    )
+    capacity = Capacity(db, {row["lab_id"] for row in rows})
+    items: list[m.CheckOption] = []
+    for row in rows:
+        requirements = HardwareRequirements.model_validate(row["requirements"])
+        compatible, available = capacity.counts(row["lab_id"], requirements)
+        items.append(
             m.CheckOption(
                 laboratory_id=row["lab_id"],
                 laboratory=row["laboratory"],
@@ -136,13 +145,12 @@ def catalog(db: Connection, instance: UUID, access: m.CourseAccess) -> m.CheckCa
                 version=VersionRef(
                     id=row["id"], version=row["version_number"], sha256=row["sha256"]
                 ),
-                target=row["target"],
-                compatible=0,
-                available=0,
+                target=requirements.target.platform,
+                compatible=compatible,
+                available=available,
             )
-            for row in rows
-        ),
-    )
+        )
+    return m.CheckCatalog(schema_version="1.0", items=tuple(items))
 
 
 def bind(db: Connection, instance: UUID, request: m.BindingRequest) -> m.AssignmentBinding:

@@ -17,6 +17,22 @@ from .rest import ApiProblem
 from .runner_protocol import check_ready
 
 
+def available_channels(
+    hardware: HardwareProfile, heartbeat: Heartbeat, claim: Claim | None = None
+) -> dict[str, tuple[str, ...]]:
+    """Use the same resolved drivers for capacity reporting and actual assignments."""
+    if heartbeat.state != "READY" or heartbeat.self_test != "PASSED":
+        return {}
+    return {
+        i.instrument: i.channels
+        for i in heartbeat.instruments
+        if i.status == "AVAILABLE"
+        and (claim is None or i.instrument in claim.available_instruments)
+        and i.instrument in hardware.instruments
+        and hardware.instruments[i.instrument].driver == i.driver
+    }
+
+
 def select_attempt(
     db: Connection,
     lab_id: UUID,
@@ -35,13 +51,7 @@ def select_attempt(
     if document.kind != "hardware_profile" or document.reference() != profile:
         raise ApiProblem(409, "profile_mismatch")
     hardware = HardwareProfile.model_validate(document.document_jsonb)
-    available = {
-        i.instrument: i.channels
-        for i in heartbeat.instruments
-        if i.instrument in claim.available_instruments
-        and i.instrument in hardware.instruments
-        and hardware.instruments[i.instrument].driver == i.driver
-    }
+    available = available_channels(hardware, heartbeat, claim)
 
     # Resolve the original binding even for delayed submissions. Filter DUTs before
     # fetching requirements. An incompatible job must never block another bench.
