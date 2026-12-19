@@ -3055,7 +3055,7 @@ def test_recalculation(engine: Engine, tmp_path: Path, monkeypatch: pytest.Monke
         manual = client.post(url, json=single, headers=auth()).json()["id"]
         work(manual)
         assert client.get(url + "/" + manual).json()["rows"][0]["excluded"] == "manual_override"
-        observed = conflict["observed"]
+        observed = {"value": "75", "scale": scale}
         adoption = decision | {
             "action": "accept_moodle",
             "expected_revision": 3,
