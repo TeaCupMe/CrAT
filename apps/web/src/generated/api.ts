@@ -512,6 +512,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/staff/attempts/{id}/measurements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getAttemptMeasurements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/staff/attempts/{id}/measurements/{fragment}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getMeasurementFragment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/staff/attempts/{id}/report": {
         parameters: {
             query?: never;
@@ -904,6 +936,38 @@ export interface paths {
             cookie?: never;
         };
         get: operations["getTestRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/staff/test-runs/{id}/measurements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getTestMeasurements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/staff/test-runs/{id}/measurements/{fragment}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getTestMeasurementFragment"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2971,6 +3035,148 @@ export interface components {
          * @description One tagged observation, serialized without an extra wrapper.
          */
         Measurement: components["schemas"]["Reading"];
+        /** MeasurementChannel */
+        MeasurementChannel: {
+            /** Edges */
+            edges: components["schemas"]["MeasurementEdge"][];
+            /** Initial */
+            initial: boolean;
+            /** Name */
+            name: string;
+        };
+        /** MeasurementEdge */
+        MeasurementEdge: {
+            /** At Ns */
+            at_ns: number;
+            /** Value */
+            value: boolean;
+        };
+        /** MeasurementFragment */
+        MeasurementFragment: {
+            /** Channels */
+            channels: string[];
+            /** Clock */
+            clock: string;
+            /** Criteria Ids */
+            criteria_ids: string[];
+            /** End Ns */
+            end_ns: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Iteration */
+            iteration: number;
+            /** Limits */
+            limits: components["schemas"]["MeasurementLimit"][];
+            /** Measurement */
+            measurement: string;
+            /** Metrics */
+            metrics: components["schemas"]["MeasurementMetric"][];
+            /** Start Ns */
+            start_ns: number;
+            /** Test */
+            test: string;
+        };
+        /** MeasurementIndex */
+        MeasurementIndex: {
+            /** Attempt Id */
+            attempt_id: string | null;
+            /** Available */
+            available: boolean;
+            /** Evaluation Id */
+            evaluation_id: string | null;
+            /** Fragments */
+            fragments: components["schemas"]["MeasurementFragment"][];
+            /** Reason */
+            reason: string | null;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /** Scenario Sha256 */
+            scenario_sha256: string;
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "1.0";
+            /** Test Id */
+            test_id: string | null;
+        };
+        /** MeasurementLimit */
+        MeasurementLimit: {
+            /** Criterion Id */
+            criterion_id: string | null;
+            /** Max Inclusive */
+            max_inclusive: boolean;
+            /** Max Ns */
+            max_ns: number | null;
+            /** Metric Id */
+            metric_id: string;
+            /** Min Inclusive */
+            min_inclusive: boolean;
+            /** Min Ns */
+            min_ns: number | null;
+            /** Origin Ns */
+            origin_ns: number;
+            /** Quantity */
+            quantity: string;
+        };
+        /** MeasurementMetric */
+        MeasurementMetric: {
+            /** Id */
+            id: string;
+            /** Quantity */
+            quantity: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "timeout" | "skipped" | "uncertain" | "technical_error";
+            /** Uncertainty Ns */
+            uncertainty_ns: number | null;
+            /** Unit */
+            unit: string | null;
+            /** Value */
+            value: string | boolean | null;
+        };
+        /** MeasurementPage */
+        MeasurementPage: {
+            /** Attempt Id */
+            attempt_id: string | null;
+            /** Channels */
+            channels: components["schemas"]["MeasurementChannel"][];
+            /** Clock */
+            clock: string;
+            /** End Ns */
+            end_ns: number;
+            /**
+             * Fragment Id
+             * Format: uuid
+             */
+            fragment_id: string;
+            /** Next Cursor */
+            next_cursor: string | null;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "1.0";
+            /** Start Ns */
+            start_ns: number;
+            /** Test Id */
+            test_id: string | null;
+            /** Uart */
+            uart: components["schemas"]["MeasurementUart"][];
+        };
         /** MeasurementSource */
         MeasurementSource: {
             /**
@@ -2980,6 +3186,18 @@ export interface components {
             channel?: string | null;
             /** Instrument */
             instrument: string;
+        };
+        /** MeasurementUart */
+        MeasurementUart: {
+            /** At Ns */
+            at_ns: number;
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "tx" | "rx";
+            /** Hex */
+            hex: string;
         };
         /** Member */
         Member: {
@@ -4811,6 +5029,7 @@ export interface components {
             on_timeout?: ("continue" | "skip_iteration" | "skip_test" | "abort_scenario") | null;
             wait_until: components["schemas"]["TimePoint"];
         };
+        WindowBoundary: number;
         /** WriteArgs */
         WriteArgs: {
             /** Pin */
@@ -6630,6 +6849,103 @@ export interface operations {
             };
         };
     };
+    getAttemptMeasurements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeasurementIndex"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            422: components["responses"]["Error422"];
+            429: components["responses"]["Error429"];
+            500: components["responses"]["Error500"];
+            503: components["responses"]["Error503"];
+            /** @description Request failed */
+            default: {
+                headers: {
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getMeasurementFragment: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                from_ns?: number;
+                to_ns?: number;
+            };
+            header?: never;
+            path: {
+                fragment: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeasurementPage"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            422: components["responses"]["Error422"];
+            429: components["responses"]["Error429"];
+            500: components["responses"]["Error500"];
+            503: components["responses"]["Error503"];
+            /** @description Request failed */
+            default: {
+                headers: {
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     getStaffReport: {
         parameters: {
             query?: never;
@@ -8167,6 +8483,103 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Run"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            422: components["responses"]["Error422"];
+            429: components["responses"]["Error429"];
+            500: components["responses"]["Error500"];
+            503: components["responses"]["Error503"];
+            /** @description Request failed */
+            default: {
+                headers: {
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getTestMeasurements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeasurementIndex"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            422: components["responses"]["Error422"];
+            429: components["responses"]["Error429"];
+            500: components["responses"]["Error500"];
+            503: components["responses"]["Error503"];
+            /** @description Request failed */
+            default: {
+                headers: {
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getTestMeasurementFragment: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                from_ns?: number;
+                to_ns?: number;
+            };
+            header?: never;
+            path: {
+                fragment: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeasurementPage"];
                 };
             };
             400: components["responses"]["Error400"];

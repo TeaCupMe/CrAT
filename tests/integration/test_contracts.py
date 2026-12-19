@@ -210,7 +210,21 @@ def test_staff_routes() -> None:
         if "/staff/" in path
         for op in methods.values()
     }
-    assert len(ops) == 43
+    assert len(ops) == 47
+    for origin, index_name, page_name in (
+        ("attempts", "getAttemptMeasurements", "getMeasurementFragment"),
+        ("test-runs", "getTestMeasurements", "getTestMeasurementFragment"),
+    ):
+        route = f"/api/v1/staff/{origin}/{{id}}/measurements"
+        index = paths[route]["get"]
+        page = paths[route + "/{fragment}"]["get"]
+        assert index["operationId"] == index_name and page["operationId"] == page_name
+        assert index["security"] == page["security"] == [{"staff": []}]
+        assert {p["name"] for p in page["parameters"] if p["in"] == "query"} == {
+            "from_ns",
+            "to_ns",
+            "cursor",
+        }
     trial = paths["/api/v1/staff/test-runs/{id}/score"]["get"]
     assert trial["operationId"] == "getTestScore"
     assert trial["security"] == [{"staff": []}]
