@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createStaffClient, type Schema } from "./client";
-import { readAttempt } from "./journalData";
+import { readAttempt, resolveGrade } from "./journalData";
 
 const grade = { revision: 1, value: "85.00", scale: { maximum: "100" } };
 const row: Schema["AttemptRow"] = {
@@ -41,4 +41,24 @@ describe("Live attempt journal", () => {
     });
     expect((await readAttempt(api, pending, signal)).report).toBeUndefined();
   });
+});
+
+it("sends the approved value once with the original scale, revision, reason and CSRF", async () => {
+  const calls: string[] = [];
+  const api = createStaffClient(async (url, request) => {
+    if (String(url).endsWith("/session")) return Response.json({ csrf_token: "fresh" });
+    calls.push(String(url));
+    const headers = new Headers(request?.headers);
+    expect(headers.get("X-CSRF-Token")).toBe("fresh");
+    expect(headers.get("Idempotency-Key")).toBeTruthy();
+    expect(JSON.parse(String(request?.body))).toEqual({
+      schema_version: "1.0", expected_revision: 1, value: "72", scale: grade.scale, reason: "проверено",
+    });
+    return Response.json({ ...grade, revision: 2, value: "72" });
+  });
+  await api("getSession", {});
+  await expect(resolveGrade(api, row, "72", "  ")).rejects.toThrow();
+  await expect(resolveGrade(api, row, "72.123456", "проверено")).rejects.toThrow();
+  await resolveGrade(api, row, "72", " проверено ");
+  expect(calls).toEqual(["/api/v1/staff/attempts/attempt/manual-grades"]);
 });

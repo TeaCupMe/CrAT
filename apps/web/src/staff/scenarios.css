@@ -1,0 +1,31 @@
+.panel .scenario-screen {
+  margin: 0 auto;
+  max-width: 1400px;
+  padding: 24px clamp(14px, 4vw, 58px) 40px;
+  overflow-wrap: anywhere;
+  > header {
+    color: var(--muted);
+    margin-bottom: 24px;
+    .brand { padding: 0; color: var(--link); }
+  }
+  .library > button {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    width: 100%;
+    margin-top: 12px;
+    gap: 14px;
+    text-align: left;
+    padding-block: 14px;
+    small { margin-top: 3px; }
+  }
+  .creator {
+    display: grid;
+    gap: 14px;
+    label:not(.choice) { display: grid; gap: 5px; }
+    p { margin: 0; font-size: 14px; }
+  }
+  .heading { margin-bottom: 14px; }
+  .draft-controls { margin-bottom: 14px; }
+  .visual-editor { margin-bottom: 14px; }
+  .revision { white-space: pre; }
+}

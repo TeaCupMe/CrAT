@@ -81,6 +81,15 @@
       > span:first-child { grid-column: 1 / -1; }
     }
   }
+  .resolution {
+    background: var(--bg);
+    border-radius: 12px;
+    padding: 12px;
+    h3 { margin-top: 0; }
+    label { margin-top: 8px; }
+    input { width: 100%; display: block; margin: 6px 0; }
+    button[type="submit"] { margin-top: 10px; }
+  }
   .journal-detail { padding: 0 12px 12px; }
   .criterion {
     padding: 8px 0;

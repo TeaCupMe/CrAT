@@ -23,3 +23,15 @@ export async function readAttempt(
     throw Error("Отчёт не соответствует редакции оценки");
   return { detail, report };
 }
+
+export async function resolveGrade(api: StaffClient, row: Schema["AttemptRow"], value: string, reason: string) {
+  if (!row.grade || !reason.trim() || !/^(0|[1-9][0-9]*)(\.[0-9]{1,5})?$/.test(value))
+    throw Error("Укажите балл и причину решения");
+  return api("setManualGrade", {
+    key: crypto.randomUUID(), signal: AbortSignal.timeout(15000), path: { id: row.id },
+    body: {
+      schema_version: "1.0", expected_revision: row.grade.revision,
+      value, scale: row.grade.scale, reason: reason.trim(),
+    },
+  });
+}
