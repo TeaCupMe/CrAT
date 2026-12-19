@@ -29,7 +29,7 @@ from .sessions import authenticate
 
 router = APIRouter(
     prefix=API_PREFIX + "/staff",
-    dependencies=[Depends(access._private)],
+    dependencies=[Depends(access.private_response)],
     responses={422: {"model": ErrorResponse}},
 )
 
@@ -163,7 +163,7 @@ class Library:
     def cards(self, lab: UUID, query: PageQuery) -> staff.ContentPage:
         if lab not in self.rights:
             raise ApiProblem(404, "not_found")
-        page = Pagination(access._cursor_secret(), self.actor, "listContent", {"lab": str(lab)})
+        page = Pagination(access.cursor_secret(), self.actor, "listContent", {"lab": str(lab)})
         point = page.after(query)
         rows = self.db.execute(
             text("""
@@ -209,7 +209,7 @@ class Library:
 
     def versions(self, id: UUID, query: PageQuery) -> api.VersionPage:
         self.item(id)
-        page = Pagination(access._cursor_secret(), self.actor, "listVersions", {"item": str(id)})
+        page = Pagination(access.cursor_secret(), self.actor, "listVersions", {"item": str(id)})
         point = page.after(query)
         rows = self.db.execute(
             text("""

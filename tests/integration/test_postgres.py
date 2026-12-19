@@ -698,6 +698,219 @@ def test_home_teacher_link(engine: Engine, tmp_path: Path, monkeypatch: pytest.M
         assert client.get(sites).json()["items"] == []
 
 
+def test_staff_content(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from crat_contracts.api import Registration
+    from crat_contracts.staff import Login
+    from crat_server import runner_store, sessions, staff_access
+    from crat_server.main import app
+
+    for module in (sessions, staff_access):
+        monkeypatch.setattr(module, "staff_engine", lambda: engine)
+    owner = Login(schema_version="1.0", username="alice", password="private-1")
+    guest = Login(schema_version="1.0", username="bob", password="private-2")
+    root = "/api/v1/staff"
+    lab = sessions.DEFAULT_LAB
+    other = uuid4()
+    bench = uuid4()
+    with engine.begin() as db:
+        author = sessions.create_user(db, owner, "Alice", bootstrap=True)
+        colleague = sessions.create_user(db, guest, "Bob")
+        db.execute(text("INSERT INTO laboratories(id,name) VALUES(:id,'B')"), {"id": other})
+        db.execute(
+            text("""
+            INSERT INTO lab_members(lab_id,staff_id,roles) VALUES
+                (:lab,:actor,ARRAY['engineer']),(:other,:actor,ARRAY['teacher'])
+        """),
+            {"lab": lab, "actor": colleague, "other": other},
+        )
+        content = Content(db)
+        profile = content.create(
+            "hardware_profile", (EXAMPLES / "profiles/bluepill_basic.yaml").read_text("utf8")
+        )
+        version = content.publish(profile.item_id, expected_revision=1)
+        token = runner_store.issue_invitation(db, bench, lab, version.id)
+        runner_store.register(
+            db,
+            Registration(
+                schema_version="1.0",
+                runner_version="0.1.0",
+                supported_schemas=("1.0",),
+                supported_protocols=("1.0",),
+                token=token,
+            ),
+        )
+
+    def enter(client: TestClient, credentials: Login) -> str:
+        path = root + "/session"
+        csrf = client.get(path).json()["csrf_token"]
+        response = client.post(
+            path,
+            headers={"Idempotency-Key": str(uuid4()), "X-CSRF-Token": csrf},
+            json=credentials.model_dump(),
+        )
+        return response.json()["csrf_token"]
+
+    path = f"{root}/laboratories/{lab}/content"
+    second = f"{root}/laboratories/{other}/content"
+    initial = {"schema_version": "1.0", "expected_revision": 1}
+    publish = initial | {"comment": "published"}
+    with (
+        TestClient(app, base_url="https://testserver") as a,
+        TestClient(app, base_url="https://testserver") as b,
+    ):
+        assert a.get(path).status_code == 401
+        csrf = enter(a, owner)
+        bcsrf = enter(b, guest)
+
+        def command(secret: str = csrf) -> dict[str, str]:
+            return {"X-CSRF-Token": secret, "Idempotency-Key": str(uuid4())}
+
+        assert a.get(second).status_code == 404
+        assert a.get(path).json()["items"] == []
+        assert a.get(root + f"/versions/{version.id}").status_code == 404
+        create = {
+            "schema_version": "1.0",
+            "name": "UART GPIO",
+            "kind": "scenario",
+            "visibility": "PRIVATE",
+            "source_yaml": LAB + "\ninvalid: [",
+        }
+        assert a.post(path, json=create).status_code == 403
+        assert (
+            b.post(path, headers=command(bcsrf), json=create | {"kind": "rubric"}).status_code
+            == 403
+        )
+        assert (
+            b.post(
+                second, headers=command(bcsrf), json=create | {"kind": "hardware_profile"}
+            ).status_code
+            == 403
+        )
+        key = command()
+        draft = a.post(path, headers=key, json=create).json()
+        assert a.post(path, headers=key, json=create).json() == draft
+        assert a.post(path, headers=key, json=create | {"name": "other"}).status_code == 409
+        item = root + "/content/" + draft["item_id"]
+        assert a.get(item + "/draft").json() == draft
+        assert (
+            b.get(item + "/draft").status_code == 404
+            and b.get(item + "/versions").status_code == 404
+        )
+        assert b.get(path).json()["items"] == []
+        errors = a.post(item + "/validate", headers=command(), json=initial).json()
+        assert errors["diagnostics"][0]["line"] > 1 and errors["compatible_benches"] == []
+        assert a.post(item + "/versions", headers=command(), json=publish).status_code == 422
+        save = initial | {"source_yaml": LAB}
+        key = command()
+        updated = a.put(item + "/draft", headers=key, json=save).json()
+        assert updated["revision"] == 2
+        assert a.put(item + "/draft", headers=key, json=save).json() == updated
+        assert (
+            a.put(item + "/draft", headers=command(), json=save).json()["code"]
+            == "revision_conflict"
+        )
+        assert a.post(item + "/versions", headers=command(), json=publish).status_code == 409
+        valid = a.post(
+            item + "/validate", headers=command(), json=initial | {"expected_revision": 2}
+        ).json()
+        assert valid["diagnostics"] == [] and valid["compatible_benches"] == [str(bench)]
+        v1 = a.post(
+            item + "/versions", headers=command(), json=publish | {"expected_revision": 2}
+        ).json()
+        assert v1["reference"]["sha256"] == hashlib.sha256(LAB.encode()).hexdigest()
+        original = root + "/versions/" + v1["reference"]["id"]
+        assert a.get(original).json() == v1 and b.get(original).status_code == 404
+        assert (
+            a.put(
+                item + "/draft",
+                headers=command(),
+                json=save | {"expected_revision": 2, "source_yaml": LAB + "\n# v2"},
+            ).status_code
+            == 200
+        )
+        v2 = a.post(
+            item + "/versions", headers=command(), json=publish | {"expected_revision": 3}
+        ).json()
+        history = a.get(item + "/versions?limit=1").json()
+        assert history["items"] == [v2["reference"]]
+        cursor = history["next_cursor"]
+        assert a.get(item + "/versions?cursor=" + cursor).json()["items"] == [v1["reference"]]
+        assert a.get(path + "?cursor=" + cursor).status_code == 400
+        restored = a.post(
+            original + "/restore", headers=command(), json=initial | {"expected_revision": 3}
+        ).json()
+        assert (
+            restored["source_yaml"] == LAB
+            and restored["revision"] == 4
+            and restored["published"] == v2["reference"]
+        )
+        assert a.get(original).json() == v1
+
+        shared = create | {"visibility": "LABORATORY", "source_yaml": LAB}
+        card = a.post(path, headers=command(), json=shared).json()
+        shared_path = root + "/content/" + card["item_id"]
+        assert not b.get(shared_path + "/draft").json()["editable"]
+        assert b.put(shared_path + "/draft", headers=command(bcsrf), json=save).status_code == 403
+        assert not b.get(second).json()["items"]
+        global_card = a.post(path, headers=command(), json=shared | {"visibility": "GLOBAL"}).json()
+        assert b.get(second).json()["items"][0]["item_id"] == global_card["item_id"]
+        page = a.get(path + "?limit=1").json()
+        assert len(a.get(path + "?cursor=" + page["next_cursor"]).json()["items"]) == 2
+
+        def material(kind: str, source: str, visibility: str = "PRIVATE") -> str:
+            body = create | {"kind": kind, "source_yaml": source, "visibility": visibility}
+            row = a.post(path, json=body, headers=command()).json()
+            return root + "/content/" + row["item_id"]
+
+        def published_id(item_url: str) -> str:
+            response = a.post(item_url + "/versions", headers=command(), json=publish)
+            assert response.status_code == 200
+            return response.json()["reference"]["id"]
+
+        rubric_file = (EXAMPLES / "rubrics/uart_gpio_points.yaml").read_text("utf8")
+        rubric = published_id(material("rubric", rubric_file))
+        requirements = published_id(
+            material("hardware_requirements", parse_scenario(LAB).requirements.model_dump_json())
+        )
+        spec = {
+            "schema_version": "1.0",
+            "kind": "check",
+            "scenario_version_id": v1["reference"]["id"],
+            "rubric_version_id": rubric,
+            "requirements_version_id": requirements,
+            "analysis": [
+                {"function": name, "version": "1.0.0"} for name in ("uart_line", "gpio_window")
+            ],
+        }
+        check = material("check", json.dumps(spec))
+        assert a.post(check + "/validate", headers=command(), json=initial).json()[
+            "compatible_benches"
+        ] == [str(bench)]
+        assert published_id(check)
+        wider = material("check", json.dumps(spec), "LABORATORY")
+        assert a.post(wider + "/validate", headers=command(), json=initial).json()["diagnostics"]
+        assert a.post(wider + "/versions", headers=command(), json=publish).status_code == 422
+        with engine.begin() as db:
+            assert (
+                db.scalar(
+                    text("""
+                SELECT count(*) FROM staff_audit WHERE actor_id=:author AND action='restoreDraft'
+                """),
+                    {"author": author},
+                )
+                == 1
+            )
+
+        with engine.begin() as db:
+            assert db.scalar(text("SELECT count(*) FROM staff_audit WHERE action='saveDraft'")) == 2
+            db.execute(text("UPDATE lab_members SET roles='{}' WHERE lab_id=:lab"), {"lab": lab})
+        assert b.get(shared_path + "/draft").status_code == 404
+        assert a.put(item + "/draft", headers=key, json=save).status_code == 404
+        assert a.get(original).status_code == 404
+
+
 def test_staff_http_access(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
     from fastapi.testclient import TestClient
 
