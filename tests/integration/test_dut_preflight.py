@@ -14,6 +14,21 @@ F411 = str(EXAMPLES / "scenarios/uart_gpio_control_f411.yaml")
 F103 = str(EXAMPLES / "scenarios/uart_gpio_control.yaml")
 
 
+def test_pa1_bench_image(capsys: pytest.CaptureFixture[str]) -> None:
+    path = EXAMPLES.parent / "firmware/f411/bench/bench.bin"
+    assert main([BLACK, F411, "--firmware", str(path)]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["firmware"] == {
+        "size_bytes": 976,
+        "sha256": "ad60c46c78e1201ebb9d8ae21d5cd9ff0712f7ba9ad9ae064bf141a69d1310d1",
+    }
+    assert {b["capability"] for b in data["bindings"] if b["channel"] == "BCM27"} == {
+        "edge_detection",
+        "digital_input",
+    }
+    assert not data["dut_verified"]
+
+
 def test_preflight_without_hardware(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     image = pack("<II", 0x20020000, 0x08000009) + b"\0\0"
     path = tmp_path / "lab.bin"
@@ -25,7 +40,7 @@ def test_preflight_without_hardware(tmp_path: Path, capsys: pytest.CaptureFixtur
     assert data["declared_platform"] == "stm32f411ceu6"
     assert not data["dut_verified"] and data["admission"] == "requires_engineer"
     assert data["firmware"] == {"size_bytes": 10, "sha256": hashlib.sha256(image).hexdigest()}
-    assert {b["endpoint"] for b in data["bindings"]} >= {"SWD", "USART1", "NRST", "PA5"}
+    assert {b["endpoint"] for b in data["bindings"]} >= {"SWD", "USART1", "NRST", "PA1"}
     assert main([BLUE, F103, "--firmware", str(path)]) == 1
     assert path.read_bytes() == image
     path.write_bytes(image.ljust(65537, b"\0"))

@@ -550,7 +550,7 @@ def test_f411_cli_identifies_target_and_rejects_f103_profile(
     assert main(["run-virtual", scenario, "--profile", profile]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["platform"] == "stm32f411ceu6"
-    assert report["profile"] == "blackpill_basic" and report["profile_version"] == 1
+    assert report["profile"] == "blackpill_pa1" and report["profile_version"] == 1
     assert report["operations"] == 140 and report["transmissions"] == 14
     for path, incompatible in [(scenario, str(PROFILE)), (str(LAB), profile)]:
         assert main(["run-virtual", path, "--profile", incompatible]) == 2

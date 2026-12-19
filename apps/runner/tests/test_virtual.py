@@ -29,6 +29,16 @@ def profile() -> HardwareProfile:
     return read_document(PROFILE, HardwareProfile)
 
 
+def test_lab_output_follows_published_wiring(profile: HardwareProfile) -> None:
+    black = read_document(EXAMPLES / "profiles/blackpill_basic.yaml", HardwareProfile)
+    legacy = black.model_copy(deep=True, update={"id": "blackpill_basic"})
+    legacy.connections["PA5"] = legacy.connections.pop("PA1")
+    for board, pin in ((profile, "PA5"), (legacy, "PA5"), (black, "PA1")):
+        result = diagnose(board, "normal")
+        assert result["status"] == "ok"
+        assert result["gpio"]["pin"] == pin
+
+
 def make(profile: HardwareProfile, model: Simulation | None = None) -> VirtualBench:
     return VirtualBench(profile, lab_requirements(profile), model)
 

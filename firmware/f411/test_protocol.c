@@ -6,7 +6,7 @@
 
 static struct device dut;
 
-static void check(const char *request, const char *response, unsigned pa5) {
+static void check(const char *request, const char *response, unsigned pa1) {
     for (; *request; ++request) {
         const char *reply = accept_byte(&dut, (uint8_t)*request);
         if (request[1] || !response)
@@ -14,7 +14,7 @@ static void check(const char *request, const char *response, unsigned pa5) {
         else
             assert(reply && strcmp(reply, response) == 0);
     }
-    assert(outputs(&dut, 0) == pa5);
+    assert(outputs(&dut, 0) == pa1);
 }
 
 int main(void) {
@@ -31,7 +31,7 @@ int main(void) {
     } else if (VARIANT == EMPTY) {
         check("ON\r\nOFF\r\nSTATUS\r\nBAD\r\n", NULL, 0);
     } else {
-        unsigned high = VARIANT == FAKE ? 0 : (1u << 5);
+        unsigned high = VARIANT == FAKE ? 0 : (1u << 1);
         const char *error = VARIANT == PARTIAL ? NULL : "ERROR\r\n";
         check("STATUS\r\n", "OFF\r\n", 0);
         check("ON\r", NULL, 0);

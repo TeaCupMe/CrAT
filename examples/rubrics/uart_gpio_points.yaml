@@ -3,7 +3,7 @@ schema_version: "1.0"
 kind: rubric
 metadata:
   id: uart_gpio_points
-  name: Управление PA5 через USART1 — 100 баллов
+  name: Управление выходом GPIO через USART1 — 100 баллов
 
 # Общий допуск к начислению баллов. Только ON и OFF могут подтвердить переход.
 gate:
@@ -28,7 +28,7 @@ criteria:
       - {left: "${metrics.boot_reply}", operator: eq, right: "OFF\r\n"}
 
   - id: switching
-    name: Физическое переключение PA5
+    name: Физическое переключение выхода GPIO
     points: 30
     model: proportional
     checks:

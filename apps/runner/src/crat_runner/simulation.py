@@ -87,7 +87,8 @@ class VirtualClock:
 
 
 class VirtualDut:
-    def __init__(self, model: Simulation):
+    def __init__(self, model: Simulation, output_pin: str):
+        self.output_pin = output_pin
         self.model = model
         self.clock = VirtualClock()
         self.levels: dict[str, bool] = {}
@@ -179,7 +180,7 @@ class VirtualDut:
                 level = self._logical
                 self.clock.schedule(
                     self.clock.now_ns + self.model.switch_delay_ns,
-                    lambda: self.set_level("PA5", level),
+                    lambda: self.set_level(self.output_pin, level),
                 )
             reply = b"OK"
         elif command == b"STATUS":
