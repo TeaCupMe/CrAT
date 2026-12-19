@@ -40,6 +40,8 @@ BENCHES = f"""
         EXISTS(SELECT 1 FROM runner_runs WHERE bench_id=b.bench_id AND {runners.ACTIVE}) AS busy,
         (SELECT action FROM bench_operations WHERE bench_id=b.bench_id
            AND status IN ('PENDING','RUNNING')) AS pending,
+        (SELECT drain_run_id FROM bench_operations WHERE bench_id=b.bench_id
+           AND status='PENDING' AND action='maintenance') AS drain_run_id,
         statement_timestamp() AS observed
     FROM runner_benches b JOIN published_versions p ON p.id=b.profile_id
 """
@@ -60,7 +62,7 @@ def _bench(row: RowMapping) -> staff.Bench:
     if heartbeat:
         heartbeat = health.effective(heartbeat)
     recent = row["heartbeat_at"] or row["registered_at"]
-    problem = None
+    problem = "Обслуживание после текущего запуска" if row["drain_run_id"] else None
     if not row["registered"]:
         state = "UNREGISTERED"
         if row["invited"]:
@@ -272,10 +274,89 @@ def invite(request: Request, id: UUID, body: staff.Revision) -> staff.Registrati
         return staff.RegistrationToken(schema_version="1.0", token=token, expires_at=expires)
 
 
+def _require_admin(db: Connection, actor: Principal, lab: UUID) -> None:
+    # manage_benches includes engineers. Only a lab administrator may drain an active run.
+    if not db.scalar(
+        text("""
+        SELECT 1 FROM lab_members WHERE lab_id=:lab AND staff_id=:actor
+          AND 'admin'=ANY(roles) FOR SHARE
+    """),
+        {"lab": lab, "actor": actor.id},
+    ):
+        raise ApiProblem(403, "forbidden")
+
+
+@router.get("/benches/{id}/profile", operation_id="getBenchProfile")
+def get_profile(request: Request, id: UUID) -> staff.BenchProfile:
+    with session(request) as (db, actor):
+        row = _row(db, id)
+        access.require(db, actor, row["lab_id"], "manage_benches")
+        # The caller cannot nominate another version or use a private editor draft.
+        if not runners.profile_allowed(db, row["lab_id"], row["profile_id"], trusted=True):
+            raise ApiProblem(404, "not_found")
+        version = Content(db).version(row["profile_id"])
+        return staff.BenchProfile(
+            schema_version="1.0",
+            bench_id=id,
+            reference=version.reference(),
+            profile=HardwareProfile.model_validate(version.document_jsonb),
+            drain_run_id=row["drain_run_id"],
+        )
+
+
+@router.post("/benches/{id}/drain", operation_id="scheduleMaintenance", status_code=202)
+def drain(request: Request, id: UUID, body: staff.BenchDrain) -> api.Operation:
+    with session(request) as (db, actor):
+        row = _authorized(db, actor, id)
+        lab = row["lab_id"]
+        _require_admin(db, actor, lab)
+        if "\x00" in body.reason or not body.reason.strip():
+            raise ApiProblem(422, "validation_error")
+
+        def apply() -> api.Operation:
+            if row["revision"] != body.expected_revision:
+                raise ApiProblem(409, "revision_conflict")
+            if row["pending"]:
+                raise ApiProblem(409, "bench_busy")
+            # The runner holds this same bench lock for each K2 transition. A stale
+            # confirmation must never drain a subsequent lease on the same bench.
+            if (
+                not row["registered"]
+                or row["maintenance"]
+                or not db.scalar(
+                    text(f"""
+                SELECT 1 FROM runner_runs
+                WHERE bench_id=:bench AND id=:run AND {runners.ACTIVE}
+                  AND expires_at>clock_timestamp()
+            """),
+                    {"bench": id, "run": body.run_id},
+                )
+            ):
+                raise ApiProblem(409, "invalid_transition")
+            operation_id = uuid4()
+            db.execute(
+                text("""
+                INSERT INTO bench_operations(id,bench_id,actor_id,action,status,drain_run_id)
+                VALUES(:id,:bench,:actor,'maintenance','PENDING',:run)
+            """),
+                {"id": operation_id, "bench": id, "actor": actor.id, "run": body.run_id},
+            )
+            db.execute(
+                text("UPDATE runner_benches SET revision=revision+1 WHERE bench_id=:id"), {"id": id}
+            )
+            access.audit(db, actor, lab, "scheduleMaintenance", id, f"{body.run_id} {body.reason}")
+            return _operation(db, actor, operation_id)
+
+        return execute_once(
+            db, actor, "scheduleMaintenance", command_key(request), id, body, api.Operation, apply
+        )
+
+
 def _operation(db: Connection, actor: Principal, id: UUID) -> api.Operation:
     row = db.execute(
         text("""
-        SELECT b.lab_id,o.status FROM bench_operations o JOIN runner_benches b USING(bench_id)
+        SELECT b.lab_id,o.status,o.drain_run_id FROM bench_operations o
+        JOIN runner_benches b USING(bench_id)
         WHERE o.id=:id AND o.actor_id=:actor
     """),
         {"id": id, "actor": actor.id},
@@ -283,6 +364,8 @@ def _operation(db: Connection, actor: Principal, id: UUID) -> api.Operation:
     if not row:
         raise ApiProblem(404, "not_found")
     access.require(db, actor, row.lab_id, "manage_benches")
+    if row.drain_run_id:
+        _require_admin(db, actor, row.lab_id)
     errors = ()
     if row.status == "FAILED":
         errors = (

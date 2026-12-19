@@ -13,6 +13,7 @@ from .staff_access import router
 from .staff_benches import router as benches_router
 from .staff_content import router as content_router
 from .staff_measurements import router as measurements_router
+from .staff_queue import router as queue_router
 from .staff_recalculations import router as recalculations_router
 from .staff_trials import router as trials_router
 
@@ -28,6 +29,7 @@ app = Server(title="CrAT API", version=version("crat-server"))
 install_rest(app)
 app.include_router(router)
 app.include_router(benches_router)
+app.include_router(queue_router)
 app.include_router(content_router)
 app.include_router(trials_router)
 app.include_router(measurements_router)

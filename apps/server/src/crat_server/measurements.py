@@ -17,6 +17,7 @@ from crat_contracts.common import Contract, PositiveCount
 from crat_scenario.values import REF
 
 from .analysis import Analysis, MetricResult, Plan
+from .analysis.bundle import EmptyTransmission
 from .analysis.functions import AggregateValue
 from .analysis.journal import Address, Journal
 from .analysis.observations import Reception, Sample, Trace, Transmission
@@ -115,7 +116,7 @@ def _quantity(metric: MetricResult, plan: Plan | None) -> Iterator[staff.Measure
 @dataclass(frozen=True)
 class _Reading:
     endpoint: str
-    value: Trace | Sample | Samples | Transmission | Reception
+    value: Trace | Sample | Samples | Transmission | Reception | EmptyTransmission
     late: Reception | None
 
 
@@ -242,7 +243,11 @@ def _readings(journal: Journal) -> dict[Address, _Reading]:
         elif step.operation == "gpio.read":
             value = Sample.model_validate(data)
         elif step.operation == "uart.send":
-            value = Transmission.model_validate(data)
+            value = (
+                EmptyTransmission.model_validate(data)
+                if step.status == "timeout" and data.get("data_hex") == ""
+                else Transmission.model_validate(data)
+            )
         elif step.operation in ("uart.receive.wait", "uart.flush"):
             value = Reception.model_validate(data)
         else:

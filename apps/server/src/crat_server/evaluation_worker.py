@@ -27,6 +27,7 @@ from .demo_worker import public_report
 from .grading import SUPPORTED_ENGINES, Evaluation, evaluate_submission
 from .jobs import Jobs, LeaseLost
 from .lms_results import save_result
+from .queue_monitor import observe
 from .rest import ApiProblem
 from .runner_results import accepted_bundle
 from .runner_store import expire_runs
@@ -176,6 +177,7 @@ def sweep(engine: Engine) -> int:
                 if not Jobs(db).recover_one(recalculation_worker.terminal, kind=kind):
                     break
                 count += 1
+    observe(engine)
     return count
 
 
