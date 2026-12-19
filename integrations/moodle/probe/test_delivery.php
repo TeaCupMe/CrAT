@@ -111,6 +111,32 @@ reject_response(fn() => new lms_client('https://localhost', "token\r\nBad: value
 $client = new lms_client('https://localhost', 'test');
 reject_response(fn() => $client->submit(['firmware_hex' => '00'] + $f['submissions'][0]));
 reject_response(fn() => $client->get($meta, '../other'));
+// K4 defaults can be omitted, but no report may escape its attempt, revision or visibility mode.
+$report = $f['report'];
+$id = $report['attempt_id'];
+check_action('GPIO', lms_client::verified_report($id, 2, $report)['criteria'][0]['name']);
+$detail = ['name' => 'PA5', 'kind' => 'measurement', 'value' => 'HIGH'];
+$extended = ['mode' => 'extended', 'details' => [$detail]] + $report;
+check_action('HIGH', lms_client::verified_report($id, 2, $extended)['details'][0]['value']);
+foreach ([['mode' => 'minimal'], ['attempt_id' => $f['attempts'][1]['id']], ['revision' => 1],
+        ['details' => [$detail]], ['criteria' => [[]]], ['mode' => 'extended', 'details' => [[]]]] as $bad) {
+    reject_response(fn() => lms_client::verified_report($id, 2, $bad + $report));
+}
+reject_response(fn() => $client->post('attempts/../conflicts', []));
+$pending = ['last' => $f['corrected']['grade'], 'pending' => $f['ack']];
+$confirmed = delivery::confirmed($id, $pending, $f['delivery']);
+if ($confirmed !== ['last' => $pending['last'], 'ack' => 2]) {
+    throw new RuntimeException('Acknowledgement state changed');
+}
+foreach ([['attempt_id' => $f['attempts'][1]['id']], ['acknowledged_revision' => 1],
+        ['acknowledged_revision' => 3], ['current_revision' => 1], ['conflict_id' => $id]] as $bad) {
+    reject_response(fn() => delivery::confirmed($id, $pending, $bad + $f['delivery']));
+}
+$pending = ['pending' => $f['conflict']];
+reject_response(fn() => delivery::confirmed($id, $pending, $f['delivery']));
+$confirmed = delivery::confirmed($id, $pending, ['conflict_id' => $id] + $f['delivery']);
+check_action('manual_change', $confirmed['block']['reason']);
+check_action($id, $confirmed['block']['id']);
 $a = $first['address'];
 $new = $f['corrected'];
 $last = $first['grade'];
