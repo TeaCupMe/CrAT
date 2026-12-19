@@ -375,7 +375,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["getReportPolicy"];
         put: operations["setReportPolicy"];
         post?: never;
         delete?: never;
@@ -1095,6 +1095,21 @@ export interface components {
             /** Items */
             items: components["schemas"]["AssignmentCard"][];
             next_cursor: components["schemas"]["Cursor"] | null;
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: "1.0";
+        };
+        /** AssignmentReportPolicy */
+        AssignmentReportPolicy: {
+            /** Criteria */
+            criteria: components["schemas"]["ReportCriterion"][];
+            /** Details */
+            details: components["schemas"]["ReportTiming"][];
+            /** Effective From */
+            effective_from: string | null;
+            policy: components["schemas"]["ReportPolicy"];
             /**
              * Schema Version
              * @constant
@@ -3490,6 +3505,13 @@ export interface components {
             on_timeout?: ("continue" | "skip_iteration" | "skip_test" | "abort_scenario") | null;
             repeat: components["schemas"]["RepeatArgs"];
         };
+        /** ReportCriterion */
+        ReportCriterion: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** @enum {string} */
         ReportMode: "minimal" | "educational" | "extended";
         /** ReportPolicy */
@@ -3506,6 +3528,15 @@ export interface components {
             visible_criteria: string[];
             /** Visible Details */
             visible_details: string[];
+        };
+        /** ReportTiming */
+        ReportTiming: {
+            /** Criterion Ids */
+            criterion_ids: string[];
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** ResetLink */
         ResetLink: {
@@ -5794,6 +5825,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Lease"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            405: components["responses"]["Error405"];
+            409: components["responses"]["Error409"];
+            413: components["responses"]["Error413"];
+            415: components["responses"]["Error415"];
+            422: components["responses"]["Error422"];
+            429: components["responses"]["Error429"];
+            500: components["responses"]["Error500"];
+            503: components["responses"]["Error503"];
+            /** @description Request failed */
+            default: {
+                headers: {
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getReportPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    "X-Request-ID": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignmentReportPolicy"];
                 };
             };
             400: components["responses"]["Error400"];

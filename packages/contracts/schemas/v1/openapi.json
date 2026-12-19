@@ -664,6 +664,54 @@
         "title": "AssignmentPage",
         "type": "object"
       },
+      "AssignmentReportPolicy": {
+        "additionalProperties": false,
+        "properties": {
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/ReportCriterion"
+            },
+            "title": "Criteria",
+            "type": "array"
+          },
+          "details": {
+            "items": {
+              "$ref": "#/components/schemas/ReportTiming"
+            },
+            "title": "Details",
+            "type": "array"
+          },
+          "effective_from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective From"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/ReportPolicy"
+          },
+          "schema_version": {
+            "const": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema_version",
+          "effective_from",
+          "policy",
+          "criteria",
+          "details"
+        ],
+        "title": "AssignmentReportPolicy",
+        "type": "object"
+      },
       "Attempt": {
         "additionalProperties": false,
         "properties": {
@@ -6909,6 +6957,27 @@
         "title": "RepeatStep",
         "type": "object"
       },
+      "ReportCriterion": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "\\S",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "pattern": "\\S",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ReportCriterion",
+        "type": "object"
+      },
       "ReportMode": {
         "enum": [
           "minimal",
@@ -6959,6 +7028,36 @@
           "visible_details"
         ],
         "title": "ReportPolicy",
+        "type": "object"
+      },
+      "ReportTiming": {
+        "additionalProperties": false,
+        "properties": {
+          "criterion_ids": {
+            "items": {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "title": "Criterion Ids",
+            "type": "array"
+          },
+          "id": {
+            "pattern": "\\S",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "pattern": "\\S",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "criterion_ids"
+        ],
+        "title": "ReportTiming",
         "type": "object"
       },
       "ResetLink": {
@@ -12555,6 +12654,116 @@
       }
     },
     "/api/v1/staff/assignments/{id}/report-policy": {
+      "get": {
+        "operationId": "getReportPolicy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentReportPolicy"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request failed",
+            "headers": {
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          }
+        ],
+        "tags": [
+          "staff"
+        ],
+        "x-idempotency": "safe",
+        "x-staff-errors": {
+          "forbidden": 403,
+          "not_found": 404
+        }
+      },
       "put": {
         "operationId": "setReportPolicy",
         "parameters": [
@@ -12689,7 +12898,6 @@
           "staff"
         ],
         "x-idempotency": "staff-key",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
@@ -13473,7 +13681,6 @@
           "staff"
         ],
         "x-idempotency": "staff-key",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
@@ -13618,7 +13825,6 @@
           "staff"
         ],
         "x-idempotency": "staff-key",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
@@ -13763,7 +13969,6 @@
           "staff"
         ],
         "x-idempotency": "single-use",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
@@ -15109,7 +15314,6 @@
           "staff"
         ],
         "x-idempotency": "safe",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "forbidden": 403,
           "not_found": 404
@@ -15404,7 +15608,6 @@
           "staff"
         ],
         "x-idempotency": "safe",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "forbidden": 403,
           "not_found": 404
@@ -15544,7 +15747,6 @@
           "staff"
         ],
         "x-idempotency": "staff-key",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
@@ -16648,7 +16850,6 @@
           "staff"
         ],
         "x-idempotency": "safe",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "forbidden": 403,
           "not_found": 404
