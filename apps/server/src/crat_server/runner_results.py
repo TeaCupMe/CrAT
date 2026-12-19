@@ -20,7 +20,7 @@ from .instrument_health import successful_run
 from .jobs import Jobs, primary_request
 from .rest import ApiProblem
 from .runner_protocol import RunProtocol, Upload
-from .runner_store import now
+from .runner_store import finish_drain, now
 from .trial_queue import scenario_source
 
 MAX_BODY = 4 * 1024 * 1024
@@ -204,6 +204,7 @@ def complete(
             run.assignment.run.bench_id,
             {binding["instrument"] for binding in restored["bindings"]},
         )
+    finish_drain(db, run_id)
     if accepted.test_id:
         db.execute(
             text("UPDATE test_requests SET status='SUCCEEDED' WHERE id=:id"),

@@ -68,6 +68,8 @@ def issue_invitation(db: Connection, bench_id: UUID, lab_id: UUID, profile_id: U
             revision=runner_benches.revision+1
         WHERE runner_benches.lab_id=excluded.lab_id
           AND runner_benches.profile_id=excluded.profile_id AND runner_benches.token_digest IS NULL
+          AND NOT EXISTS (SELECT FROM bench_operations WHERE bench_id=excluded.bench_id
+              AND status='PENDING' AND drain_run_id IS NOT NULL)
           AND (runner_benches.invite_expires IS NULL
                OR runner_benches.invite_expires<=clock_timestamp())
         RETURNING bench_id
@@ -148,7 +150,27 @@ def verify(db: Connection, audience: Audience, token: str) -> Principal | None:
     return Principal(audience, runner) if runner else None
 
 
+def finish_drain(db: Connection, run_id: UUID) -> None:
+    """Transition to maintenance inside the terminal K2 transaction, keeping all faults."""
+    db.execute(
+        text("""
+        WITH closed AS (
+            UPDATE bench_operations o SET status='SUCCEEDED'
+            FROM runner_runs r
+            WHERE r.id=:run AND o.drain_run_id=r.id AND o.bench_id=r.bench_id
+              AND o.status='PENDING' AND o.action='maintenance'
+              AND r.status IN ('COMPLETED','FAILED','EXPIRED','CANCELLED')
+            RETURNING o.bench_id
+        )
+        UPDATE runner_benches SET maintenance=true,revision=revision+1
+        FROM closed WHERE runner_benches.bench_id=closed.bench_id
+    """),
+        {"run": run_id},
+    )
+
+
 def _release(db: Connection, run_id: UUID, flashed: bool) -> None:
+    finish_drain(db, run_id)
     db.execute(
         text("UPDATE test_requests SET status='FAILED' WHERE id=:id AND status='RUNNING'"),
         {"id": run_id},
@@ -315,7 +337,7 @@ def cancel_operation(db: Connection, bench: UUID) -> None:
     db.execute(
         text("""
         UPDATE bench_operations SET status='FAILED'
-        WHERE bench_id=:bench AND status IN ('PENDING','RUNNING')
+        WHERE bench_id=:bench AND status IN ('PENDING','RUNNING') AND drain_run_id IS NULL
     """),
         {"bench": bench},
     )
@@ -360,6 +382,9 @@ class Runner:
         ).one_or_none()
         if not operation:
             return "MAINTENANCE" if self.health.bench.quarantined else "CONTINUE"
+        if operation.action == "maintenance":
+            # A drain leaves the active lease untouched, including final uploads.
+            return "CONTINUE"
         if operation.status == "PENDING":
             if self.db.scalar(
                 text(f"""
