@@ -23,7 +23,8 @@ if ($form = data_submitted()) {
         if (isset($form->linkcode)) {
             binding::link($cm, $form->linkcode);
         } else if (isset($form->submission)) {
-            binding::approve($cm, (int)$form->submission, $form->conflict ?? '', $form->value ?? '');
+            binding::approve($cm, (int)$form->submission, $form->conflict ?? '', $form->value ?? '',
+                $form->action ?? 'manual');
             redirect($url, 'В течение 60 секунд подтвердите тот же балл в журнале CrAT и укажите причину.');
         } else {
             binding::bind($cm, $form->version ?? '', ($form->previous ?? '') ?: null);
@@ -63,12 +64,20 @@ if (binding::linked()) {
                 ' · попытка №' . ($item['number'] + 1), 3);
             echo html_writer::tag('p', 'Moodle · ' . s($item['observed'] ?? 'нет оценки') .
                 ' · CrAT · ' . s($proposal['value']) . ' / ' . s($proposal['scale']['maximum']));
+            echo html_writer::tag('p', 'Текущий максимум Moodle · ' . s($item['scale']['maximum']) .
+                '. Для автоматического восстановления укажите результат из карточки конфликта CrAT.');
             echo local_cratprobe_form_start($url);
             echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'submission', 'value' => $submission]);
+            $choices = ['manual' => 'Задать балл вручную', 'rescale_auto' => 'Восстановить автоматический балл CrAT'];
+            if ($item['observed'] !== null && $item['observed'] <= $item['scale']['maximum']) {
+                $choices['accept_moodle'] = 'Принять балл Moodle';
+            }
+            echo html_writer::label('Способ разрешения конфликта', 'crat-action-' . $submission);
+            echo html_writer::select($choices, 'action', 'manual', false, ['id' => 'crat-action-' . $submission]);
             echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'conflict', 'value' => $item['id']]);
             echo html_writer::label('Итоговый балл для подтверждения в CrAT', 'crat-value-' . $submission);
             echo html_writer::empty_tag('input', ['type' => 'number', 'name' => 'value', 'id' => 'crat-value-' . $submission,
-                'min' => 0, 'max' => $proposal['scale']['maximum'], 'step' => '0.00001', 'required' => true,
+                'min' => 0, 'max' => $item['scale']['maximum'], 'step' => '0.00001', 'required' => true,
                 'class' => 'form-control mb-2']);
             echo html_writer::tag('button', 'Разрешить запись на 60 секунд',
                 ['type' => 'submit', 'class' => 'btn btn-secondary']);

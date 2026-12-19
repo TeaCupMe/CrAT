@@ -60,7 +60,7 @@ final class binding {
         return $catalog;
     }
 
-    /** Only surface the current manually disputed grade for submissions on this assignment. */
+    /** Only surface the current disputed grade for submissions on this assignment. */
     public static function conflicts($cm): array {
         global $DB;
         self::request($cm);
@@ -74,26 +74,37 @@ final class binding {
             $state = json_decode($row->syncstate, true, 32, JSON_THROW_ON_ERROR);
             $block = $state['block'] ?? null;
             $grade = $block['proposal'] ?? $state['last'] ?? null;
-            if (!$block || !$grade || isset($state['pending']) || $block['reason'] !== 'manual_change') {
+            if (!$block || !$grade || isset($state['pending']) || !in_array($block['reason'], ['manual_change', 'scale_changed'], true)) {
                 continue;
             }
             $items[$row->submissionid] = [
                 'id' => $block['id'], 'attempt' => $row->attemptuuid, 'number' => (int)$row->attemptnumber,
                 'student' => $row->userid, 'observed' => $block['observed'], 'proposal' => $grade,
+                'scale' => $block['current_scale'] ?? $grade['scale'], 'reason' => $block['reason'],
             ];
         }
         return $items;
     }
 
-    public static function approve($cm, int $submission, string $conflict, string $value): void {
+    public static function approve($cm, int $submission, string $conflict, string $value,
+            string $action = 'manual'): void {
         $item = self::conflicts($cm)[$submission] ?? null;
         if (!$item || $item['id'] !== $conflict) {
             throw new \InvalidArgumentException('Conflict has changed');
         }
-        $reply = lms_client::configured()->post('grade-approvals', [
+        // Re-read the exact submission, gradebook override and maximum before granting.
+        if (!in_array($action, ['manual', 'accept_moodle', 'rescale_auto'], true) ||
+                synchronizer::sync($submission) !== 'blocked') {
+            throw new \InvalidArgumentException('Refresh the conflict before approving');
+        }
+        $fresh = self::conflicts($cm)[$submission] ?? null;
+        if (!$fresh || $fresh !== $item) {
+            throw new \InvalidArgumentException('Observation changed');
+        }
+        $reply = lms_client::configured()->post('resolution-approvals', [
             'schema_version' => '1.0', 'access' => self::request($cm), 'attempt_id' => $item['attempt'],
-            'expected_revision' => $item['proposal']['revision'], 'conflict_id' => $item['id'],
-            'grade' => ['value' => delivery::decimal(trim($value)), 'scale' => $item['proposal']['scale']],
+            'action' => $action, 'expected_revision' => $item['proposal']['revision'], 'conflict_id' => $item['id'],
+            'grade' => ['value' => delivery::decimal(trim($value)), 'scale' => $item['scale']],
         ]);
         if (($reply['action'] ?? null) !== 'approved') {
             throw new \UnexpectedValueException('Approval not confirmed');

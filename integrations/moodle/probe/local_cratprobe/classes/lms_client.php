@@ -82,8 +82,8 @@ final class lms_client {
     }
 
     public function post(string $route, #[\SensitiveParameter] array $data): array {
-        if (!in_array($route, ['teacher-links', 'check-catalog', 'bindings', 'grade-approvals', 'access-revocations'], true) &&
-                !preg_match('~\Aattempts/[0-9a-f-]{36}/(conflicts|acknowledgements)\z~i', $route)) {
+        if (!in_array($route, ['teacher-links', 'check-catalog', 'bindings', 'grade-approvals', 'resolution-approvals', 'access-revocations'], true) &&
+                !preg_match('~\Aattempts/[0-9a-f-]{36}/(conflicts|conflict-observations|acknowledgements)\z~i', $route)) {
             throw new \InvalidArgumentException('Invalid CrAT route');
         }
         return self::document(...$this->request($route, json_encode($data, JSON_THROW_ON_ERROR)));
