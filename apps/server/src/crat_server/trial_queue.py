@@ -47,6 +47,8 @@ def select_trial(
 ) -> Trial | None:
     hardware = HardwareProfile.model_validate(Content(db).version(profile.id).document_jsonb)
     channels = available_channels(hardware, heartbeat, claim)
+    if not channels:
+        return None
     # Every current lab role has test_run. Lock membership through COMMIT so
     # revocation serializes with the grant. A profile target is an exact version.
     row = db.execute(

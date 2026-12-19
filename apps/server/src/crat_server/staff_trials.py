@@ -13,9 +13,10 @@ from crat_contracts import api, staff
 from crat_contracts.attempts import VersionRef
 from crat_contracts.bundle import requires_phase_journal
 from crat_contracts.hardware import HardwareProfile
+from crat_contracts.ipc import SOURCE_LIMIT
 from crat_contracts.rest import API_PREFIX, ErrorResponse
 from crat_contracts.runs import Run
-from crat_runner.demo import samples
+from crat_runner.demo import identify
 from crat_scenario import parse_scenario
 from crat_scenario.hardware import validate_profile
 from crat_scenario.image import MAX_FIRMWARE_BYTES, image_error
@@ -123,12 +124,15 @@ def _enqueue(
         phases = requires_phase_journal(parsed.model)
         profile_id = _profile(writer.db, lab, body, phases)
         profile = store.content.version(profile_id)
-        if max(len(source.encode()), len(profile.source_yaml.encode())) > 1024 * 1024:
+        if max(len(source.encode()), len(profile.source_yaml.encode())) > SOURCE_LIMIT:
             raise ApiProblem(413, "payload_too_large")
         hardware = HardwareProfile.model_validate(profile.document_jsonb)
+        if hardware.version != profile.version_number:
+            raise ApiProblem(409, "profile_mismatch")
         bindings = parsed.check_profile(hardware)
         platform = validate_profile(hardware)
-        if image_error(image, platform) or image not in samples(platform).values():
+        identify(platform, image)
+        if image_error(image, platform):
             raise ApiProblem(422, "validation_error")
         if rubric:
             document = validate_document("rubric", rubric.source_yaml)

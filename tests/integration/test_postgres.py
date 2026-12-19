@@ -3581,7 +3581,11 @@ def test_virtual_test_run(engine: Engine, tmp_path: Path, monkeypatch: pytest.Mo
             ).item_id,
             expected_revision=1,
         )
-        for item in (draft.item_id, rubric.item_id):
+        phases = content.create("scenario", LAB + "\nsetup: [{uart.flush: {interface: USART1}}]\n")
+        other_dut = content.create(
+            "scenario", (EXAMPLES / "scenarios/uart_gpio_control_f411.yaml").read_text("utf8")
+        )
+        for item in (draft.item_id, rubric.item_id, phases.item_id, other_dut.item_id):
             db.execute(
                 text("""
                 INSERT INTO staff_content(item_id,lab_id,author_id,name,visibility)
@@ -3656,7 +3660,19 @@ def test_virtual_test_run(engine: Engine, tmp_path: Path, monkeypatch: pytest.Mo
         assert launch(body | {"draft_revision": 2}).status_code == 409
         assert launch(body | {"bench_id": str(uuid4())}).status_code == 404
         assert launch(body | {"rubric_version_id": str(version.id)}).status_code == 404
+        assert launch(body | {"draft_item_id": str(phases.item_id)}).status_code == 409
+        assert launch(body | {"draft_item_id": str(other_dut.item_id)}).status_code == 422
         assert launch(body, data=image + b"!").status_code == 422
+        assert launch(body, data=bytes(65537)).status_code == 413
+        with engine.begin() as db:
+            # An old registration can point to a new publication with stale YAML version.
+            content = Content(db)
+            content.save(profile.item_id, profile.source_yaml + "\n# v2", expected_revision=1)
+            stale = content.publish(profile.item_id, expected_revision=2)
+            db.execute(text("UPDATE runner_benches SET profile_id=:id"), {"id": stale.id})
+        assert launch(body).json()["code"] == "profile_mismatch"
+        with engine.begin() as db:
+            db.execute(text("UPDATE runner_benches SET profile_id=:id"), {"id": profile.id})
         unknown = image[:-1] + bytes([image[-1] ^ 1])
         assert (
             launch(
@@ -3674,6 +3690,28 @@ def test_virtual_test_run(engine: Engine, tmp_path: Path, monkeypatch: pytest.Mo
         path = base + "/test-runs/" + test_id
         assert user.get(operation).json()["status"] == "PENDING"
         assert user.get(path).status_code == 404
+        with TestClient(app, base_url="https://testserver") as peer:
+            other_login = login.model_copy(update={"username": "other"})
+            with engine.begin() as db:
+                sessions.create_user(db, other_login, "Other", bootstrap=True)
+            peer_headers = headers() | {
+                "X-CSRF-Token": peer.get(base + "/session").json()["csrf_token"]
+            }
+            peer_token = peer.post(
+                base + "/session", json=other_login.model_dump(), headers=peer_headers
+            ).json()["csrf_token"]
+            assert peer.get(operation).status_code == 404
+            assert (
+                peer.post(
+                    endpoint,
+                    headers=headers() | {"X-CSRF-Token": peer_token},
+                    files={
+                        "metadata": ("test.json", json.dumps(body), "application/json"),
+                        "firmware": ("test.bin", image, "application/octet-stream"),
+                    },
+                ).status_code
+                == 404
+            )
         with engine.begin() as db:
             Content(db).save(draft.item_id, "invalid", expected_revision=1)
         assert launch(body, key).json() == response.json()
@@ -3699,6 +3737,11 @@ def test_virtual_test_run(engine: Engine, tmp_path: Path, monkeypatch: pytest.Mo
             image,
         )
         ready()
+        limited = example["claim"] | {
+            "request_id": str(uuid4()),
+            "available_instruments": ["probe"],
+        }
+        assert runner.post(k2 + "/claims", headers=auth, json=limited).status_code == 204
         assignment = Assignment.model_validate(claim().json())
         assert str(assignment.run.id) == test_id
         assert (
