@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 from crat_contracts.hardware import HardwareProfile, HardwareRequirements
@@ -21,6 +22,15 @@ class ParsedScenario:
     metric_order: tuple[str, ...]
     requirements: HardwareRequirements
     requirement_paths: tuple[Address, ...]
+
+    @cached_property
+    def _execution_checked(self) -> bool:
+        Analyzer(self.model, self.source, for_execution=True).validate()
+        return True
+
+    def check_execution(self) -> None:
+        """Check live control flow without retroactively rejecting archived journals."""
+        _ = self._execution_checked
 
     def check_profile(self, profile: HardwareProfile) -> tuple[Binding, ...]:
         try:
