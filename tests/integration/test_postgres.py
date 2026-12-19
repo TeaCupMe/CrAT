@@ -703,6 +703,21 @@ def test_home_teacher_link(engine: Engine, tmp_path: Path, monkeypatch: pytest.M
         with engine.begin() as db:
             check = home_exchange.publish_demo(db, member, EXAMPLES)
             assert home_exchange.publish_demo(db, member, EXAMPLES) == check
+            # Simulate the old name, then provision the PA1 check alongside it.
+            db.execute(
+                text("UPDATE lms_checks SET name=:name WHERE check_version_id=:check"),
+                {"name": home_exchange.DEMO_TITLE, "check": check},
+            )
+            pa1 = home_exchange.publish_demo(db, member, EXAMPLES)
+            assert pa1 != check
+            assert home_exchange.publish_demo(db, member, EXAMPLES) == pa1
+            assert (
+                db.scalar(
+                    text("SELECT name FROM lms_checks WHERE check_version_id=:check"),
+                    {"check": check},
+                )
+                == home_exchange.DEMO_TITLE
+            )
         assert client.get(sites).json()["items"][0]["linked"] is False
         assert client.post(url).status_code == 403
         issued = client.post(url, headers=headers)
@@ -2601,7 +2616,7 @@ def test_demo_worker(
         process_one(engine, files, black, instance, uuid4())
     assert process_one(engine, files, black, uuid4(), DEMO_LAB_ID) is None
     incomplete = black.model_copy(deep=True)
-    del incomplete.connections["PA5"]
+    del incomplete.connections["PA1"]
     assert process_one(engine, files, incomplete, instance, DEMO_LAB_ID) is None
     assert run() == {"id": str(broken), "status": "TECHNICAL_ERROR"}
 

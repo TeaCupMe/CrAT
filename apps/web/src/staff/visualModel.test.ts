@@ -135,3 +135,9 @@ it("edits the BlackPill demo without changing the F411 target or the five tests"
   expect(parseSource(next).data).toMatchObject({ target: { platform: "stm32f411ceu6" } });
   expect(parseSource(next).groups.map(g => g.title)).toEqual(groups.map(g => g.title));
 });
+
+it.each([[blackPill, "PA1"], [sample, "PA5"]] as const)("adds GPIO reads using the board pin %#", (source, pin) => {
+  const changed = appendBlock(source, parseSource(source).groups[1]!, "Чтение GPIO");
+  expect(changed).toContain(JSON.stringify({ "gpio.read": { pin, save_as: "level" } }));
+  expect(source).toContain("gpio.read: {pin: " + pin + ",");
+});

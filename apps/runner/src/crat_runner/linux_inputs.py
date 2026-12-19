@@ -11,6 +11,7 @@ from pathlib import Path
 from crat_contracts.hardware import GpioLink, HardwareProfile, HostGpio, UartLink, UsbUart
 from crat_scenario.hardware import validate_profile
 
+from .bench import lab_output_pin
 from .bench_map import BenchMap, Inventory
 from .instruments import Instrument
 from .linux_devices import MODE, LinuxGpio, LinuxUart
@@ -168,7 +169,7 @@ def bind_inputs(
         or adapter.model != "CP2102"
         or MODE not in adapter.modes
         or selectors.gpio.observe != ["BCM27"]
-        or profile.connections.get("PA5")
+        or profile.connections.get(lab_output_pin(profile))
         != (GpioLink(instrument=gpio, role="observe", channel="BCM27"),)
         or profile.connections.get("USART1")
         != (UartLink(instrument=serial, role="uart", dut_tx="PA9", dut_rx="PA10"),)

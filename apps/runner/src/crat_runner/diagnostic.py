@@ -12,7 +12,7 @@ from crat_contracts.hardware import (
 )
 from crat_scenario.hardware import check_hardware
 
-from .bench import VirtualBench
+from .bench import VirtualBench, lab_output_pin
 from .instruments import DriverError
 from .simulation import Failure, Firmware, Simulation
 
@@ -20,6 +20,7 @@ CASES = ("normal", "silent", "lost-edge", "gpio-failure", "uart-failure", "progr
 
 
 def lab_requirements(profile: HardwareProfile) -> HardwareRequirements:
+    pin = lab_output_pin(profile)
     return HardwareRequirements(
         schema_version="1.0",
         kind="hardware_requirements",
@@ -30,13 +31,14 @@ def lab_requirements(profile: HardwareProfile) -> HardwareRequirements:
                 interface="USART1",
                 mode=UartMode(baudrate=115200, data_bits=8, parity="none", stop_bits="1"),
             ),
-            PinNeed(capability="edge_detection", pins=("PA5",)),
-            PinNeed(capability="digital_input", pins=("PA5",)),
+            PinNeed(capability="edge_detection", pins=(pin,)),
+            PinNeed(capability="digital_input", pins=(pin,)),
         ),
     )
 
 
 def diagnose(profile: HardwareProfile, case: str) -> dict[str, Any]:
+    pin = lab_output_pin(profile)
     requirements = lab_requirements(profile)
     instruments = {b.capability: b.instrument for b in check_hardware(profile, requirements)}
     simulations = {
@@ -60,10 +62,10 @@ def diagnose(profile: HardwareProfile, case: str) -> dict[str, Any]:
             port = bench.uart("USART1")
             port.flush()
             receiver = port.receive(until=b"\r\n")
-            capture = bench.capture("PA5")
+            capture = bench.capture(pin)
             tx = port.send(b"ON\r\n")
             bench.clock.wait_until(tx.end_ns + 100_000_000)
-            sample = bench.read("PA5")
+            sample = bench.read(pin)
             bench.clock.wait_until(tx.end_ns + 200_000_000)
             trace = capture.stop()
             rx = receiver.wait(tx.end_ns + 500_000_000)
@@ -76,7 +78,7 @@ def diagnose(profile: HardwareProfile, case: str) -> dict[str, Any]:
                     "quality": rx.quality.model_dump(),
                 },
                 gpio={
-                    "pin": "PA5",
+                    "pin": pin,
                     "initial": trace.initial,
                     "sample": sample.value,
                     "sample_ns": sample.end_ns,

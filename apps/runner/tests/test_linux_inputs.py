@@ -135,6 +135,16 @@ def test_bind_inputs_requires_external_admission_before_live_discovery(
     guard.assert_not_called()
 
 
+def test_accept_legacy_pa5_and_reject_duplicate_bcm27() -> None:
+    legacy = BOARD.model_copy(deep=True, update={"id": "blackpill_basic"})
+    legacy.connections["PA5"] = legacy.connections.pop("PA1")
+    _, drivers = bind_inputs(legacy, MAP, SAMPLE, authorize=lambda: False)
+    assert set(drivers) == {"serial", "host_gpio"}
+    legacy.connections["PA1"] = legacy.connections["PA5"]
+    with pytest.raises(ValueError):
+        bind_inputs(legacy, MAP, SAMPLE, authorize=lambda: False)
+
+
 @pytest.mark.parametrize("change", ["pin", "port", "access", "identity", "duplicate", "profile"])
 def test_reject_changed_map_without_hardware(change: str) -> None:
     mapping = MAP.model_copy(deep=True)
@@ -154,7 +164,7 @@ def test_reject_changed_map_without_hardware(change: str) -> None:
         snapshot.usb_candidates.serial.append(snapshot.usb_candidates.serial[0])
     else:
         profile = BOARD.model_copy(deep=True)
-        profile.connections.pop("PA5")
+        profile.connections.pop("PA1")
     with pytest.raises(ValueError):
         bind_inputs(profile, mapping, snapshot, authorize=lambda: False)
 

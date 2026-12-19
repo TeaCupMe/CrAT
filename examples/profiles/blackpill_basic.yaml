@@ -1,7 +1,7 @@
-# Проектный профиль BlackPill для виртуального стенда. Ревизия PCB и допуск H1 ожидают проверки.
+# BlackPill F411, лабораторная №1. PA1 → BCM27, отдельный профиль от прежнего PA5.
 schema_version: "1.0"
 kind: hardware_profile
-id: blackpill_basic
+id: blackpill_pa1
 version: 1
 target: {platform: stm32f411ceu6}
 power_control: false
@@ -25,5 +25,5 @@ connections:
     - {role: reset, instrument: probe}
   USART1:
     - {role: uart, instrument: serial, dut_tx: PA9, dut_rx: PA10}
-  PA5:
+  PA1:
     - {role: observe, instrument: host_gpio, channel: BCM27}

@@ -202,6 +202,16 @@ class Bench:
         return driver.wait_edge(channel, edge, deadline_ns)
 
 
+def lab_output_pin(profile: HardwareProfile) -> str:
+    """Keep F103 and previously published F411/PA5 assignments reproducible."""
+    if profile.target.platform == "stm32f411ceu6" and any(
+        isinstance(link, GpioLink) and link.role == "observe"
+        for link in profile.connections.get("PA1", ())
+    ):
+        return "PA1"
+    return "PA5"
+
+
 class VirtualBench(Bench):
     """One simulated DUT with the wiring selected by the same checks as a real rig."""
 
@@ -215,7 +225,7 @@ class VirtualBench(Bench):
     ):
         bindings = (timed_bindings if virtual_timing else check_hardware)(profile, requirements)
         simulation = simulation or Simulation()
-        self.dut = VirtualDut(simulation)
+        self.dut = VirtualDut(simulation, lab_output_pin(profile))
         self.platform = get_platform(profile.target.platform)
         devices: dict[str, VirtualInstrument] = {}
         for binding in bindings:

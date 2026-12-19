@@ -138,7 +138,10 @@ export function appendBlock(source: string, group: Group, kind: keyof typeof cho
   const before = parseSource(source);
   const seq = before.doc.getIn(group.path, true);
   if (!isSeq(seq) || !seq.range) throw Error("Выберите список шагов.");
-  const block = JSON.stringify(choices[kind]);
+  const step = kind === "Чтение GPIO" && before.doc.getIn(["target", "platform"]) === "stm32f411ceu6"
+    ? { "gpio.read": { pin: "PA1", save_as: "level" } }
+    : choices[kind];
+  const block = JSON.stringify(step);
   let pos: number, insert: string;
   if (seq.flow) {
     pos = seq.range[0] + 1;
@@ -156,7 +159,7 @@ export function appendBlock(source: string, group: Group, kind: keyof typeof cho
   }
   const next = source.slice(0, pos) + insert + source.slice(pos);
   const after = parseSource(next);
-  seq.add(before.doc.createNode(choices[kind]));
+  seq.add(before.doc.createNode(step));
   if (JSON.stringify(after.data) !== JSON.stringify(before.doc.toJS())) throw Error("Проверьте отступы в YAML.");
   return next;
 }
