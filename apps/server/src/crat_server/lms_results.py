@@ -8,6 +8,7 @@ from sqlalchemy import Connection, text
 from crat_contracts.attempts import GradeRevision, GradeScale
 from crat_contracts.moodle import (
     AttemptAddress,
+    ConflictObservation,
     DeliveryState,
     GradeAcknowledgement,
     GradeConflict,
@@ -18,7 +19,7 @@ from crat_contracts.moodle import (
 from .rest import ApiProblem
 
 
-def _pending(db: Connection, attempt_id: UUID) -> tuple[UUID, GradeConflict] | None:
+def pending_conflict(db: Connection, attempt_id: UUID) -> tuple[UUID, GradeConflict] | None:
     row = (
         db.execute(
             text("""
@@ -82,7 +83,7 @@ def save_result(
     if grade.revision != (current.revision if current else 0) + 1:
         raise ApiProblem(409, "revision_conflict")
     scale = current.scale if current else GradeScale.model_validate(state["scale"])
-    blocked = _pending(db, attempt_id)
+    blocked = pending_conflict(db, attempt_id)
     if blocked:
         scale = blocked[1].current_scale
     if resolution_id != (blocked[0] if blocked else None):
@@ -140,6 +141,76 @@ def read_report(
     return StudentReport.model_validate(report)
 
 
+def observe(
+    db: Connection, instance: UUID, attempt_id: UUID, body: ConflictObservation
+) -> DeliveryState:
+    """Compare-and-swap one pending Moodle observation, even on the same grade revision."""
+    params: dict[str, object] = {
+        "instance": instance,
+        "id": attempt_id,
+        "previous": body.previous_conflict_id,
+    }
+    state = db.execute(
+        text("""
+        SELECT a.grade,i.metadata FROM attempts a JOIN submission_inputs i ON i.attempt_id=a.id
+        WHERE a.id=:id AND i.instance_id=:instance FOR UPDATE OF a
+    """),
+        params,
+    ).one_or_none()
+    if not state or body.address != AttemptAddress.from_submission(
+        MoodleSubmission.model_validate(state.metadata)
+    ):
+        raise ApiProblem(404, "not_found")
+    pending = pending_conflict(db, attempt_id)
+    if not pending:
+        raise ApiProblem(409, "revision_conflict")
+    fresh = GradeConflict.model_validate(body.model_dump(exclude={"previous_conflict_id"}))
+    if pending[0] != body.previous_conflict_id:
+        if pending[1] == fresh and db.scalar(
+            text("""
+            SELECT 1 FROM replaced_grade_conflicts
+            WHERE id=:previous AND attempt_id=:id AND replacement=:replacement
+        """),
+            params | {"replacement": pending[0]},
+        ):
+            return delivery(db, instance, attempt_id, fresh)
+        raise ApiProblem(409, "revision_conflict")
+    if GradeRevision.model_validate(state.grade) != body.grade:
+        raise ApiProblem(409, "revision_conflict")
+    if pending[1] != fresh:
+        params.update(
+            {
+                "replacement": uuid4(),
+                "revision": body.grade.revision,
+                "old": pending[1].model_dump_json(),
+                "new": fresh.model_dump_json(),
+            }
+        )
+        db.execute(
+            text("""
+            INSERT INTO replaced_grade_conflicts(id,attempt_id,conflict,replacement)
+            VALUES(:previous,:id,CAST(:old AS jsonb),:replacement)
+        """),
+            params,
+        )
+        db.execute(text("DELETE FROM moodle_grade_approvals WHERE attempt_id=:id"), params)
+        db.execute(
+            text("""
+            UPDATE lms_results SET conflict_id=NULL,conflict=NULL
+            WHERE attempt_id=:id AND conflict_id=:previous
+        """),
+            params,
+        )
+        db.execute(
+            text("""
+            UPDATE lms_results SET conflict_id=:replacement,conflict=CAST(:new AS jsonb)
+            WHERE attempt_id=:id AND revision=:revision
+        """),
+            params,
+        )
+    return delivery(db, instance, attempt_id, fresh)
+
+
 def delivery(
     db: Connection, instance: UUID, attempt_id: UUID, request: GradeAcknowledgement
 ) -> DeliveryState:
@@ -181,7 +252,7 @@ def delivery(
         )
         or 0
     )
-    pending = _pending(db, attempt_id)
+    pending = pending_conflict(db, attempt_id)
     conflict_id = pending[0] if pending else None
     if isinstance(request, GradeConflict):
         # Moodle can be edited *after* our most recent grade was acknowledged.

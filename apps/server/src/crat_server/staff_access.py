@@ -317,6 +317,33 @@ def staff_report(request: Request, id: UUID) -> staff.StaffReport:
         return staff_journal.report(db, id)
 
 
+@router.get("/attempts/{id}/grade-conflict", operation_id="getGradeConflict")
+def grade_conflict(request: Request, id: UUID) -> staff.GradeConflictView:
+    with staff_engine().begin() as db:
+        actor = teacher(request, db)
+        require(db, actor, staff_journal.scope(db, actor, id), "grade")
+        return staff_grades.view(db, actor, id)
+
+
+@router.post("/attempts/{id}/grade-resolutions", operation_id="resolveGradeConflict")
+def resolve_grade_conflict(
+    request: Request, id: UUID, body: staff.GradeResolution
+) -> GradeRevision:
+    with staff_engine().begin() as db:
+        actor = teacher(request, db)
+        lab = staff_journal.scope(db, actor, id)
+        require(db, actor, lab, "grade")
+
+        def apply() -> GradeRevision:
+            revision = staff_grades.resolve(db, actor, id, body)
+            audit(db, actor, lab, "resolveGradeConflict", id, body.reason)
+            return revision
+
+        return execute_once(
+            db, actor, "resolveGradeConflict", command_key(request), id, body, GradeRevision, apply
+        )
+
+
 @router.post("/attempts/{id}/manual-grades", operation_id="setManualGrade")
 def manual_grade(request: Request, id: UUID, body: api.ManualGrade) -> GradeRevision:
     with staff_engine().begin() as db:
