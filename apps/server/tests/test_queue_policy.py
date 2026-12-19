@@ -1,8 +1,22 @@
 """Scheduling examples from docs/queue-cases.md."""
 
+from pathlib import Path
 from uuid import UUID
 
+from crat_contracts.hardware import HardwareProfile
+from crat_scenario.check_hardware import read_document
+from crat_server.assignment_queue import available_connections
 from crat_server.queue_policy import Offer, best_offer, choose_category, priority_limit
+
+
+def test_partial_instrument_capacity() -> None:
+    profile = read_document(
+        Path(__file__).resolve().parents[3] / "examples/profiles/blackpill_basic.yaml",
+        HardwareProfile,
+    )
+    channels = {"host_gpio": ("BCM27", "BCM3"), "probe": ("NRST",), "serial": ("USART2",)}
+    assert available_connections(profile, channels) == 2
+    assert available_connections(profile, {"host_gpio": ("BCM1",)}) == 0
 
 
 def test_basic_job_leaves_specialized_equipment_free() -> None:

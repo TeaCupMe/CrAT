@@ -10,7 +10,7 @@ from sqlalchemy import Connection, text
 from crat_contracts.api import Claim, Heartbeat, RunnerTiming
 from crat_contracts.attempts import Attempt, VersionRef
 from crat_contracts.bundle import requires_phase_journal
-from crat_contracts.hardware import HardwareProfile, HardwareRequirements
+from crat_contracts.hardware import GpioLink, HardwareProfile, HardwareRequirements
 from crat_contracts.scenario import Scenario
 from crat_runner.demo import samples
 from crat_scenario.hardware import HardwareError, check_hardware, validate_profile
@@ -55,6 +55,16 @@ class Participant:
         return all(b.channel in self.available.get(b.instrument, ()) for b in bindings)
 
 
+def available_connections(hardware: HardwareProfile, available: dict[str, tuple[str, ...]]) -> int:
+    """Count the same channels that check_hardware can actually bind."""
+    return sum(
+        (link.channel if isinstance(link, GpioLink) else endpoint)
+        in available.get(link.instrument, ())
+        for endpoint, links in hardware.connections.items()
+        for link in links
+    )
+
+
 def _participant(
     bench: UUID,
     order: int,
@@ -65,10 +75,7 @@ def _participant(
     protocol: str,
 ) -> Participant:
     available = available_channels(hardware, heartbeat, claim)
-    # Count usable connections on the published profile, not arbitrary client-supplied names.
-    resources = sum(
-        link.instrument in available for links in hardware.connections.values() for link in links
-    )
+    resources = available_connections(hardware, available)
     return Participant(Offer(bench, resources, tags, order), hardware, available, protocol)
 
 
