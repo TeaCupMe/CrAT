@@ -22,16 +22,22 @@ from crat_server.analysis.series import consistent_series, reduce_series
 from crat_server.grading import evaluate
 
 
-@pytest.mark.parametrize(
-    ("platform", "profile"), [("stm32f103c8t6", "bluepill"), ("stm32f411ceu6", "blackpill")]
-)
-def test_gpio_events(platform: str, profile: str) -> None:
-    source = (
+def event_source(profile: str) -> str:
+    platform, pin = {
+        "bluepill": ("stm32f103c8t6", "PA5"),
+        "blackpill": ("stm32f411ceu6", "PA1"),
+    }[profile]
+    return (
         (EXAMPLES / "scenarios/gpio_events.yaml")
         .read_text("utf8")
         .replace("stm32f103c8t6", platform)
+        .replace("PA5", pin)
     )
-    lab = parse_scenario(source)
+
+
+@pytest.mark.parametrize("profile", ["bluepill", "blackpill"])
+def test_gpio_events(profile: str) -> None:
+    lab = parse_scenario(event_source(profile))
     hardware = read_document(EXAMPLES / f"profiles/{profile}_basic.yaml", HardwareProfile)
     image = b"observer"
     report = execute(
@@ -139,15 +145,9 @@ def test_reject_mismatched_reduction(rule: Metric) -> None:
         reduce_series(rule, "uart_line", [Outcome(status="timeout")])
 
 
-@pytest.mark.parametrize(
-    ("platform", "profile"), [("stm32f103c8t6", "bluepill"), ("stm32f411ceu6", "blackpill")]
-)
-def test_gpio_repeated_series_survives_transfer(platform: str, profile: str) -> None:
-    source = (
-        (EXAMPLES / "scenarios/gpio_events.yaml")
-        .read_text("utf8")
-        .replace("stm32f103c8t6", platform)
-    )
+@pytest.mark.parametrize("profile", ["bluepill", "blackpill"])
+def test_gpio_repeated_series_survives_transfer(profile: str) -> None:
+    source = event_source(profile)
     source = source.replace("250ms", "2ms").replace(
         "tests:",
         "interfaces:\n"
