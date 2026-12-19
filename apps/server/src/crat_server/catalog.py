@@ -136,6 +136,20 @@ ENDPOINTS = (
         "post", "runner/registrations", "registerRunner", api.Registration, api.RunnerCredentials
     ),
     Endpoint("post", "runner/heartbeats", "reportHeartbeat", api.Heartbeat, api.HeartbeatAck),
+    Endpoint(
+        "post",
+        "runner/monitors/registrations",
+        "registerMonitor",
+        api.Registration,
+        api.RunnerCredentials,
+    ),
+    Endpoint(
+        "post",
+        "runner/monitors/heartbeats",
+        "reportMonitorHeartbeat",
+        api.MonitorHeartbeat,
+        api.HeartbeatAck,
+    ),
     Endpoint("get", "runner/profiles/{id}", "downloadProfile", None, "binary"),
     Endpoint("get", "runner/runs/{id}", "getRunnerRun", None, api.RunSnapshot),
     Endpoint("get", "runner/runs/{id}/files/{kind}", "downloadRunFile", None, "binary"),
@@ -204,6 +218,23 @@ ENDPOINTS = (
         "post", "staff/versions/{id}/restore", "restoreDraft", staff.Revision, staff.ContentDraft
     ),
     Endpoint("get", "staff/laboratories/{lab}/benches", "listBenches", None, staff.BenchPage),
+    Endpoint(
+        "get", "staff/laboratories/{lab}/monitors", "listMonitors", None, staff.BenchMonitorPage
+    ),
+    Endpoint(
+        "post",
+        "staff/laboratories/{lab}/monitors",
+        "createMonitor",
+        staff.BenchConfig,
+        staff.BenchMonitor,
+    ),
+    Endpoint(
+        "post",
+        "staff/benches/{id}/monitor-registration-tokens",
+        "issueMonitorRegistrationToken",
+        staff.Revision,
+        staff.RegistrationToken,
+    ),
     Endpoint("get", "staff/laboratories/{lab}/queue", "listQueue", None, staff.QueuePage),
     Endpoint(
         "get",
@@ -401,6 +432,8 @@ def runner_errors(endpoint: Endpoint) -> dict[str, int]:
     errors = {"incompatible_version": 409}
     if endpoint.request is api.Registration:
         errors["unauthenticated"] = 401
+    if endpoint.request is api.MonitorHeartbeat:
+        errors["profile_mismatch"] = 409
     if endpoint.request is api.Claim:
         errors.update(
             bench_not_ready=409,
@@ -502,6 +535,7 @@ def operation(endpoint: Endpoint) -> Json:
             "scheduleMaintenance",
             "launchTest",
             "issueRegistrationToken",
+            "issueMonitorRegistrationToken",
         ):
             op["x-staff-errors"]["revision_conflict"] = 409
         if endpoint.operation == "getSession":
@@ -640,6 +674,8 @@ def operation(endpoint: Endpoint) -> Json:
             "acknowledgeGrade": "attempt-revision",
             "reportGradeConflict": "attempt-revision-observation",
             "registerRunner": "single-use",
+            "registerMonitor": "single-use",
+            "reportMonitorHeartbeat": "state-snapshot",
             "claimRun": "request_id",
             "startFlashing": "run-lease",
             "renewLease": "lease-request_id",

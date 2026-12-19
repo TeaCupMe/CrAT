@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, Field, StrictBool, model_validator
 
-from .api import InstrumentHealth
+from .api import InstrumentHealth, MonitorInstrument
 from .attempts import AttemptStatus, AttemptSummary, Grade, GradeRevision, GradeScale, VersionRef
 from .common import Amount, Artifact, Contract, Count, Document, PositiveCount, Sha256, Text
 from .hardware import HardwareProfile
@@ -243,6 +243,23 @@ class StaffNotification(Document):
 
 class NotificationPage(Page[StaffNotification]):
     unread_count: Count
+
+
+class BenchMonitor(Document):
+    bench_id: UUID
+    name: Text
+    profile: VersionRef
+    revision: PositiveCount
+    state: Literal["UNREGISTERED", "OFFLINE", "MAINTENANCE"]
+    registered: StrictBool
+    invitation_pending: StrictBool
+    online: StrictBool
+    last_seen: AwareDatetime | None
+    instruments: tuple[MonitorInstrument, ...]
+
+
+class BenchMonitorPage(Page[BenchMonitor]):
+    pass
 
 
 class BenchProfile(Document):
