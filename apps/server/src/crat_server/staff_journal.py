@@ -4,7 +4,7 @@ from typing import Annotated
 from uuid import UUID, uuid5
 
 from pydantic import Field
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection, RowMapping, text
 
 from crat_contracts import api, staff
 from crat_contracts.attempts import AttemptStatus, GradeRevision
@@ -170,7 +170,7 @@ def detail(db: Connection, attempt_id: UUID) -> api.StaffAttempt:
     )
 
 
-def report(db: Connection, attempt_id: UUID) -> staff.StaffReport:
+def report_state(db: Connection, attempt_id: UUID) -> RowMapping:
     row = (
         db.execute(
             text("""
@@ -206,6 +206,11 @@ def report(db: Connection, attempt_id: UUID) -> staff.StaffReport:
     )
     if not row or not row["evaluation"]:
         raise ApiProblem(404, "not_found")
+    return row
+
+
+def report(db: Connection, attempt_id: UUID) -> staff.StaffReport:
+    row = report_state(db, attempt_id)
     evaluation = Evaluation.model_validate(row["evaluation"])
     public = {item["name"] for item in row["report"].get("criteria", [])}
     allowed: set[str] = set(row["allowed"] or ())

@@ -267,6 +267,34 @@ ENDPOINTS = (
     ),
     Endpoint("get", "staff/attempts/{id}/report", "getStaffReport", None, staff.StaffReport),
     Endpoint(
+        "get",
+        "staff/attempts/{id}/measurements",
+        "getAttemptMeasurements",
+        None,
+        staff.MeasurementIndex,
+    ),
+    Endpoint(
+        "get",
+        "staff/attempts/{id}/measurements/{fragment}",
+        "getMeasurementFragment",
+        None,
+        staff.MeasurementPage,
+    ),
+    Endpoint(
+        "get",
+        "staff/test-runs/{id}/measurements",
+        "getTestMeasurements",
+        None,
+        staff.MeasurementIndex,
+    ),
+    Endpoint(
+        "get",
+        "staff/test-runs/{id}/measurements/{fragment}",
+        "getTestMeasurementFragment",
+        None,
+        staff.MeasurementPage,
+    ),
+    Endpoint(
         "get", "staff/recalculations/{id}", "getRecalculation", None, staff.RecalculationPreview
     ),
     Endpoint(
@@ -464,6 +492,16 @@ def operation(endpoint: Endpoint) -> Json:
                     props[name]
                     if name == "limit"
                     else {"type": "string", "pattern": "^[A-Za-z0-9_-]+$", "maxLength": 1024}
+                )
+                op["parameters"].append(
+                    {"name": name, "in": "query", "required": False, "schema": schema}
+                )
+        if endpoint.response is staff.MeasurementPage:
+            for name in ("from_ns", "to_ns", "cursor"):
+                schema = (
+                    {"type": "string", "pattern": "^[A-Za-z0-9_-]+$", "maxLength": 1024}
+                    if name == "cursor"
+                    else {"type": "integer", "minimum": 0, "maximum": 2**53 - 1}
                 )
                 op["parameters"].append(
                     {"name": name, "in": "query", "required": False, "schema": schema}
