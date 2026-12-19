@@ -1,0 +1,15 @@
+# Explicit opt-in only. Check retention previews and backups before use.
+x-retention: &retention
+  CRAT_RETENTION_ENABLED: "1"
+  CRAT_STUDENT_RETENTION_YEARS: ${CRAT_STUDENT_RETENTION_YEARS:-1}
+  CRAT_TEST_RETENTION_DAYS: ${CRAT_TEST_RETENTION_DAYS:-90}
+  CRAT_DIAGNOSTIC_RETENTION_DAYS: ${CRAT_DIAGNOSTIC_RETENTION_DAYS:-30}
+
+services:
+  api:
+    environment: *retention
+  scheduler:
+    environment: *retention
+  worker:
+    environment: *retention
+    volumes: [crat-artifacts:/var/lib/crat/artifacts:rw]
