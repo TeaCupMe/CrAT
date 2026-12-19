@@ -56,6 +56,13 @@ def main(argv: list[str] | None = None) -> int:
     pi.add_argument(
         "--verify-jlink", action="store_true", help="Сверить дескриптор USB через sysfs"
     )
+    h1 = commands.add_parser(
+        "check-pa1-h1", help="Сверить локальное решение H1 без подключения к DUT"
+    )
+    h1.add_argument("scenario", type=Path)
+    h1.add_argument("--profile", type=Path, required=True)
+    h1.add_argument("--map", dest="mapping", type=Path, required=True)
+    h1.add_argument("--kit-id", type=UUID, required=True)
     register_monitor = commands.add_parser(
         "register-monitor-pi", help="Отдельная регистрация пассивного монитора Raspberry Pi"
     )
@@ -85,6 +92,12 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--state", required=True, type=Path)
         command.add_argument("--ca-file")
     args = parser.parse_args(argv)
+    if args.command == "check-pa1-h1":
+        from .pa1_h1 import Readiness
+
+        status = Readiness(args.scenario, args.profile, args.mapping, args.kit_id).check()
+        print(json.dumps(status, indent=2))
+        return 0 if status["h2_read_ready"] else 1
     if args.command == "diagnose-pi":
         from .pi_diagnostics import diagnose as diagnose_pi
 
