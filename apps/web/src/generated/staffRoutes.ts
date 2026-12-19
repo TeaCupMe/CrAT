@@ -20,6 +20,14 @@ export const staffRoutes = {
     "method": "GET",
     "path": "/api/v1/staff/attempts/{id}/firmware"
   },
+  "getGradeConflict": {
+    "method": "GET",
+    "path": "/api/v1/staff/attempts/{id}/grade-conflict"
+  },
+  "resolveGradeConflict": {
+    "method": "POST",
+    "path": "/api/v1/staff/attempts/{id}/grade-resolutions"
+  },
   "setManualGrade": {
     "method": "POST",
     "path": "/api/v1/staff/attempts/{id}/manual-grades"
