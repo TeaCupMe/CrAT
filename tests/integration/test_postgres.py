@@ -80,7 +80,9 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
     with engine.begin() as connection:
         upgrade(connection)
         context = MigrationContext.configure(connection)
-        assert context.get_current_heads() == ("0020_queue_allocation",)
+        assert context.get_current_heads() == ("0021_test_runs",)
+        command.downgrade(migration_config(connection), "0020_queue_allocation")
+        assert connection.scalar(text("SELECT to_regclass('test_requests')")) is None
         command.downgrade(migration_config(connection), "0019_runner_protocol")
         assert connection.scalar(text("SELECT to_regclass('runner_waiters')")) is None
         command.downgrade(migration_config(connection), "0018_grade_decisions")
@@ -128,7 +130,7 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
         )
         lookup = text("SELECT name FROM laboratories WHERE id=:id")
         upgrade(connection)
-        assert context.get_current_heads() == ("0020_queue_allocation",)
+        assert context.get_current_heads() == ("0021_test_runs",)
         assert connection.scalar(text("SELECT count(*) FROM attempts")) == 0
         assert connection.scalar(lookup, {"id": lab}) == "Lab S1"
         command.downgrade(migration_config(connection), "0004_access")
@@ -3600,6 +3602,295 @@ def test_staff_bench_control(
         assert current().state == "BUSY"
         assert user.post(benches, json=config, headers=key).status_code == 403
         assert user.get(prefix + "/operations/" + resume.json()["id"]).status_code == 403
+
+
+def test_virtual_test_run(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+    from httpx2 import Response
+
+    from crat_contracts import api
+    from crat_contracts.staff import Login
+    from crat_runner.demo import samples
+    from crat_scenario.hardware import validate_profile
+    from crat_server import runner_http, runner_store, sessions, staff_access
+    from crat_server.main import app
+    from crat_server.runner_results import accepted_bundle
+
+    for module in (runner_http, sessions, staff_access):
+        monkeypatch.setattr(module, "staff_engine", lambda: engine)
+    monkeypatch.setenv("CRAT_ARTIFACT_ROOT", str(tmp_path))
+    monkeypatch.setenv("CRAT_MAX_PRIORITY_STREAK", "1")
+    lab, bench, instance = sessions.DEFAULT_LAB, uuid4(), uuid4()
+    _, deliveries = _deliveries(engine, instance, lab=lab)
+    meta, _ = deliveries[0]
+    profile_path = EXAMPLES / "profiles/bluepill_basic.yaml"
+    hardware = read_document(profile_path, HardwareProfile)
+    image = samples(validate_profile(hardware))[Firmware.REFERENCE]
+    login = Login(schema_version="1.0", username="tester", password="testing")
+    with engine.begin() as db:
+        actor = sessions.create_user(db, login, "Tester", bootstrap=True)
+        content = Content(db)
+        draft = content.create("scenario", LAB)
+        version = content.publish(draft.item_id, expected_revision=1)
+        rubric = content.publish(
+            content.create(
+                "rubric", (EXAMPLES / "rubrics/uart_gpio_points.yaml").read_text("utf8")
+            ).item_id,
+            expected_revision=1,
+        )
+        phases = content.create("scenario", LAB + "\nsetup: [{uart.flush: {interface: USART1}}]\n")
+        other_dut = content.create(
+            "scenario", (EXAMPLES / "scenarios/uart_gpio_control_f411.yaml").read_text("utf8")
+        )
+        for item in (draft.item_id, rubric.item_id, phases.item_id, other_dut.item_id):
+            db.execute(
+                text("""
+                INSERT INTO staff_content(item_id,lab_id,author_id,name,visibility)
+                VALUES(:id,:lab,:actor,'Test','PRIVATE')
+            """),
+                {"id": item, "lab": lab, "actor": actor},
+            )
+        profile = content.publish(
+            content.create("hardware_profile", profile_path.read_text("utf8")).item_id,
+            expected_revision=1,
+        )
+        credentials = runner_store.register(
+            db,
+            api.Registration(
+                schema_version="1.0",
+                runner_version="0.1.0",
+                supported_schemas=("1.0",),
+                supported_protocols=("1.0",),
+                token=runner_store.issue_invitation(db, bench, lab, profile.id),
+            ),
+        )
+    auth = {"Authorization": "Bearer " + credentials.token, "X-Runner-Protocol": "1.0"}
+    example = json.loads((EXAMPLES / "contracts/runner.json").read_bytes())
+    heartbeat = example["heartbeat"] | {"profile": profile.reference().model_dump(mode="json")}
+    checksum = hashlib.sha256(image).hexdigest()
+    firmware = {"object_id": str(uuid4()), "size_bytes": len(image), "sha256": checksum}
+    base = "/api/v1/staff"
+    endpoint = base + f"/laboratories/{lab}/test-runs"
+    k2 = "/api/v1/runner"
+    with (
+        TestClient(app, base_url="https://testserver") as user,
+        TestClient(app, base_url="https://testserver") as runner,
+    ):
+        csrf = user.get(base + "/session").json()["csrf_token"]
+
+        def headers() -> dict[str, str]:
+            return {"X-CSRF-Token": csrf, "Idempotency-Key": str(uuid4())}
+
+        csrf = user.post(base + "/session", json=login.model_dump(), headers=headers()).json()[
+            "csrf_token"
+        ]
+
+        def launch(
+            body: dict[str, object], key: dict[str, str] | None = None, data: bytes = image
+        ) -> Response:
+            return user.post(
+                endpoint,
+                headers=key or headers(),
+                files={
+                    "metadata": ("test.json", json.dumps(body), "application/json"),
+                    "firmware": ("test.bin", data, "application/octet-stream"),
+                },
+            )
+
+        def ready() -> None:
+            assert runner.post(k2 + "/heartbeats", headers=auth, json=heartbeat).status_code == 200
+
+        def claim() -> Response:
+            return runner.post(
+                k2 + "/claims", headers=auth, json=example["claim"] | {"request_id": str(uuid4())}
+            )
+
+        body: dict[str, object] = {
+            "schema_version": "1.0",
+            "draft_item_id": str(draft.item_id),
+            "draft_revision": 1,
+            "bench_id": str(bench),
+            "firmware": firmware,
+            "rubric_version_id": str(rubric.id),
+        }
+        assert launch(body, headers() | {"X-CSRF-Token": "no"}).status_code == 403
+        assert launch(body | {"draft_revision": 2}).status_code == 409
+        assert launch(body | {"bench_id": str(uuid4())}).status_code == 404
+        assert launch(body | {"rubric_version_id": str(version.id)}).status_code == 404
+        assert launch(body | {"draft_item_id": str(phases.item_id)}).status_code == 409
+        assert launch(body | {"draft_item_id": str(other_dut.item_id)}).status_code == 422
+        assert launch(body, data=image + b"!").status_code == 422
+        assert launch(body, data=bytes(65537)).status_code == 413
+        with engine.begin() as db:
+            # An old registration can point to a new publication with stale YAML version.
+            content = Content(db)
+            content.save(profile.item_id, profile.source_yaml + "\n# v2", expected_revision=1)
+            stale = content.publish(profile.item_id, expected_revision=2)
+            db.execute(text("UPDATE runner_benches SET profile_id=:id"), {"id": stale.id})
+        assert launch(body).json()["code"] == "profile_mismatch"
+        with engine.begin() as db:
+            db.execute(text("UPDATE runner_benches SET profile_id=:id"), {"id": profile.id})
+        unknown = image[:-1] + bytes([image[-1] ^ 1])
+        assert (
+            launch(
+                body | {"firmware": firmware | {"sha256": hashlib.sha256(unknown).hexdigest()}},
+                data=unknown,
+            ).status_code
+            == 422
+        )
+
+        key = headers()
+        response = launch(body, key)
+        assert response.status_code == 202, response.text
+        test_id = response.json()["id"]
+        operation = base + "/operations/" + test_id
+        path = base + "/test-runs/" + test_id
+        assert user.get(operation).json()["status"] == "PENDING"
+        assert user.get(path).status_code == 404
+        with TestClient(app, base_url="https://testserver") as peer:
+            other_login = login.model_copy(update={"username": "other"})
+            with engine.begin() as db:
+                sessions.create_user(db, other_login, "Other", bootstrap=True)
+            peer_headers = headers() | {
+                "X-CSRF-Token": peer.get(base + "/session").json()["csrf_token"]
+            }
+            peer_token = peer.post(
+                base + "/session", json=other_login.model_dump(), headers=peer_headers
+            ).json()["csrf_token"]
+            assert peer.get(operation).status_code == 404
+            assert (
+                peer.post(
+                    endpoint,
+                    headers=headers() | {"X-CSRF-Token": peer_token},
+                    files={
+                        "metadata": ("test.json", json.dumps(body), "application/json"),
+                        "firmware": ("test.bin", image, "application/octet-stream"),
+                    },
+                ).status_code
+                == 404
+            )
+        with engine.begin() as db:
+            Content(db).save(draft.item_id, "invalid", expected_revision=1)
+        assert launch(body, key).json() == response.json()
+        assert launch(body, key, data=image + b"!").status_code == 422
+        assert launch(body | {"draft_revision": 2}, key).status_code == 409
+        assert launch(body | {"draft_revision": 2}).status_code == 422
+        published: dict[str, object] = {
+            "schema_version": "1.0",
+            "scenario_version_id": str(version.id),
+            "profile_version_id": str(profile.id),
+            "firmware": firmware,
+        }
+        second = launch(published).json()["id"]
+        student = Attempts(engine, LocalFiles(tmp_path)).submit(
+            instance,
+            meta.model_copy(
+                update={
+                    "firmware": meta.firmware.model_copy(
+                        update={"size_bytes": len(image), "sha256": checksum}
+                    )
+                }
+            ),
+            image,
+        )
+        ready()
+        limited = example["claim"] | {
+            "request_id": str(uuid4()),
+            "available_instruments": ["probe"],
+        }
+        assert runner.post(k2 + "/claims", headers=auth, json=limited).status_code == 204
+        assignment = Assignment.model_validate(claim().json())
+        assert str(assignment.run.id) == test_id
+        assert (
+            assignment.run.origin.type == "TEST"
+            and assignment.run.origin.request_id == assignment.run.id
+        )
+        assert assignment.firmware.object_id != UUID(str(firmware["object_id"]))
+        assert user.get(operation).json()["status"] == "RUNNING"
+        assert user.get(path).json() == assignment.run.model_dump(mode="json")
+        run = k2 + "/runs/" + test_id
+        lease = {"schema_version": "1.0", "lease_id": str(assignment.lease.lease_id)}
+        authorized = auth | {"X-Lease-ID": lease["lease_id"]}
+        assert runner.get(run + "/files/scenario", headers=auth).status_code == 409
+        assert runner.get(run + "/files/scenario", headers=authorized).content == LAB.encode()
+        assert runner.get(run + "/files/firmware", headers=authorized).content == image
+        for index, status in enumerate(("PREPARING", "EXECUTING", "UPLOADING"), 1):
+            progress = lease | {"sequence": index, "status": status}
+            assert runner.put(run + "/progress", headers=auth, json=progress).status_code == 204
+            if index == 1:
+                assert runner.post(run + "/flashing", headers=auth, json=lease).status_code == 200
+
+        scenario = parse_scenario(LAB)
+        virtual = VirtualBench(
+            hardware, scenario.requirements, Simulation(firmware=Firmware.REFERENCE)
+        )
+        bundle = pack_report(execute(scenario, virtual, image, sha256=checksum), assignment)
+
+        def upload(suffix: str, data: bytes, mime: str) -> Response:
+            return runner.put(
+                run + suffix,
+                content=data,
+                headers=authorized
+                | {"X-Content-SHA256": hashlib.sha256(data).hexdigest(), "Content-Type": mime},
+            )
+
+        assert upload("/manifest", bundle.manifest, "application/json").status_code == 200
+        for obj, data in bundle.objects.items():
+            if data:
+                assert (
+                    upload(f"/objects/{obj}/parts/0", data, "application/octet-stream").status_code
+                    == 204
+                )
+        completion = lease | {"manifest_sha256": hashlib.sha256(bundle.manifest).hexdigest()}
+        result = runner.post(run + "/complete", headers=auth, json=completion)
+        assert result.status_code == 200, result.text
+        assert runner.post(run + "/complete", headers=auth, json=completion).json() == result.json()
+        assert user.get(operation).json()["status"] == "SUCCEEDED"
+        assert user.get(path).json()["status"] == "COMPLETED"
+        with engine.begin() as db:
+            assert (
+                accepted_bundle(db, LocalFiles(tmp_path), api.Receipt.model_validate(result.json()))
+                == bundle
+            )
+            assert (
+                db.scalar(text("SELECT count(*) FROM staff_audit WHERE action='launchTest'")) == 2
+            )
+            assert db.scalar(text("SELECT count(*) FROM attempts")) == 1
+            assert load_attempt(db, student.id).status == "QUEUED"
+            assert db.scalar(text("SELECT sum(flash_count) FROM attempts")) == 0
+            assert db.scalar(text("SELECT count(*) FROM background_jobs")) == 0
+            assert db.scalar(text("SELECT count(*) FROM lms_results")) == 0
+        ready()
+        # One competing TEST used the quota. The student wins the next claim.
+        next_run = Assignment.model_validate(claim().json()).run
+        assert next_run.origin.type == "STUDENT" and next_run.origin.attempt_id == student.id
+        with engine.begin() as db:
+            db.execute(text("UPDATE runner_runs SET expires_at=clock_timestamp()"))
+            assert runner_store.expire_runs(db) == 1
+        ready()
+        assert claim().json()["run"]["id"] == second
+        with engine.begin() as db:
+            db.execute(text("UPDATE runner_runs SET expires_at=clock_timestamp()"))
+            assert runner_store.expire_runs(db) == 1
+        assert user.get(base + "/operations/" + second).json()["status"] == "FAILED"
+        assert user.get(base + "/test-runs/" + second).json()["status"] == "EXPIRED"
+        pending = launch(published).json()["id"]
+        with engine.begin() as db:
+            db.execute(
+                text("UPDATE lab_members SET roles='{}' WHERE staff_id=:actor"), {"actor": actor}
+            )
+            db.execute(text("UPDATE attempts SET available_at='infinity'"))
+        assert user.get(path).status_code == 404
+        assert user.get(operation).status_code == 404
+        assert launch(body, key).status_code == 404
+        ready()
+        assert claim().status_code == 204
+        with engine.begin() as db:
+            runner_store.expire_runs(db)
+            assert (
+                db.scalar(text("SELECT status FROM test_requests WHERE id=:id"), {"id": pending})
+                == "FAILED"
+            )
 
 
 def test_concurrent_queue(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

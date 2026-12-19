@@ -22,6 +22,7 @@ from .content import Content
 from .rest import ApiProblem
 from .runner_store import Runner, now
 from .sessions import staff_engine
+from .trial_queue import scenario_source
 
 router = APIRouter(prefix=API_PREFIX + "/runner", responses={422: {"model": ErrorResponse}})
 PRIVATE = {"Cache-Control": "no-store"}
@@ -85,7 +86,7 @@ def _lease_header(request: Request) -> UUID:
     raise ApiProblem(409, "lease_mismatch")
 
 
-def _file(db: Connection, file: VersionRef | Artifact) -> Response:
+def _file(db: Connection, file: VersionRef | Artifact, *, scenario: str | None = None) -> Response:
     if isinstance(file, Artifact):
         try:
             with Artifacts(db, configured_files()).verified(
@@ -97,7 +98,9 @@ def _file(db: Connection, file: VersionRef | Artifact) -> Response:
         except (IntegrityError, KeyError, OSError):
             raise ApiProblem(503, "unavailable") from None
     else:
-        data = Content(db).version(file.id).source_yaml.encode("utf8")
+        data = (
+            scenario if scenario is not None else Content(db).version(file.id).source_yaml
+        ).encode()
     if sha256(data).hexdigest() != file.sha256:
         raise ApiProblem(503, "unavailable")
     return Response(
@@ -146,7 +149,9 @@ def read(request: Request, response: Response, id: UUID) -> api.RunSnapshot:
 def download(request: Request, response: Response, id: UUID, kind: str) -> Response:
     with _command(request, response) as runner:
         run = runner.load(id)
-        return _file(runner.db, run.download(now(runner.db), _lease_header(request), kind))
+        file = run.download(now(runner.db), _lease_header(request), kind)
+        source = scenario_source(runner.db, run.assignment) if kind == "scenario" else None
+        return _file(runner.db, file, scenario=source)
 
 
 @router.put("/runs/{id}/progress", operation_id="reportProgress", status_code=204)

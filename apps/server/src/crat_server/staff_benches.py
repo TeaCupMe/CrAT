@@ -12,7 +12,7 @@ from crat_contracts import api, staff
 from crat_contracts.attempts import VersionRef
 from crat_contracts.rest import API_PREFIX, ErrorResponse, PageQuery
 
-from . import recalculations
+from . import recalculations, staff_trials
 from . import runner_store as runners
 from . import staff_access as access
 from .authorization import Principal
@@ -282,7 +282,7 @@ def operation(request: Request, id: UUID) -> api.Operation:
         row = recalculations.lookup(db, actor, id)
         if row:
             return recalculations.progress(id, Jobs(db).get(row["job_id"]), len(row["attempt_ids"]))
-        return _operation(db, actor, id)
+        return staff_trials.operation(db, actor, id) or _operation(db, actor, id)
 
 
 @router.post("/benches/{id}/commands", operation_id="commandBench", status_code=202)
