@@ -6,8 +6,11 @@ import json
 import os
 import subprocess
 import time
+from decimal import Decimal
+from http.client import HTTPConnection
+from http.cookies import SimpleCookie
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 HERE = Path(__file__).resolve().parent
 SETUP = """
@@ -22,12 +25,14 @@ from crat_server.home_exchange import publish_demo
 from crat_server.sessions import create_user
 from crat_scenario.hardware import get_platform
 with database().begin() as db:
-    staff = create_user(db, Login(schema_version="1.0", username=secrets.token_hex(12),
-                        password=secrets.token_urlsafe(32)), "Integration trial")
+    login = Login(schema_version="1.0", username=secrets.token_hex(12),
+                  password=secrets.token_urlsafe(32))
+    staff = create_user(db, login, "Integration trial")
     version = publish_demo(db, staff, Path("examples"), network=network)
     code = issue_code(db, UUID(os.environ["CRAT_MOODLE_INSTANCE"]), staff)
     images = samples(get_platform("stm32f411ceu6"))
-print(json.dumps(dict(code=code,version=str(version),images=[v.hex() for v in images.values()])))
+print(json.dumps(dict(login=login.model_dump(), code=code, version=str(version),
+                      images=[v.hex() for v in images.values()])))
 """
 
 
@@ -95,10 +100,73 @@ print(token)
     compose("up", "-d", "--no-build", "--no-deps", "virtual-runner")
 
 
+def resolve_grade(login: dict, course: dict, attempt: str) -> None:
+    """Exercise the direct loopback nginx upstream of this test project only."""
+    session = SimpleCookie()
+    headers = {"Host": "crat.crtech.space", "X-Forwarded-Proto": "https"}
+
+    def request(path: str, body: dict | None = None, status: int = 200) -> dict:
+        conn = HTTPConnection("127.0.0.1", 9898, timeout=15)
+        try:
+            meta = headers.copy()
+            if session:
+                meta["Cookie"] = session.output(header="", sep=";").strip()
+            if body is not None:
+                meta["Content-Type"] = "application/json"
+            conn.request(
+                "GET" if body is None else "POST",
+                "/api/v1/staff/" + path,
+                None if body is None else json.dumps(body),
+                headers=meta,
+            )
+            reply = conn.getresponse()
+            if reply.status != status:
+                raise RuntimeError(f"{path}: expected {status}, got {reply.status}")
+            if cookie := reply.getheader("Set-Cookie"):
+                session.load(cookie)
+            return json.loads(reply.read())
+        finally:
+            conn.close()
+
+    headers["X-CSRF-Token"] = request("session")["csrf_token"]
+    headers["Idempotency-Key"] = str(uuid4())
+    headers["X-CSRF-Token"] = request("session", login)["csrf_token"]
+    path = "attempts/" + attempt
+    if moodle("refresh", **course) != {"authorized": True}:
+        raise RuntimeError("Teacher could not refresh course access")
+    if request(path + "/report")["delivery"] != "blocked":
+        raise RuntimeError("Missing conflict in staff journal")
+    command = {
+        "schema_version": "1.0",
+        "expected_revision": 1,
+        "value": "72",
+        "scale": {"maximum": "100"},
+        "reason": "Teacher confirmed the observed Moodle grade",
+    }
+    headers["Idempotency-Key"] = str(uuid4())
+    request(path + "/manual-grades", command, status=403)
+    if moodle("approve", **course) != {"approved": attempt}:
+        raise RuntimeError("Approval for the wrong attempt")
+    result = request(path + "/manual-grades", command)
+    if result["revision"] != 2 or Decimal(result["value"]) != 72:
+        raise RuntimeError("Unexpected revision")
+    if request(path + "/manual-grades", command) != result:
+        raise RuntimeError("Replay created another grade")
+    if moodle("resolved", **course) != {"ack": 2}:
+        raise RuntimeError("Missing Moodle acknowledgement")
+    if request(path + "/report")["delivery"] != "confirmed":
+        raise RuntimeError("Missing confirmation in CrAT")
+    print("OK K4 approval, K5 decision, replay, grade 72 revision 2 confirmed")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--network", action="store_true", help="Require K2/K3 and S6")
-    network = parser.parse_args().network
+    parser.add_argument(
+        "--resolve", action="store_true", help="Confirm a manual grade through K4 and K5"
+    )
+    options = parser.parse_args()
+    network = options.network
     project = os.environ.get("COMPOSE_PROJECT_NAME", "")
     if not project.startswith("crat-") or not project.endswith("-local"):
         raise SystemExit("Use a disposable crat-*-local project")
@@ -114,6 +182,7 @@ def main() -> None:
     )
     if network and "virtual-runner" not in active:
         register_runner()
+    login = settings.pop("login")
     images = settings.pop("images")
     course = moodle("configure", **settings)
     print("K4 teacher linked, catalog read, assignment configured", flush=True)
@@ -171,6 +240,8 @@ with database().connect() as db:
     if moodle("conflict", **course) != {"manual": 72}:
         raise RuntimeError("Manual grade not preserved")
     print("OK 100/85, gradebook 85, reports, replay, conflict protected at 72")
+    if options.resolve:
+        resolve_grade(login, course, ids[1])
 
 
 if __name__ == "__main__":

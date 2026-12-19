@@ -88,6 +88,30 @@ if ($input['phase'] === 'submit') {
 
 $rows = array_values($DB->get_records($table, $filter, 'attemptnumber'));
 check_exchange(count($rows) === 2, 'Expected two separate attempts');
+if ($input['phase'] === 'refresh') {
+    manager::set_user($teacher);
+    binding::catalog($cm);
+    result(['authorized' => true]);
+}
+if ($input['phase'] === 'approve') {
+    manager::set_user($teacher);
+    $id = (int)$rows[1]->submissionid;
+    $item = binding::conflicts($cm)[$id] ?? null;
+    check_exchange($item && $item['observed'] === '72', 'Missing manual conflict');
+    binding::approve($cm, $id, $item['id'], '72');
+    result(['approved' => $item['attempt']]);
+}
+if ($input['phase'] === 'resolved') {
+    synchronizer::sync((int)$rows[1]->submissionid);
+    synchronizer::sync((int)$rows[1]->submissionid);
+    $state = json_decode($DB->get_field($table, 'syncstate', ['id' => $rows[1]->id]), true);
+    check_exchange(!isset($state['block']) && !isset($state['pending']), 'Conflict still blocked');
+    check_exchange((float)$assign->get_user_grade($uid, false, 0)->grade === 100.0, 'First attempt changed');
+    check_exchange((float)$assign->get_user_grade($uid, false, 1)->grade === 72.0, 'Incorrect resolution');
+    $grades = grade_get_grades($course->id, 'mod', 'assign', $cm->instance, $uid);
+    check_exchange((float)$grades->items[0]->grades[$uid]->grade === 72.0, 'Incorrect resolved gradebook');
+    result(['ack' => $state['ack'] ?? null]);
+}
 if ($input['phase'] === 'conflict') {
     manager::set_user($teacher);
     $assign->save_grade($uid, (object)['attemptnumber' => 1, 'grade' => '72',
