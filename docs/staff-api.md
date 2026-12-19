@@ -70,6 +70,7 @@ uv run --no-sync python -m crat_server.sessions create teacher "Преподав
 | `POST /laboratories/{lab}/benches` | `createBench` | `BenchConfig` | 200 `Bench` |
 | `PUT /benches/{id}` | `updateBench` | `UpdateBench` | 200 `Bench` |
 | `POST /benches/{id}/registration-tokens` | `issueRegistrationToken` | `Revision` | 200 `RegistrationToken` |
+| `GET /benches/{id}/health` | `getBenchHealth` | — | 200 `BenchHealth` |
 | `POST /benches/{id}/commands` | `commandBench` | `BenchCommand` | 202 `Operation` |
 | `POST /laboratories/{lab}/test-runs` | `launchTest` | `TestLaunch` + файл | 202 `Operation` |
 | `GET /test-runs/{id}` | `getTestRun` | — | 200 `Run` |
@@ -87,6 +88,7 @@ uv run --no-sync python -m crat_server.sessions create teacher "Преподав
 | `POST /integrations/{id}/teacher-codes` | `issueTeacherCode` | — | 200 `LinkCode` |
 | `GET /attempts/{id}/firmware` | `downloadFirmware` | — | 200 `binary` |
 | `GET /attempts/{id}` | `getStaffAttempt` | — | 200 `StaffAttempt` |
+| `GET /attempts/{id}/run-budget` | `getRunBudget` | — | 200 `RunBudget` |
 | `POST /attempts/{id}/extra-runs` | `requestExtraRun` | `Reason` | 202 `Operation` |
 | `GET /attempts/{id}/grade-conflict` | `getGradeConflict` | — | 200 `GradeConflictView` |
 | `POST /attempts/{id}/grade-resolutions` | `resolveGradeConflict` | `GradeResolution` | 200 `GradeRevision` |
@@ -137,6 +139,14 @@ uv run --no-sync python -m crat_server.sessions create teacher "Преподав
 4. После сохранения перечитайте GET. Поле `effective_from` содержит начало следующей секунды по часам сервера в UTC, для исходной настройки возвращается `null`. Если несколько записей сделано за секунду, с её окончания применяется последняя. Смена привязки создаёт отдельную политику с ревизией 1.
 
 Сервер сохраняет автора изменения в истории и регистрирует действие в аудите. Для [отчёта Moodle](moodle-api.md#чтение-и-видимость) используется настройка на момент сдачи, включая работу из офлайн-очереди.
+
+## Здоровье приборов и дополнительный запуск
+
+Инженер или администратор лаборатории получает через `getBenchHealth` счётчики стенда и приборов опубликованного профиля. Поле `last_failure` сохраняет код и время последнего учтённого сбоя в UTC даже после восстановления. При карантине прибора совместимость с профилем сохраняется, доступность зависит от каналов конкретной работы. Перед возвратом запустите `self_test`, `recover` или `resume` после обслуживания. Обычный сигнал готовности не снимает карантин. См. [примеры отказов и восстановления](queue-cases.md#карантин-прибора).
+
+Для попытки со статусом `TECHNICAL_ERROR` или `INCONCLUSIVE` запросите `getRunBudget`. Если `can_request_extra` равно `false`, поле `reason_code` объясняет отказ. Возможные значения — `invalid_status`, `already_granted` и `not_virtual`. До допуска физического оборудования доступны только контрольные образы для виртуальных сетевых стендов вне лаборатории локального симулятора. При чтении лимита, выдаче разрешения и просмотре операции сервер проверяет полномочия преподавателя по конкретному заданию Moodle.
+
+Вызовите `requestExtraRun` с непустой причиной до 1024 символов без NUL, CSRF и ключом идемпотентности. Операция `SUCCEEDED` в ответе 202 подтверждает выдачу разрешения и постановку той же попытки в очередь. Результат испытания отслеживайте по самой попытке. Действие записывается в аудит. Потерянный ответ можно восстановить с тем же ключом. Повторная выдача с новым ключом даёт 409. Одна попытка получает одно разрешение за всё время.
 
 ## Управление виртуальными стендами
 

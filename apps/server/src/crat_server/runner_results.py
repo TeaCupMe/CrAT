@@ -16,6 +16,7 @@ from .analysis.bundle import restore_report
 from .artifacts import Artifacts, ArtifactWriter, BlobStore
 from .attempts import load_attempt
 from .content import Content
+from .instrument_health import successful_run
 from .jobs import Jobs, primary_request
 from .rest import ApiProblem
 from .runner_protocol import RunProtocol, Upload
@@ -174,7 +175,7 @@ def complete(
     scenario = scenario_source(db, run.assignment)
     profile = content.version(run.assignment.profile.id).source_yaml.encode()
     try:
-        restore_report(
+        restored = restore_report(
             run.accepted_bundle(),
             run.assignment,
             receipt,
@@ -197,6 +198,12 @@ def complete(
     ).one_or_none()
     if not accepted:
         raise ApiProblem(409, "lease_expired")
+    if restored["status"] == "completed":
+        successful_run(
+            db,
+            run.assignment.run.bench_id,
+            {binding["instrument"] for binding in restored["bindings"]},
+        )
     if accepted.test_id:
         db.execute(
             text("UPDATE test_requests SET status='SUCCEEDED' WHERE id=:id"),

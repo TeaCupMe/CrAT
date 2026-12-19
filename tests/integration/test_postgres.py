@@ -1188,6 +1188,10 @@ def _deliveries(
     return rubric.reference(), deliveries
 
 
+# Shared fixtures for PostgreSQL tests that exercise the live K2/K4/K5 routes.
+sample_deliveries = _deliveries
+
+
 def test_staff_moodle_publication(
     engine: Engine, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

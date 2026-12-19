@@ -10,14 +10,17 @@ from sqlalchemy import Connection, RowMapping, text
 
 from crat_contracts import api, staff
 from crat_contracts.attempts import VersionRef
+from crat_contracts.hardware import HardwareProfile
 from crat_contracts.rest import API_PREFIX, ErrorResponse, PageQuery
 
-from . import recalculations, staff_trials
+from . import recalculations, run_budget, staff_journal, staff_trials
 from . import runner_store as runners
 from . import staff_access as access
 from .authorization import Principal
+from .content import Content
 from .home_exchange import DEMO_LAB
 from .idempotency import command_key, execute_once
+from .instrument_health import Health
 from .jobs import Jobs
 from .pagination import Pagination, Position
 from .rest import ApiProblem
@@ -31,7 +34,7 @@ router = APIRouter(
 
 # Never include the credential digests or lease IDs in the staff projection.
 BENCHES = f"""
-    SELECT b.bench_id,b.lab_id,b.name,b.revision,b.created_at,b.profile_id,b.maintenance,
+    SELECT b.bench_id,b.lab_id,b.name,b.revision,b.created_at,b.profile_id,b.maintenance,b.faults,
         b.heartbeat,b.heartbeat_at,b.registered_at,b.token_digest IS NOT NULL AS registered,
         b.invite_expires>statement_timestamp() AS invited,p.version_number,p.sha256,
         EXISTS(SELECT 1 FROM runner_runs WHERE bench_id=b.bench_id AND {runners.ACTIVE}) AS busy,
@@ -53,6 +56,9 @@ def session(request: Request) -> Generator[tuple[Connection, Principal], None, N
 def _bench(row: RowMapping) -> staff.Bench:
     profile = VersionRef(id=row["profile_id"], version=row["version_number"], sha256=row["sha256"])
     heartbeat = api.Heartbeat.model_validate(row["heartbeat"]) if row["heartbeat"] else None
+    health = Health.model_validate(row["faults"])
+    if heartbeat:
+        heartbeat = health.effective(heartbeat)
     recent = row["heartbeat_at"] or row["registered_at"]
     problem = None
     if not row["registered"]:
@@ -67,6 +73,9 @@ def _bench(row: RowMapping) -> staff.Bench:
         state = "BUSY"
     elif row["pending"]:
         state = "RECOVERING" if row["pending"] == "recover" else "SELF_TEST"
+    elif health.bench.quarantined:
+        state = "FAULTED"
+        problem = "Стенд заблокирован до диагностики инженером"
     elif heartbeat is None or heartbeat.profile != profile:
         state = "INITIALIZING"
     elif heartbeat.state == "BUSY":
@@ -74,6 +83,8 @@ def _bench(row: RowMapping) -> staff.Bench:
         state = "RECOVERING"
     else:
         state = heartbeat.state
+    if state == "READY" and any(i.quarantined for i in health.instruments.values()):
+        problem = "Часть приборов заблокирована до диагностики инженером"
     return staff.Bench.model_validate(
         {
             "schema_version": "1.0",
@@ -185,6 +196,17 @@ def create(request: Request, lab: UUID, body: staff.BenchConfig) -> staff.Bench:
         )
 
 
+@router.get("/benches/{id}/health", operation_id="getBenchHealth")
+def bench_health(request: Request, id: UUID) -> staff.BenchHealth:
+    with session(request) as (db, actor):
+        row = _row(db, id)
+        access.require(db, actor, row["lab_id"], "manage_benches")
+        hardware = HardwareProfile.model_validate(
+            Content(db).version(row["profile_id"]).document_jsonb
+        )
+        return Health.model_validate(row["faults"]).view(id, hardware)
+
+
 @router.put("/benches/{id}", operation_id="updateBench")
 def update(request: Request, id: UUID, body: staff.UpdateBench) -> staff.Bench:
     with session(request) as (db, actor):
@@ -276,12 +298,51 @@ def _operation(db: Connection, actor: Principal, id: UUID) -> api.Operation:
     )
 
 
+def _authorize_extra(db: Connection, actor: Principal, attempt: UUID) -> UUID:
+    lab = staff_journal.scope(db, actor, attempt)
+    access.require(db, actor, lab, "grade")
+    return lab
+
+
+@router.get("/attempts/{id}/run-budget", operation_id="getRunBudget")
+def budget(request: Request, id: UUID) -> staff.RunBudget:
+    with session(request) as (db, actor):
+        lab = _authorize_extra(db, actor, id)
+        return run_budget.load(db, id).view(db, lab)
+
+
+@router.post("/attempts/{id}/extra-runs", operation_id="requestExtraRun", status_code=202)
+def extra(request: Request, id: UUID, body: api.Reason) -> api.Operation:
+    with session(request) as (db, actor):
+        lab = _authorize_extra(db, actor, id)
+        if "\x00" in body.reason or len(body.reason) > 1024 or not body.reason.strip():
+            raise ApiProblem(422, "validation_error")
+
+        def apply() -> api.Operation:
+            operation_id = run_budget.load(db, id, lock=True).grant(db, actor.id, lab)
+            access.audit(db, actor, lab, "requestExtraRun", id, body.reason)
+            return run_budget.approved(operation_id)
+
+        return execute_once(
+            db, actor, "requestExtraRun", command_key(request), id, body, api.Operation, apply
+        )
+
+
 @router.get("/operations/{id}", operation_id="getOperation")
 def operation(request: Request, id: UUID) -> api.Operation:
     with session(request) as (db, actor):
         row = recalculations.lookup(db, actor, id)
         if row:
             return recalculations.progress(id, Jobs(db).get(row["job_id"]), len(row["attempt_ids"]))
+        attempt = db.scalar(
+            text("""
+            SELECT attempt_id FROM extra_runs WHERE operation_id=:id AND actor_id=:actor
+        """),
+            {"id": id, "actor": actor.id},
+        )
+        if attempt:
+            _authorize_extra(db, actor, attempt)
+            return run_budget.approved(id)
         return staff_trials.operation(db, actor, id) or _operation(db, actor, id)
 
 
