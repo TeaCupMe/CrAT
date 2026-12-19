@@ -1918,6 +1918,9 @@ def test_live_runner(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyP
         with ThreadPoolExecutor(2) as pool:
             outcomes = list(pool.map(poll, benches))
         assert sorted(o.status_code for o in outcomes) == [200, 204]
+        with engine.begin() as db:
+            capacity = runner_store.Capacity(db, {DEFAULT_LAB})
+            assert capacity.counts(DEFAULT_LAB, parse_scenario(LAB).requirements) == (2, 1)
         winner = next(i for i, o in enumerate(outcomes) if o.status_code == 200)
         auth = benches[winner]
         spare = benches[1 - winner]
@@ -2159,6 +2162,127 @@ def test_staff_attempt_journal(
             )
         assert client.get(path).json()["items"] == []
         assert client.get(detail + "/report").status_code == 404
+
+
+def test_live_runner_capacity(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from crat_contracts.moodle import TeacherCode
+    from crat_contracts.staff import Login
+    from crat_server import lms_catalog, lms_http, lms_keys, runner_http, runner_store, sessions
+    from crat_server.main import app
+
+    lab = sessions.DEFAULT_LAB
+    other = uuid4()
+    instance = uuid4()
+    _, deliveries = _deliveries(engine, instance, lab=lab)
+    meta, _ = deliveries[0]
+    with engine.begin() as db:
+        token = lms_keys.issue(db, instance)
+        member = sessions.create_user(
+            db, Login(schema_version="1.0", username="teacher", password="private-3"), "Teacher"
+        )
+        db.execute(
+            text(
+                "INSERT INTO lab_members(lab_id,staff_id,roles) "
+                "VALUES(:lab,:member,ARRAY['teacher'])"
+            ),
+            {"lab": lab, "member": member},
+        )
+        db.execute(text("INSERT INTO laboratories(id,name) VALUES(:id,'Other')"), {"id": other})
+        code = lms_catalog.issue_code(db, instance, member)
+        link = lms_catalog.link_teacher(
+            db, instance, TeacherCode(schema_version="1.0", teacher_id="12", code=code)
+        )
+        lms_catalog.publish_check(db, lab, meta.check_version_id, "Available")
+        content = Content(db)
+
+        def profile(name: str) -> UUID:
+            draft = content.create(
+                "hardware_profile", (EXAMPLES / "profiles" / (name + ".yaml")).read_text("utf8")
+            )
+            return content.publish(draft.item_id, expected_revision=1).id
+
+        blue = profile("bluepill_basic")
+        black = profile("blackpill_basic")
+        runner_store.issue_invitation(db, uuid4(), lab, blue)
+    for module in (lms_http, runner_http):
+        monkeypatch.setattr(module, "staff_engine", lambda: engine)
+    base = "/api/v1/runner"
+    access = {
+        "schema_version": "1.0",
+        "teacher_id": "12",
+        "link_id": str(link.id),
+        "course_id": meta.course_id,
+        "assignment_id": meta.assignment_id,
+    }
+    with TestClient(app, base_url="https://testserver") as client:
+
+        def counts() -> tuple[int, int]:
+            response = client.post(
+                "/api/v1/lms/check-catalog",
+                json=access,
+                headers={"Authorization": "Bearer " + token},
+            )
+            assert response.status_code == 200
+            (row,) = response.json()["items"]
+            return row["compatible"], row["available"]
+
+        def register(lab_id: UUID, profile_id: UUID) -> tuple[UUID, dict[str, str]]:
+            bench = uuid4()
+            with engine.begin() as db:
+                invitation = runner_store.issue_invitation(db, bench, lab_id, profile_id)
+            registration = {
+                "schema_version": "1.0",
+                "token": invitation,
+                "runner_version": "0.1.0",
+                "supported_schemas": ["1.0"],
+                "supported_protocols": ["1.0"],
+            }
+            credentials = client.post(base + "/registrations", json=registration).json()
+            return bench, {
+                "Authorization": "Bearer " + credentials["token"],
+                "X-Runner-Protocol": "1.0",
+            }
+
+        register(other, blue)
+        register(lab, black)
+        assert counts() == (0, 0)
+        bench, auth = register(lab, blue)
+        assert counts() == (1, 0)
+        example = json.loads((EXAMPLES / "contracts/runner.json").read_bytes())
+        url = base + "/heartbeats"
+        health = example["heartbeat"]
+        assert client.post(url, headers=auth, json=health).json()["action"] == "RELOAD_PROFILE"
+        assert counts() == (1, 0)
+        with engine.begin() as db:
+            health["profile"] = Content(db).version(blue).reference().model_dump(mode="json")
+        for change in ({"status": "MISSING"}, {"channels": ["BCM4"]}, {"driver": "unknown"}):
+            instruments = [health["instruments"][0] | change, *health["instruments"][1:]]
+            assert client.post(
+                url, headers=auth, json=health | {"instruments": instruments}
+            ).is_success
+            assert counts() == (1, 0)
+        assert client.post(url, headers=auth, json=health).is_success
+        assert counts() == (1, 1)
+        with engine.begin() as db:
+            db.execute(
+                text(
+                    "UPDATE runner_benches SET heartbeat_at=clock_timestamp()-interval "
+                    "'60 seconds' WHERE bench_id=:bench"
+                ),
+                {"bench": bench},
+            )
+        assert counts() == (1, 0)
+        assert (
+            client.post(base + "/claims", headers=auth, json=example["claim"]).json()["code"]
+            == "bench_not_ready"
+        )
+        assert client.post(url, headers=auth, json=health).is_success
+        assert counts() == (1, 1)
+        with engine.begin() as db:
+            runner_store.revoke(db, bench)
+        assert counts() == (0, 0)
 
 
 def test_live_runner_expiry_and_retries(
