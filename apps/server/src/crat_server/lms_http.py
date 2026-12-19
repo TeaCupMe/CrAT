@@ -81,6 +81,23 @@ def revoke(request: Request, response: Response, body: m.AccessRevocation) -> m.
         return m.AccessReceipt(schema_version="1.0", action="revoked")
 
 
+@router.post("/resolution-approvals", operation_id="approveResolution")
+def approve_resolution(
+    request: Request, response: Response, body: m.ResolutionApproval
+) -> m.AccessReceipt:
+    with _transaction(request, response) as (db, instance):
+        staff_grades.approve(db, instance, body)
+        return m.AccessReceipt(schema_version="1.0", action="approved")
+
+
+@router.post("/attempts/{id}/conflict-observations", operation_id="updateGradeConflict")
+def update_conflict(
+    request: Request, response: Response, id: UUID, body: m.ConflictObservation
+) -> m.DeliveryState:
+    with _transaction(request, response) as (db, instance):
+        return lms_results.observe(db, instance, id, body)
+
+
 @router.post("/bindings", operation_id="bindAssignment")
 def bind(request: Request, response: Response, body: m.BindingRequest) -> m.AssignmentBinding:
     with _transaction(request, response) as (db, instance):

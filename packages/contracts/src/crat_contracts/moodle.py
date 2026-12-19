@@ -50,6 +50,13 @@ class GradeApproval(Document):
     grade: Grade
 
 
+type GradeAction = Literal["rescale_auto", "accept_moodle", "manual"]
+
+
+class ResolutionApproval(GradeApproval):
+    action: GradeAction
+
+
 class AccessReceipt(Document):
     action: Literal["revoked", "approved"]
 
@@ -172,6 +179,10 @@ class GradeConflict(GradeAcknowledgement):
         if changed != (self.reason == "scale_changed"):
             raise ValueError("Wrong conflict reason for current scale")
         return self
+
+
+class ConflictObservation(GradeConflict):
+    previous_conflict_id: UUID
 
 
 class DeliveryState(Document):

@@ -75,8 +75,27 @@ final class synchronizer {
     private static function confirm(lms_client $client, \stdClass $row, array &$state): void {
         $message = $state['pending'];
         $isconflict = isset($message['reason']);
-        $path = 'attempts/' . $row->attemptuuid . ($isconflict ? '/conflicts' : '/acknowledgements');
-        $reply = $client->post($path, $message);
+        $route = isset($message['previous_conflict_id']) ? '/conflict-observations' : '/conflicts';
+        $path = 'attempts/' . $row->attemptuuid . ($isconflict ? $route : '/acknowledgements');
+        try {
+            $reply = $client->post($path, $message);
+        } catch (\UnexpectedValueException $error) {
+            // A teacher can resolve the old conflict while a changed observation is in transit.
+            // Recover only with proof of that exact newer decision. The caller then re-reads
+            // the live assignment and either applies it or reports a fresh conflict.
+            if ($error->getCode() !== 409 || !isset($message['previous_conflict_id'])) {
+                throw $error;
+            }
+            $meta = json_decode($row->payload, true, 32, JSON_THROW_ON_ERROR)['metadata'];
+            $now = $client->get($meta, $row->attemptuuid);
+            if (($now['resolution_id'] ?? null) !== $message['previous_conflict_id'] ||
+                    ($now['grade']['revision'] ?? 0) <= $message['grade']['revision']) {
+                throw $error;
+            }
+            unset($state['pending']);
+            self::store($row, $state);
+            return;
+        }
         $state = delivery::confirmed($row->attemptuuid, $state, $reply);
         self::store($row, $state);
     }
@@ -148,8 +167,17 @@ final class synchronizer {
         $message = ['schema_version' => '1.0', 'address' => $attempt['address'], 'grade' => $proposal];
         if (in_array($action, ['manual_change', 'scale_changed'], true)) {
             $scale = ['maximum' => $maximum];
+            // On a lowered maximum Moodle may still hold a value in the previous scale.
+            $observedscale = $observed !== null && $observed > $maximum ? $proposal['scale'] : $scale;
+            if ($observed !== null && $observed > $observedscale['maximum']) {
+                throw new \RuntimeException('Observed grade outside both scales');
+            }
             $state['pending'] = $message + ['reason' => $action, 'current_scale' => $scale,
-                'observed' => $observed === null ? null : ['value' => $observed, 'scale' => $scale]];
+                'observed' => $observed === null ? null : ['value' => $observed, 'scale' => $observedscale]];
+            $block = $state['block'] ?? null;
+            if ($block && ($attempt['resolution_id'] ?? null) !== $block['id']) {
+                $state['pending']['previous_conflict_id'] = $block['id'];
+            }
         } else if ($action === 'apply') {
             if ($assign->grading_disabled($uid)) {
                 throw new \RuntimeException('Moodle grade locked');
