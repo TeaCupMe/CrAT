@@ -5,6 +5,7 @@ import { readAttempt, type RecordView } from "./journalData";
 import type { Schema } from "./client";
 import { Badge, Icon, status, type Row, type ScreenProps } from "./ui";
 
+const FileRetention = lazy(() => import("./FileRetention"));
 const RunBudget = lazy(() => import("./RunBudget"));
 const MeasurementViewer = lazy(() => import("./MeasurementViewer"));
 
@@ -44,8 +45,9 @@ function Detail({ api, lab, row, peers, onSaved }: ScreenProps & { row: Row; pee
       <small>Проверка v{detail.check.version} · {detail.check.id}</small>
       <small>SHA-256 · {submission.firmware.sha256}</small>
       {detail.runs.map((run) => <p key={run.id}>Запуск №{run.number} · {run.status} · {new Date(run.assigned_at).toLocaleString("ru")}</p>)}
-      {mayReadBudget(lab) && <Suspense fallback={<p role="status">Загружаем лимит…</p>}>
+      {mayReadBudget(lab) && <Suspense fallback={<p role="status">Загружаем лимит и сроки хранения…</p>}>
         <RunBudget api={api} lab={lab} row={row} key={row.id} />
+        <FileRetention api={api} lab={lab} id={row.id} kind="attempt" key={"files:" + row.id} />
       </Suspense>}
       {detail.grades.length > 0 && (
         <>
