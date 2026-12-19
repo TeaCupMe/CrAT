@@ -16,7 +16,13 @@ from .runner_protocol import check_ready
 
 
 def select_attempt(
-    db: Connection, lab_id: UUID, profile: VersionRef, heartbeat: Heartbeat, claim: Claim
+    db: Connection,
+    lab_id: UUID,
+    profile: VersionRef,
+    heartbeat: Heartbeat,
+    claim: Claim,
+    *,
+    enforce_order: bool = False,
 ) -> Attempt | None:
     """Lock one compatible FIFO candidate. Persist the run before committing this transaction."""
     check_ready(heartbeat, profile, claim)
@@ -44,7 +50,7 @@ def select_attempt(
         JOIN assignment_bindings b USING (instance_id,binding_id)
         JOIN published_versions c ON c.id=b.check_version_id
         JOIN published_versions r ON r.id=c.requirements_version_id
-        WHERE a.status='QUEUED' AND b.lab_id=:lab
+        WHERE a.status='QUEUED' AND b.lab_id=:lab AND a.available_at<=clock_timestamp()
         AND r.document_jsonb->'target'->>'platform'=:platform
         ORDER BY i.submitted_at, i.registration, i.attempt_id
     """).execution_options(yield_per=32)
@@ -59,6 +65,8 @@ def select_attempt(
                 continue
             if any(b.channel not in available.get(b.instrument, ()) for b in bindings):
                 continue
+            if enforce_order and not _first_pending(db, attempt_id):
+                continue
             # A concurrent selection may have reserved this attempt during matching.
             locked = db.scalar(
                 text("""
@@ -70,3 +78,33 @@ def select_attempt(
             if locked is not None:
                 return load_attempt(db, locked)
     return None
+
+
+def _first_pending(db: Connection, attempt_id: UUID) -> bool:
+    # Keep the student/assignment guard through COMMIT. Recheck the queue in a
+    # fresh statement after taking it, including submissions delivered out of order.
+    params = {"id": attempt_id}
+    if not db.scalar(
+        text("""
+        SELECT pg_try_advisory_xact_lock(hashtextextended(
+            jsonb_build_array('runner',instance_id,assignment_id,student_id)::text,0))
+        FROM submission_inputs WHERE attempt_id=:id
+    """),
+        params,
+    ):
+        return False
+    return not db.scalar(
+        text("""
+        SELECT 1 FROM submission_inputs i
+        JOIN submission_inputs other USING(instance_id,assignment_id,student_id)
+        JOIN attempts a ON a.id=other.attempt_id
+        WHERE i.attempt_id=:id AND other.attempt_id<>i.attempt_id AND (
+            a.status IN ('RUNNING','EVALUATING') OR (
+              a.status='QUEUED' AND
+              (other.submitted_at,other.registration,other.attempt_id)
+              < (i.submitted_at,i.registration,i.attempt_id)
+            )
+        ) LIMIT 1
+    """),
+        params,
+    )

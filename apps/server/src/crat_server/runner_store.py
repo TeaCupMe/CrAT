@@ -1,0 +1,395 @@
+"""PostgreSQL runner state. An authenticated command holds its bench row until commit."""
+
+import argparse
+import os
+from datetime import datetime, timedelta
+from hashlib import sha256
+from pathlib import Path
+from secrets import token_urlsafe
+from uuid import UUID, uuid4
+
+from sqlalchemy import Connection, text
+
+from crat_contracts import api
+from crat_contracts.rest import Audience
+from crat_contracts.runs import Run, RunStatus, StudentOrigin
+
+from .assignment_queue import select_attempt
+from .authorization import Principal
+from .content import Content
+from .database import database
+from .home_exchange import DEMO_LAB
+from .rest import ApiProblem, negotiate
+from .runner_protocol import RegistrationGrant, RunProtocol
+
+TIMING = api.RunnerTiming()
+ACTIVE = "status IN ('ASSIGNED','PREPARING','FLASHING','EXECUTING','UPLOADING')"
+
+
+def now(db: Connection) -> datetime:
+    return db.execute(text("SELECT clock_timestamp()")).scalar_one()
+
+
+def issue_invitation(db: Connection, bench_id: UUID, lab_id: UUID, profile_id: UUID) -> str:
+    """Provision a virtual bench from a trusted console. Never move an existing bench."""
+    if lab_id == DEMO_LAB or Content(db).version(profile_id).kind != "hardware_profile":
+        raise ValueError("Expected a non-demo lab and published hardware profile")
+    token = token_urlsafe(32)
+    issued = db.scalar(
+        text("""
+        INSERT INTO runner_benches(bench_id,lab_id,profile_id,invite_digest,invite_expires)
+        VALUES(:bench,:lab,:profile,:digest,clock_timestamp()+interval '10 minutes')
+        ON CONFLICT(bench_id) DO UPDATE
+        SET invite_digest=excluded.invite_digest,invite_expires=excluded.invite_expires
+        WHERE runner_benches.lab_id=excluded.lab_id
+          AND runner_benches.profile_id=excluded.profile_id AND runner_benches.token_digest IS NULL
+        RETURNING bench_id
+    """),
+        {
+            "bench": bench_id,
+            "lab": lab_id,
+            "profile": profile_id,
+            "digest": sha256(token.encode()).digest(),
+        },
+    )
+    if issued is None:
+        raise ValueError("Revoke the old credential first or use a new bench")
+    return token
+
+
+def revoke(db: Connection, bench_id: UUID) -> None:
+    # A disconnected runner can still act until its last confirmed deadline.
+    # Never free its attempt early when the server revokes its credential.
+    if not db.scalar(
+        text("""
+        UPDATE runner_benches SET invite_digest=NULL,invite_expires=NULL,token_digest=NULL,
+            heartbeat=NULL, heartbeat_at=NULL WHERE bench_id=:id RETURNING bench_id
+    """),
+        {"id": bench_id},
+    ):
+        raise KeyError(bench_id)
+
+
+def register(db: Connection, request: api.Registration) -> api.RunnerCredentials:
+    bench = (
+        db.execute(
+            text("""
+        SELECT * FROM runner_benches WHERE invite_digest=:digest FOR UPDATE
+    """),
+            {"digest": sha256(request.token.encode()).digest()},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if not bench:
+        raise ApiProblem(401, "unauthenticated")
+    grant = RegistrationGrant(
+        bench["bench_id"],
+        Content(db).version(bench["profile_id"]).reference(),
+        bench["invite_digest"],
+        bench["invite_expires"],
+    )
+    credentials = grant.exchange(now(db), request)
+    db.execute(
+        text("""
+        UPDATE runner_benches SET invite_digest=NULL,invite_expires=NULL,
+           token_digest=:digest,runner_id=:runner,heartbeat=NULL,heartbeat_at=NULL
+        WHERE bench_id=:bench
+    """),
+        {
+            "bench": credentials.bench_id,
+            "runner": credentials.runner_id,
+            "digest": sha256(credentials.token.encode()).digest(),
+        },
+    )
+    return credentials
+
+
+def verify(db: Connection, audience: Audience, token: str) -> Principal | None:
+    if audience != "runner":
+        return None
+    runner = db.scalar(
+        text("""
+        SELECT runner_id FROM runner_benches WHERE token_digest=:digest FOR UPDATE
+    """),
+        {"digest": sha256(token.encode()).digest()},
+    )
+    return Principal(audience, runner) if runner else None
+
+
+def _release(db: Connection, run_id: UUID, flashed: bool) -> None:
+    db.execute(
+        text("""
+        UPDATE attempts SET
+          assignment_losses=assignment_losses+CASE WHEN :flashed THEN 0 ELSE 1 END,
+          status=CASE WHEN flash_count>=3 OR (NOT :flashed AND assignment_losses>=4)
+                      THEN 'TECHNICAL_ERROR' ELSE 'QUEUED' END,
+          available_at=clock_timestamp()+CASE WHEN :flashed THEN interval '0 seconds'
+                                ELSE interval '1 second'*power(2,assignment_losses) END
+        WHERE id=(SELECT attempt_id FROM runner_runs WHERE id=:id) AND status='RUNNING'
+    """),
+        {"id": run_id, "flashed": flashed},
+    )
+    db.execute(
+        text("""
+        UPDATE runner_benches SET heartbeat=NULL,heartbeat_at=NULL
+        WHERE bench_id=(SELECT bench_id FROM runner_runs WHERE id=:id)
+    """),
+        {"id": run_id},
+    )
+
+
+def expire_runs(db: Connection) -> int:
+    """May be invoked by the scheduler or opportunistically before selecting work."""
+    rows = db.execute(
+        text(f"""
+        SELECT r.id,r.status FROM runner_runs r JOIN runner_benches b USING(bench_id)
+        WHERE {ACTIVE} AND expires_at<=clock_timestamp()
+        ORDER BY expires_at LIMIT 100 FOR UPDATE OF b,r SKIP LOCKED
+    """)
+    ).all()
+    for row in rows:
+        db.execute(text("UPDATE runner_runs SET status='EXPIRED' WHERE id=:id"), {"id": row.id})
+        _release(db, row.id, row.status not in ("ASSIGNED", "PREPARING"))
+    return len(rows)
+
+
+class Runner:
+    def __init__(self, db: Connection, runner_id: UUID):
+        self.db = db
+        self.id = runner_id
+        self.bench = (
+            db.execute(text("SELECT * FROM runner_benches WHERE runner_id=:id"), {"id": runner_id})
+            .mappings()
+            .one()
+        )
+        self.profile = Content(db).version(self.bench["profile_id"]).reference()
+
+    def heartbeat(self, body: api.Heartbeat) -> api.HeartbeatAck:
+        protocol = negotiate(body)
+        if body.run_id is not None:
+            self.load(body.run_id)
+        self.db.execute(
+            text("""
+            UPDATE runner_benches SET heartbeat=CAST(:body AS jsonb),heartbeat_at=clock_timestamp()
+            WHERE runner_id=:id
+        """),
+            {"id": self.id, "body": body.model_dump_json()},
+        )
+        return api.HeartbeatAck(
+            schema_version="1.0",
+            profile=self.profile,
+            protocol_version=protocol,
+            timing=TIMING,
+            action="CONTINUE" if body.profile == self.profile else "RELOAD_PROFILE",
+        )
+
+    def claim(self, body: api.Claim) -> api.Assignment | None:
+        params = {"runner": self.id, "request": body.request_id, "bench": self.bench["bench_id"]}
+        previous = (
+            self.db.execute(
+                text("""
+            SELECT body,run_id FROM runner_claims WHERE runner_id=:runner AND request_id=:request
+        """),
+                params,
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if previous:
+            if api.Claim.model_validate(previous["body"]) != body:
+                raise ApiProblem(409, "request_conflict")
+            if previous["run_id"] is None:
+                return None
+            existing = self.load(previous["run_id"])
+            return existing.replay_claim(now(self.db), body)
+        if self.db.scalar(
+            text(f"""
+            SELECT 1 FROM runner_runs WHERE bench_id=:bench AND {ACTIVE}
+        """),
+            params,
+        ):
+            raise ApiProblem(409, "bench_busy")
+        if not self.bench["heartbeat"] or (
+            self.bench["heartbeat_at"] + timedelta(seconds=TIMING.offline_seconds) <= now(self.db)
+        ):
+            raise ApiProblem(409, "bench_not_ready")
+        heartbeat = api.Heartbeat.model_validate(self.bench["heartbeat"])
+        candidate = select_attempt(
+            self.db, self.bench["lab_id"], self.profile, heartbeat, body, enforce_order=True
+        )
+        assignment = None
+        if candidate:
+            run_id = uuid4()
+            check = Content(self.db).check_version(candidate.submission.check_version_id)
+            number = self.db.execute(
+                text("""
+                SELECT count(*)+1 FROM runner_runs WHERE attempt_id=:id
+            """),
+                {"id": candidate.id},
+            ).scalar_one()
+            stamp = now(self.db)
+            assignment = api.Assignment(
+                schema_version="1.0",
+                request_id=body.request_id,
+                run=Run(
+                    schema_version="1.0",
+                    id=run_id,
+                    number=number,
+                    origin=StudentOrigin(type="STUDENT", attempt_id=candidate.id),
+                    bench_id=self.bench["bench_id"],
+                    status=RunStatus.ASSIGNED,
+                    assigned_at=stamp,
+                ),
+                lease=api.Lease(
+                    schema_version="1.0",
+                    run_id=run_id,
+                    lease_id=uuid4(),
+                    server_time=stamp,
+                    expires_at=stamp + timedelta(seconds=TIMING.lease_seconds),
+                ),
+                profile=self.profile,
+                scenario=check.scenario,
+                firmware=candidate.submission.firmware,
+            )
+            self.db.execute(
+                text("""
+                INSERT INTO runner_runs(id,runner_id,bench_id,attempt_id,number,assignment,
+                    expires_at,status)
+                VALUES(:id,:runner,:bench,:attempt,:number,CAST(:body AS jsonb),:expiry,'ASSIGNED')
+            """),
+                params
+                | {
+                    "id": run_id,
+                    "attempt": candidate.id,
+                    "number": number,
+                    "body": assignment.model_dump_json(),
+                    "expiry": assignment.lease.expires_at,
+                },
+            )
+            self.db.execute(
+                text("UPDATE attempts SET status='RUNNING' WHERE id=:id"), {"id": candidate.id}
+            )
+        self.db.execute(
+            text("""
+            INSERT INTO runner_claims(runner_id,request_id,body,run_id)
+            VALUES(:runner,:request,CAST(:body AS jsonb),:id)
+        """),
+            params
+            | {"id": assignment.run.id if assignment else None, "body": body.model_dump_json()},
+        )
+        return assignment
+
+    def load(self, run_id: UUID) -> RunProtocol:
+        row = (
+            self.db.execute(
+                text("""
+            SELECT r.*,c.body FROM runner_runs r JOIN runner_claims c ON r.id=c.run_id
+            WHERE r.id=:id AND r.runner_id=:runner AND r.bench_id=:bench FOR UPDATE OF r
+        """),
+                {"id": run_id, "runner": self.id, "bench": self.bench["bench_id"]},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if not row:
+            raise ApiProblem(404, "not_found")
+        run = RunProtocol(
+            self.id,
+            api.Claim.model_validate(row["body"]),
+            api.Assignment.model_validate(row["assignment"]),
+        )
+        run.status = RunStatus(row["status"])
+        run.expiry = row["expires_at"]
+        if row["progress"]:
+            run.progress = api.Progress.model_validate(row["progress"])
+        if row["failure"]:
+            run.failure = api.RunFailure.model_validate(row["failure"])
+        if row["receipt"]:
+            run.receipt = api.Receipt.model_validate(row["receipt"])
+        return run
+
+    def renew(self, run_id: UUID, body: api.Renewal) -> api.Lease:
+        run = self.load(run_id)
+        params = {"id": run_id, "request": body.request_id}
+        if not self.db.scalar(
+            text("""
+            INSERT INTO runner_renewals(run_id,request_id) VALUES(:id,:request)
+            ON CONFLICT DO NOTHING RETURNING run_id
+        """),
+            params,
+        ):
+            run.renewals.add(body.request_id)
+        lease = run.renew(now(self.db), body)
+        self.db.execute(
+            text("UPDATE runner_runs SET expires_at=:expiry WHERE id=:id"),
+            params | {"expiry": lease.expires_at},
+        )
+        return lease
+
+    def progress(self, run_id: UUID, body: api.Progress) -> None:
+        run = self.load(run_id)
+        run.report(now(self.db), body)
+        self.db.execute(
+            text("""
+            UPDATE runner_runs SET status=:status,progress=CAST(:body AS jsonb) WHERE id=:id
+        """),
+            {"status": run.status, "body": body.model_dump_json(), "id": run_id},
+        )
+
+    def flashing(self, run_id: UUID, body: api.LeaseRequest) -> api.Lease:
+        run = self.load(run_id)
+        previous = run.status
+        lease = run.start_flashing(now(self.db), body)
+        if previous == RunStatus.PREPARING:
+            self.db.execute(
+                text("UPDATE runner_runs SET status='FLASHING' WHERE id=:id"), {"id": run_id}
+            )
+            self.db.execute(
+                text("""
+                UPDATE attempts SET assignment_losses=0,flash_count=flash_count+1
+                WHERE id=(SELECT attempt_id FROM runner_runs WHERE id=:id)
+            """),
+                {"id": run_id},
+            )
+        return lease
+
+    def fail(self, run_id: UUID, body: api.RunFailure) -> api.RunSnapshot:
+        run = self.load(run_id)
+        previous = run.status
+        snapshot = run.fail(now(self.db), body)
+        if previous != RunStatus.FAILED:
+            self.db.execute(
+                text("""
+                UPDATE runner_runs SET status='FAILED',failure=CAST(:body AS jsonb) WHERE id=:id
+            """),
+                {"id": run_id, "body": body.model_dump_json()},
+            )
+            _release(self.db, run_id, previous not in (RunStatus.ASSIGNED, RunStatus.PREPARING))
+        return snapshot
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Регистрация виртуального стенда")
+    actions = parser.add_subparsers(dest="action", required=True)
+    invite = actions.add_parser("invite")
+    invite.add_argument("bench", type=UUID)
+    invite.add_argument("lab", type=UUID)
+    invite.add_argument("profile", type=UUID)
+    invite.add_argument("output", type=Path)
+    actions.add_parser("revoke").add_argument("bench", type=UUID)
+    with database().begin() as db:
+        args = parser.parse_args()
+        if args.action == "revoke":
+            revoke(db, args.bench)
+        else:
+            token = issue_invitation(db, args.bench, args.lab, args.profile)
+            fd = os.open(args.output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, "w", encoding="ascii") as f:
+                f.write(token)
+                f.flush()
+                os.fsync(f.fileno())
+
+
+if __name__ == "__main__":
+    main()
