@@ -212,6 +212,53 @@ class Staff:
         return str(UUID(version["reference"]["id"]))
 
 
+def retention_roundtrip(staff: Staff, path: str, *, trial: bool) -> None:
+    """Hold and release the source files without changing a grade, report or TEST score."""
+    report = path + ("/score" if trial else "/report")
+    original = staff.request(report)
+    endpoint = path + "/retention"
+    initial = staff.request(endpoint)
+    items = initial["artifacts"]
+    if (
+        initial["enabled"]
+        or initial["protected"]
+        or not initial["can_protect"]
+        or {item["kind"] for item in items} != {"firmware", "measurements"}
+        or any(item["deleted_at"] for item in items)
+    ):
+        raise RuntimeError("Expected unprotected, available files with automatic cleanup off")
+    for item in items:
+        if trial:
+            if not item["expires_at"] or item["reason_code"]:
+                raise RuntimeError("No TEST deadline")
+        elif item["expires_at"] or item["reason_code"] != "no_course_end":
+            raise RuntimeError("Unexpected deadline for an open course")
+    view = initial
+    for protect in (True, False):
+        request = {
+            "schema_version": "1.0",
+            "expected_revision": view["revision"],
+            "protected": protect,
+            "reason": "Integration check of evidence protection",
+        }
+        key = str(uuid4())
+        changed = staff.request(endpoint, request, method="PUT", key=key)
+        if (
+            changed["revision"] != view["revision"] + 1
+            or changed["protected"] != protect
+            or staff.request(endpoint, request, method="PUT", key=key) != changed
+            or staff.request(endpoint) != changed
+        ):
+            raise RuntimeError("Protection replay or readback mismatch")
+        if protect and any(i["reason_code"] != "protected" for i in changed["artifacts"]):
+            raise RuntimeError("Some files were not protected")
+        staff.request(endpoint, request, status=409, method="PUT")
+        view = changed
+    if view["artifacts"] != items or staff.request(report) != original:
+        raise RuntimeError("Protection changed the deadline, score or report")
+    print("OK retention, replay and stale revision:", "TEST" if trial else "STUDENT", flush=True)
+
+
 def staff_trial(login: dict, lab: str, images: list[str]) -> None:
     staff = Staff(login)
     root = f"laboratories/{UUID(lab)}"
@@ -253,6 +300,7 @@ def staff_trial(login: dict, lab: str, images: list[str]) -> None:
     ):
         raise RuntimeError("Invalid TEST score or visibility")
     print("OK BlackPill TEST, same request replayed, K3 and private score 100/100", flush=True)
+    retention_roundtrip(staff, f"test-runs/{key}", trial=True)
 
 
 def publish_check(staff: Staff, lab: str) -> str:
@@ -300,8 +348,12 @@ def rebind(login: dict, lab: str, course: dict, images: list[str], original: str
         second = moodle("rebind", **course, version=version)["second"]
         if second == course["binding"]:
             raise RuntimeError("No new binding")
+        staff.policy(second, extended=True)
+        time.sleep(1.1)
         if moodle("submit", **course, images=images[:1], offset=1) != {"queued": 2}:
             raise RuntimeError("Second submission did not stay queued")
+        staff.policy(second, extended=False)
+        time.sleep(1.1)
     finally:
         compose("start", "cron")
     print("Two queued submissions, different checks, maximum 100 then 5", flush=True)
@@ -345,6 +397,7 @@ def rebind(login: dict, lab: str, course: dict, images: list[str], original: str
     if moodle("rescaled", **course) != {"ack": 2}:
         raise RuntimeError("Missing confirmation after rescaling")
     print("OK K5 authoring and K4 rebind, 85/100 -> 4.25/5 with consent, latest 5/5")
+    print("OK reports after rescaling, two policies, unreleased and cross-student access denied")
 
 
 def recalculate(login: dict, lab: str, course: dict, attempts: list[str]) -> None:
@@ -544,6 +597,8 @@ with database().connect() as db:
             raise RuntimeError("Expected a single acknowledged evaluation and 28 metrics")
 """
     compose("exec", "-T", "api", "python", "-", source=f"ids = {ids!r}\n" + verify)
+    if network:
+        retention_roundtrip(Staff(login), f"attempts/{ids[0]}", trial=False)
     if moodle("conflict", **course) != {"manual": 72}:
         raise RuntimeError("Manual grade not preserved")
     print("OK 100/85, gradebook 85, reports, replay, conflict protected at 72")
