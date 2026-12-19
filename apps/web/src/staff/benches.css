@@ -1,0 +1,46 @@
+.panel .bench-screen {
+  max-width: 1210px;
+  margin: 0 auto;
+  padding: 24px clamp(14px, 4vw, 50px) 40px;
+  overflow-wrap: anywhere;
+  > header {
+    color: var(--muted);
+    margin-bottom: 24px;
+    .brand { padding: 0; color: var(--link); }
+    @media (max-width: 430px) {
+      > .actions > span { display: none; }
+    }
+  }
+  .tiles { grid-template-columns: repeat(auto-fit, minmax(min(415px, 100%), 1fr)); align-items: start; }
+  .new-bench { margin-bottom: 22px; }
+  .bench .heading { margin-bottom: 8px; }
+  .bench details {
+    margin-top: 14px;
+    summary { cursor: pointer; padding-block: 8px; color: var(--link); }
+    summary::before { content: "＋"; }
+    &[open] summary::before { content: "−"; }
+  }
+  .instrument { margin-top: 10px; }
+  .bench-command, .bench-config {
+    border-top: 1px solid var(--line);
+    margin-top: 14px;
+    padding-top: 14px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 12px;
+    label { display: grid; flex: 1 1 190px; gap: 6px; min-width: 0; }
+    .actions { margin-top: 0; }
+  }
+  .invite {
+    h3 { margin-top: 0; }
+    code {
+      display: block;
+      padding: 14px;
+      background: var(--paper);
+      color: var(--fg);
+      border-radius: 8px;
+      user-select: all;
+    }
+  }
+}

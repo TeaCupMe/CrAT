@@ -66,6 +66,7 @@ $filter = ['assignmentid' => $cm->instance, 'userid' => $uid];
 $table = 'local_cratprobe_queue';
 if ($input['phase'] === 'submit') {
     foreach ($input['images'] as $number => $hex) {
+        $number += $input['offset'] ?? 0;
         manager::set_user($student);
         $draft = file_get_unused_draft_itemid();
         get_file_storage()->create_file_from_string([
@@ -86,8 +87,98 @@ if ($input['phase'] === 'submit') {
     result(['queued' => $DB->count_records($table, $filter + ['attemptuuid' => null])]);
 }
 
+if ($input['phase'] === 'rebind') {
+    require_once $CFG->dirroot . '/mod/assign/lib.php';
+    manager::set_user($teacher);
+    $catalog = binding::catalog($cm)['items'];
+    check_exchange(in_array($input['version'], array_column(array_column($catalog, 'version'), 'id'), true),
+        'Check published by the teacher missing from the catalog');
+    $second = binding::bind($cm, $input['version'], $input['binding']);
+    // Adapt the test assignment before the second final submission.
+    $module = $DB->get_record('assign', ['id' => $cm->instance], '*', MUST_EXIST);
+    $module->grade = 5;
+    $module->cmidnumber = $cm->idnumber;
+    $DB->set_field('assign', 'grade', $module->grade, ['id' => $module->id]);
+    check_exchange(assign_grade_item_update($module) === GRADE_UPDATE_OK, 'Grade item update failed');
+    result(['second' => $second['id']]);
+}
+
 $rows = array_values($DB->get_records($table, $filter, 'attemptnumber'));
 check_exchange(count($rows) === 2, 'Expected two separate attempts');
+if ($input['phase'] === 'scales') {
+    foreach ($rows as $i => $row) {
+        $meta = json_decode($row->payload, true, 32, JSON_THROW_ON_ERROR)['metadata'];
+        check_exchange($meta['binding_id'] === [$input['binding'], $input['second']][$i],
+            'Wrong binding snapshot');
+        check_exchange($meta['check_version_id'] === [$input['original'], $input['version']][$i],
+            'Wrong check snapshot');
+        check_exchange((float)$meta['scale']['maximum'] === [100.0, 5.0][$i], 'Wrong initial scale');
+    }
+    $first = json_decode($rows[0]->syncstate ?? '{}', true);
+    $last = json_decode($rows[1]->syncstate ?? '{}', true);
+    if (!isset($first['block']) || ($last['ack'] ?? null) !== 1) {
+        result(['waiting' => true]);
+    }
+    check_exchange($first['block']['reason'] === 'scale_changed', 'Missing scale conflict');
+    check_exchange((float)$assign->get_user_grade($uid, false, 0)->grade < 0, 'Grade written without consent');
+    check_exchange((float)$assign->get_user_grade($uid, false, 1)->grade === 5.0, 'Second check failed');
+    result(['attempt' => $rows[0]->attemptuuid]);
+}
+if ($input['phase'] === 'approve_scale') {
+    manager::set_user($teacher);
+    $id = (int)$rows[0]->submissionid;
+    $item = binding::conflicts($cm)[$id] ?? null;
+    check_exchange($item && $item['reason'] === 'scale_changed', 'Scale conflict no longer active');
+    binding::approve($cm, $id, $item['id'], '4.25', 'rescale_auto');
+    result(['approved' => $item['attempt']]);
+}
+if ($input['phase'] === 'rescaled') {
+    synchronizer::sync((int)$rows[0]->submissionid);
+    synchronizer::sync((int)$rows[0]->submissionid);
+    $state = json_decode($DB->get_field($table, 'syncstate', ['id' => $rows[0]->id]), true);
+    check_exchange(!isset($state['block']) && !isset($state['pending']), 'Scale conflict still active');
+    check_exchange((float)$assign->get_user_grade($uid, false, 0)->grade === 4.25, 'Wrong converted grade');
+    check_exchange((float)$assign->get_user_grade($uid, false, 1)->grade === 5.0, 'Wrong latest grade');
+    $grades = grade_get_grades($course->id, 'mod', 'assign', $cm->instance, $uid);
+    check_exchange((float)$grades->items[0]->grademax === 5.0, 'Incorrect maximum in gradebook');
+    check_exchange((float)$grades->items[0]->grades[$uid]->grade === 5.0, 'Wrong final grade');
+    result(['ack' => $state['ack'] ?? null]);
+}
+if ($input['phase'] === 'refresh') {
+    manager::set_user($teacher);
+    binding::catalog($cm);
+    result(['authorized' => true]);
+}
+if ($input['phase'] === 'approve') {
+    manager::set_user($teacher);
+    $id = (int)$rows[1]->submissionid;
+    $item = binding::conflicts($cm)[$id] ?? null;
+    check_exchange($item && $item['observed'] === '72', 'Missing manual conflict');
+    binding::approve($cm, $id, $item['id'], '72');
+    result(['approved' => $item['attempt']]);
+}
+if ($input['phase'] === 'recalculated') {
+    synchronizer::sync((int)$rows[0]->submissionid);
+    synchronizer::sync((int)$rows[0]->submissionid);
+    $state = json_decode($DB->get_field($table, 'syncstate', ['id' => $rows[0]->id]), true);
+    check_exchange(!isset($state['block']) && !isset($state['pending']), 'Unexpected conflict');
+    check_exchange((float)$assign->get_user_grade($uid, false, 0)->grade === 75.0, 'Missing recalculation');
+    check_exchange((float)$assign->get_user_grade($uid, false, 1)->grade === 72.0, 'Manual decision lost');
+    $grades = grade_get_grades($course->id, 'mod', 'assign', $cm->instance, $uid);
+    check_exchange((float)$grades->items[0]->grades[$uid]->grade === 72.0, 'Incorrect latest grade');
+    result(['ack' => $state['ack'] ?? null]);
+}
+if ($input['phase'] === 'resolved') {
+    synchronizer::sync((int)$rows[1]->submissionid);
+    synchronizer::sync((int)$rows[1]->submissionid);
+    $state = json_decode($DB->get_field($table, 'syncstate', ['id' => $rows[1]->id]), true);
+    check_exchange(!isset($state['block']) && !isset($state['pending']), 'Conflict still blocked');
+    check_exchange((float)$assign->get_user_grade($uid, false, 0)->grade === 100.0, 'First attempt changed');
+    check_exchange((float)$assign->get_user_grade($uid, false, 1)->grade === 72.0, 'Incorrect resolution');
+    $grades = grade_get_grades($course->id, 'mod', 'assign', $cm->instance, $uid);
+    check_exchange((float)$grades->items[0]->grades[$uid]->grade === 72.0, 'Incorrect resolved gradebook');
+    result(['ack' => $state['ack'] ?? null]);
+}
 if ($input['phase'] === 'conflict') {
     manager::set_user($teacher);
     $assign->save_grade($uid, (object)['attemptnumber' => 1, 'grade' => '72',
@@ -111,7 +202,15 @@ foreach ($rows as $n => $row) {
         $meta = json_decode($row->payload, true, 32, JSON_THROW_ON_ERROR)['metadata'];
         check_exchange($meta['binding_id'] === $input['binding'], 'Binding changed');
         $report = lms_client::configured()->report($meta, $row->attemptuuid, 1);
-        check_exchange(count($report['criteria']) === 2, 'Check the public criteria filter');
+        if ($n === 1 && !empty($input['policies'])) {
+            check_exchange($report['mode'] === 'extended' && count($report['criteria']) === 1 &&
+                $report['criteria'][0]['name'] === 'Инициализация', 'Incorrect extended report scope');
+            check_exchange(count($report['details']) === 1 && $report['details'][0]['kind'] === 'timing' &&
+                !empty($report['details'][0]['value']), 'Missing authorized UART timing');
+        } else {
+            check_exchange($report['mode'] === 'educational' && count($report['criteria']) === 2 &&
+                empty($report['details']), 'Check the public criteria filter');
+        }
         manager::set_user($student);
         $owned = \local_cratprobe\student_report::read($cm, (int)$row->submissionid);
         check_exchange($owned['report'] === $report, 'Owner could not read their public report');

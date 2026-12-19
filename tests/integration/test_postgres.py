@@ -716,6 +716,50 @@ def test_home_teacher_link(engine: Engine, tmp_path: Path, monkeypatch: pytest.M
         assert client.get(sites).json()["items"] == []
 
 
+@pytest.mark.parametrize("already_teacher", [False, True])
+def test_network_lab_first_admin(engine: Engine, already_teacher: bool) -> None:
+    from crat_contracts.staff import Login
+    from crat_server import home_exchange, sessions
+
+    with engine.begin() as db:
+
+        def create(username: str, *, bootstrap: bool = False) -> UUID:
+            login = Login(schema_version="1.0", username=username, password="private")
+            return sessions.create_user(db, login, username, bootstrap=bootstrap)
+
+        teacher = create("teacher")
+        admin = create("operator", bootstrap=True)
+        other = create("another", bootstrap=True)
+        with pytest.raises(ValueError, match="Provision"):
+            home_exchange.bootstrap_network_admin(db, admin)
+        home_exchange.publish_demo(db, teacher, EXAMPLES, network=True)
+        if already_teacher:
+            home_exchange.publish_demo(db, admin, EXAMPLES, network=True)
+        for invalid in (teacher, uuid4()):
+            with pytest.raises(ValueError, match="bootstrap"):
+                home_exchange.bootstrap_network_admin(db, invalid)
+        home_exchange.bootstrap_network_admin(db, admin)
+        home_exchange.bootstrap_network_admin(db, admin)
+        with pytest.raises(ValueError, match="already"):
+            home_exchange.bootstrap_network_admin(db, other)
+        lab = {"lab": home_exchange.NETWORK_LAB}
+        members = db.execute(
+            text("SELECT staff_id,roles,revision FROM lab_members WHERE lab_id=:lab"), lab
+        )
+        assert {user: (roles, revision) for user, roles, revision in members} == {
+            teacher: (["teacher"], 1),
+            admin: (["teacher", "admin"], 2) if already_teacher else (["admin"], 1),
+        }
+        audit = db.execute(
+            text(
+                "SELECT actor_id,object_id FROM staff_audit WHERE lab_id=:lab "
+                "AND action='networkAdmin'"
+            ),
+            lab,
+        )
+        assert audit.all() == [(admin, admin)]
+
+
 def test_staff_content(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
     from fastapi.testclient import TestClient
 
@@ -2172,11 +2216,13 @@ def test_moodle_attempt_routes(
         assert client.get(target, headers=wrong, params=query).status_code == 404
 
 
+@pytest.mark.parametrize("engine_version", ["1.0.0", "1.1.0", "1.2.0"])
 def test_network_runner_exchange(
     engine: Engine,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     certificate: tuple[Path, Path],
+    engine_version: str,
 ) -> None:
     import socket
     import ssl
@@ -2269,8 +2315,13 @@ def test_network_runner_exchange(
                 )
                 attempt = LmsAttempt.model_validate(submitted.json())
                 assert attempt.status == "QUEUED"
-                assert main(launch) == 0
-                assert main(launch) == 0
+                # Simulate a result queued before the upgrade. Restore the current producer
+                # before recovering the interrupted evaluation with the new worker.
+                with monkeypatch.context() as producer:
+                    if engine_version != "1.2.0":
+                        producer.setattr("crat_server.jobs.ENGINE_VERSION", engine_version)
+                    assert main(launch) == 0
+                    assert main(launch) == 0
                 with engine.begin() as db:
                     assert load_attempt(db, attempt.id).status == "EVALUATING"
                     assert (
@@ -2294,6 +2345,12 @@ def test_network_runner_exchange(
                 assert job and job.status == "SUCCEEDED" and job.id == lost.id and job.tries == 2
                 assert process_one(engine, files) is None
                 with engine.begin() as db:
+                    assert (
+                        db.scalar(
+                            text("SELECT evaluation->'inputs'->>'engine_version' FROM evaluations")
+                        )
+                        == engine_version
+                    )
                     assert Jobs(db).get(unrelated.id).status == "PENDING"
                     with pytest.raises(LeaseLost):
                         Jobs(db).complete(lost.id, lost.token, _unexpected)

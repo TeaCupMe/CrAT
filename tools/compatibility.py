@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, cast
@@ -37,6 +38,20 @@ def fingerprint(value: Any) -> str:
     return sha256(data.encode()).hexdigest()
 
 
+def _runner_v10(path: str, operation: Json) -> Json | None:
+    """Project only the reviewed, additive X-Runner-Protocol request-header change."""
+    if not path.startswith("/api/v1/runner/"):
+        return None
+    original = deepcopy(operation)
+    for header in original.get("parameters", []):
+        if header.get("in") == "header" and header.get("name") == "X-Runner-Protocol":
+            schema = header.get("schema", {})
+            if schema.get("enum") in (["1.0", "1.1"], ["1.1", "1.0"]):
+                schema["enum"] = ["1.0"]
+                return original
+    return None
+
+
 def signatures(documents: dict[str, Json]) -> Signatures:
     result = {
         name: fingerprint(document)
@@ -55,7 +70,11 @@ def signatures(documents: dict[str, Json]) -> Signatures:
             key = "operation/" + operation["operationId"]
             if key in result:
                 raise ValueError(f"Duplicate {key}")
-            result[key] = fingerprint([method, path, operation])
+            legacy = _runner_v10(path, operation)
+            if legacy is not None:
+                # Keep the entire expanded wire definition under its own independent signature.
+                result["runner-1.1/" + key] = fingerprint([method, path, operation])
+            result[key] = fingerprint([method, path, legacy or operation])
     return result
 
 

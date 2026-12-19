@@ -1,4 +1,4 @@
-"""Reproducible evaluation of one first-lab analysis. No publication or database writes."""
+"""Reproducible evaluation of one analysis. No publication or database writes."""
 
 import hashlib
 import json
@@ -9,12 +9,23 @@ from typing import Literal
 from crat_contracts.attempts import AnalysisVersion, CheckVersion, Grade, GradeScale, Submission
 from crat_contracts.common import Contract
 
-from ..analysis import VERSIONS, Analysis, MetricResult
+from ..analysis import REPLAY_VERSIONS, SINGLE_VERSIONS, VERSIONS, Analysis, MetricResult
+from ..analysis.functions import AggregateValue
+from ..analysis.series import REDUCTIONS, consistent_series
 from ..content import Content
-from ..documents import Proportional, Rubric, WeightedCheck, validate_document
-from .conditions import Decision, Inconclusive, MissingData, decide
+from ..documents import (
+    BinaryCriterion,
+    Proportional,
+    Rubric,
+    Rule,
+    WeightedCheck,
+    validate_document,
+)
+from .conditions import Decision, Inconclusive, MissingData, decide, validate_rubric
+from .numbers import numeric, score
 
-ENGINE_VERSION = "1.0.0"
+ENGINE_VERSION = "1.2.0"
+SUPPORTED_ENGINES = ("1.0.0", "1.1.0", ENGINE_VERSION)
 
 
 class Inputs(Contract):
@@ -67,7 +78,7 @@ def analysis_digest(analysis: Analysis) -> str:
 
 
 def _verify(inputs: Inputs, analysis: Analysis) -> dict[str, MetricResult]:
-    if inputs.engine_version != ENGINE_VERSION:
+    if inputs.engine_version not in SUPPORTED_ENGINES:
         raise ValueError(f"Недоступная версия расчёта {inputs.engine_version}")
     if inputs.check:
         check = inputs.check
@@ -78,18 +89,55 @@ def _verify(inputs: Inputs, analysis: Analysis) -> dict[str, MetricResult]:
             raise ValueError("Версия сценария или рубрики отличается от зафиксированной")
         if tuple(sorted(check.analysis, key=lambda a: a.function)) != inputs.algorithms:
             raise ValueError("Версии анализа отличаются от зафиксированных")
+    catalog = {"1.0.0": VERSIONS, "1.1.0": SINGLE_VERSIONS, "1.2.0": REPLAY_VERSIONS}[
+        inputs.engine_version
+    ]
     for algorithm in inputs.algorithms:
-        if VERSIONS.get(algorithm.function) != algorithm:
+        if catalog.get(algorithm.function) != algorithm:
             raise ValueError(f"Недоступная версия {algorithm.function} {algorithm.version}")
     if analysis.status in ("technical_error", "limit_exceeded", "aborted"):
         raise MissingData(analysis.error or analysis.status)
     if analysis.status == "uncertain":
         raise Inconclusive(analysis.error or "Погрешность не позволяет определить результат")
-    metrics: dict[str, MetricResult] = {}
+    groups: dict[str, list[MetricResult]] = {}
     for metric in analysis.metrics:
-        if metric.iteration != 1 or metric.id in metrics:
-            raise ValueError(f"Для {metric.id} требуется одно наблюдение без повторений")
-        metrics[metric.id] = metric
+        groups.setdefault(metric.id, []).append(metric)
+    metrics: dict[str, MetricResult] = {}
+    covered: set[str] = set()
+    for name, rows in groups.items():
+        first = rows[0]
+        if any(
+            row.iteration != index
+            or row.algorithm != first.algorithm
+            or row.test != first.test
+            or row.measurement != first.measurement
+            for index, row in enumerate(rows, 1)
+        ):
+            raise MissingData(f"Нарушена последовательность наблюдений {name}")
+        if first.algorithm.function in REDUCTIONS:
+            aggregate = first.value
+            source = groups.get(first.measurement)
+            if (
+                len(rows) != 1
+                or not isinstance(aggregate, AggregateValue)
+                or first.status != "ok"
+                or not source
+                or first.measurement != aggregate.source_metric
+                or source[0].algorithm.function in REDUCTIONS
+                or first.test != source[0].test
+                or aggregate.count != len(source)
+                or not consistent_series(
+                    first.algorithm.function, aggregate, source[0].algorithm.function, source
+                )
+            ):
+                raise MissingData(f"Неполная серия для {name}")
+            covered.add(first.measurement)
+        # An unaggregated series is never silently projected to its first value.
+        if len(rows) == 1:
+            metrics[name] = first
+    for name, rows in groups.items():
+        if len(rows) > 1 and name not in covered:
+            raise ValueError(f"Для {name} требуется явное агрегирование")
     return metrics
 
 
@@ -109,7 +157,7 @@ def _grade(ratio: Fraction, scale: GradeScale) -> Grade:
 
 
 def _criterion(
-    rule: Proportional, metrics: dict[str, MetricResult], gate: Decision | None
+    rule: Rule, metrics: dict[str, MetricResult], gate: Decision | None
 ) -> tuple[CriterionResult, Fraction]:
     applies = decide(rule.applies_if, metrics) if rule.applies_if is not None else None
     if applies and not applies.passed and applies.reason not in ("skipped", "timeout"):
@@ -124,18 +172,25 @@ def _criterion(
         ), Fraction()
     required = decide(rule.requires, metrics) if rule.requires is not None else None
     checks: list[CheckResult] = []
-    for item in rule.checks:
-        if isinstance(item, WeightedCheck):
-            decision = decide(item.condition, metrics)
-            weight = item.weight
+    if isinstance(rule, Proportional):
+        for item in rule.checks:
+            if isinstance(item, WeightedCheck):
+                decision = decide(item.condition, metrics)
+                weight = item.weight
+            else:
+                decision = decide(item, metrics)
+                weight = Decimal(1)
+            checks.append(CheckResult(**decision.model_dump(), weight=weight))
+        total = sum((Fraction(c.weight) for c in checks), Fraction())
+        passed = sum((Fraction(c.weight) for c in checks if c.passed), Fraction())
+        earned = Fraction(rule.points) * passed / total
+    else:
+        if isinstance(rule, BinaryCriterion):
+            decision = decide(rule.condition, metrics)
+            earned = Fraction(rule.points) if decision.passed else Fraction()
         else:
-            decision = decide(item, metrics)
-            weight = Decimal(1)
-        checks.append(CheckResult(**decision.model_dump(), weight=weight))
-
-    total = sum((Fraction(c.weight) for c in checks), Fraction())
-    passed = sum((Fraction(c.weight) for c in checks if c.passed), Fraction())
-    earned = Fraction(rule.points) * passed / total
+            decision, earned = score(rule, numeric(rule.value, metrics))
+        checks.append(CheckResult(**decision.model_dump(), weight=Decimal(1)))
     reason = None
     if gate and not gate.passed:
         reason = "gate_failed"
@@ -148,7 +203,7 @@ def _criterion(
         earned = Fraction()
     elif not rule.points:
         reason = "zero_maximum"
-    elif passed != total:
+    elif not all(check.passed for check in checks):
         reason = "checks_failed"
     return CriterionResult(
         id=rule.id,
@@ -188,12 +243,15 @@ def evaluate(
         metrics = _verify(inputs, analysis)
         rubric = validate_document("rubric", rubric_yaml)
         assert isinstance(rubric, Rubric)
+        validate_rubric(
+            rubric,
+            {name: item.algorithm for name, item in metrics.items()},
+            legacy=engine_version == "1.0.0",
+        )
         gate = decide(rubric.gate, metrics) if rubric.gate is not None else None
         criteria: list[CriterionResult] = []
         earned = maximum = Fraction()
         for rule in rubric.criteria:
-            if not isinstance(rule, Proportional):
-                raise ValueError(f"Модель {rule.model} пока не поддерживается")
             result, points = _criterion(rule, metrics, gate)
             criteria.append(result)
             earned += points
@@ -226,10 +284,18 @@ def evaluate(
         )
 
 
-def evaluate_submission(content: Content, submission: Submission, analysis: Analysis) -> Evaluation:
+def evaluate_submission(
+    content: Content,
+    submission: Submission,
+    analysis: Analysis,
+    *,
+    engine_version: str = ENGINE_VERSION,
+) -> Evaluation:
     """Read the exact versions and LMS scale pinned when the firmware was submitted."""
     check = content.check_version(submission.check_version_id)
     source = content.version(check.rubric.id).source_yaml
     if submission.firmware.sha256 != analysis.image_sha256:
         raise ValueError("Комплект измерений относится к другому образу")
-    return evaluate(analysis, source, scale=submission.scale, check=check)
+    return evaluate(
+        analysis, source, scale=submission.scale, check=check, engine_version=engine_version
+    )

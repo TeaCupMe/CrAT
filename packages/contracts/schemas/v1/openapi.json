@@ -664,6 +664,54 @@
         "title": "AssignmentPage",
         "type": "object"
       },
+      "AssignmentReportPolicy": {
+        "additionalProperties": false,
+        "properties": {
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/ReportCriterion"
+            },
+            "title": "Criteria",
+            "type": "array"
+          },
+          "details": {
+            "items": {
+              "$ref": "#/components/schemas/ReportTiming"
+            },
+            "title": "Details",
+            "type": "array"
+          },
+          "effective_from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective From"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/ReportPolicy"
+          },
+          "schema_version": {
+            "const": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema_version",
+          "effective_from",
+          "policy",
+          "criteria",
+          "details"
+        ],
+        "title": "AssignmentReportPolicy",
+        "type": "object"
+      },
       "Attempt": {
         "additionalProperties": false,
         "properties": {
@@ -2033,6 +2081,59 @@
         "title": "Confirmation",
         "type": "object"
       },
+      "ConflictObservation": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "$ref": "#/components/schemas/AttemptAddress"
+          },
+          "current_scale": {
+            "$ref": "#/components/schemas/GradeScale"
+          },
+          "grade": {
+            "$ref": "#/components/schemas/GradeRevision"
+          },
+          "observed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Grade"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous_conflict_id": {
+            "format": "uuid",
+            "title": "Previous Conflict Id",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "manual_change",
+              "scale_changed"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "schema_version": {
+            "const": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema_version",
+          "address",
+          "grade",
+          "reason",
+          "current_scale",
+          "observed",
+          "previous_conflict_id"
+        ],
+        "title": "ConflictObservation",
+        "type": "object"
+      },
       "ContentCard": {
         "additionalProperties": false,
         "properties": {
@@ -3316,6 +3417,14 @@
         "title": "GradeAcknowledgement",
         "type": "object"
       },
+      "GradeAction": {
+        "enum": [
+          "rescale_auto",
+          "accept_moodle",
+          "manual"
+        ],
+        "type": "string"
+      },
       "GradeApproval": {
         "additionalProperties": false,
         "properties": {
@@ -3403,6 +3512,148 @@
           "observed"
         ],
         "title": "GradeConflict",
+        "type": "object"
+      },
+      "GradeConflictView": {
+        "additionalProperties": false,
+        "properties": {
+          "approval_expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Expires At"
+          },
+          "approved_action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GradeAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approved_grade": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Grade"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "automatic_proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Grade"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "conflict_id": {
+            "format": "uuid",
+            "title": "Conflict Id",
+            "type": "string"
+          },
+          "current_grade": {
+            "$ref": "#/components/schemas/GradeRevision"
+          },
+          "current_scale": {
+            "$ref": "#/components/schemas/GradeScale"
+          },
+          "disputed_grade": {
+            "$ref": "#/components/schemas/GradeRevision"
+          },
+          "observed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Grade"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "enum": [
+              "manual_change",
+              "scale_changed"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "schema_version": {
+            "const": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema_version",
+          "conflict_id",
+          "reason",
+          "disputed_grade",
+          "current_grade",
+          "observed",
+          "current_scale",
+          "automatic_proposal",
+          "approved_grade",
+          "approved_action",
+          "approval_expires_at"
+        ],
+        "title": "GradeConflictView",
+        "type": "object"
+      },
+      "GradeResolution": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/GradeAction"
+          },
+          "conflict_id": {
+            "format": "uuid",
+            "title": "Conflict Id",
+            "type": "string"
+          },
+          "expected_revision": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "grade": {
+            "$ref": "#/components/schemas/Grade"
+          },
+          "reason": {
+            "maxLength": 1000,
+            "pattern": "\\S",
+            "title": "Reason",
+            "type": "string"
+          },
+          "schema_version": {
+            "const": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema_version",
+          "conflict_id",
+          "expected_revision",
+          "action",
+          "grade",
+          "reason"
+        ],
+        "title": "GradeResolution",
         "type": "object"
       },
       "GradeRevision": {
@@ -4198,6 +4449,163 @@
         "title": "JournalIndex",
         "type": "object"
       },
+      "JournalIndexV11": {
+        "additionalProperties": false,
+        "properties": {
+          "bindings": {
+            "items": {
+              "$ref": "#/components/schemas/JournalBinding"
+            },
+            "title": "Bindings",
+            "type": "array"
+          },
+          "clock_id": {
+            "pattern": "\\S",
+            "title": "Clock Id",
+            "type": "string"
+          },
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/JournalDevice"
+            },
+            "title": "Devices",
+            "type": "array"
+          },
+          "end_ns": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "End Ns",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "image_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Image Sha256",
+            "type": "string"
+          },
+          "kind": {
+            "const": "journal_index",
+            "title": "Kind",
+            "type": "string"
+          },
+          "operations": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Operations",
+            "type": "integer"
+          },
+          "report_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Report Sha256",
+            "type": "string"
+          },
+          "requirements": {
+            "$ref": "#/components/schemas/HardwareRequirements"
+          },
+          "resets": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Resets",
+            "type": "integer"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "runner_version": {
+            "pattern": "\\S",
+            "title": "Runner Version",
+            "type": "string"
+          },
+          "scenario": {
+            "pattern": "\\S",
+            "title": "Scenario",
+            "type": "string"
+          },
+          "scenario_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Scenario Sha256",
+            "type": "string"
+          },
+          "schema_version": {
+            "const": "1.1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "start_ns": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Start Ns",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "completed",
+              "aborted",
+              "technical_error",
+              "limit_exceeded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/JournalStepV11"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "tests": {
+            "items": {
+              "$ref": "#/components/schemas/JournalTest"
+            },
+            "title": "Tests",
+            "type": "array"
+          },
+          "transmissions": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Transmissions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "schema_version",
+          "kind",
+          "run_id",
+          "report_sha256",
+          "scenario",
+          "scenario_sha256",
+          "image_sha256",
+          "requirements",
+          "clock_id",
+          "bindings",
+          "devices",
+          "start_ns",
+          "end_ns",
+          "runner_version",
+          "status",
+          "error",
+          "operations",
+          "resets",
+          "transmissions",
+          "tests",
+          "steps"
+        ],
+        "title": "JournalIndexV11",
+        "type": "object"
+      },
       "JournalStep": {
         "additionalProperties": false,
         "properties": {
@@ -4329,6 +4737,139 @@
           "late"
         ],
         "title": "JournalStep",
+        "type": "object"
+      },
+      "JournalStepV11": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "end_ns": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "End Ns",
+            "type": "integer"
+          },
+          "endpoint": {
+            "anyOf": [
+              {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint"
+          },
+          "iteration": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Iteration",
+            "type": "integer"
+          },
+          "late": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecordRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "measurement": {
+            "anyOf": [
+              {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measurement"
+          },
+          "operation": {
+            "pattern": "\\S",
+            "title": "Operation",
+            "type": "string"
+          },
+          "path": {
+            "pattern": "\\S",
+            "title": "Path",
+            "type": "string"
+          },
+          "phase": {
+            "pattern": "\\S",
+            "title": "Phase",
+            "type": "string"
+          },
+          "reading": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecordRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "start_ns": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Start Ns",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "completed",
+              "skipped",
+              "timeout",
+              "interrupted",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "test": {
+            "anyOf": [
+              {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test"
+          }
+        },
+        "required": [
+          "test",
+          "iteration",
+          "phase",
+          "operation",
+          "path",
+          "start_ns",
+          "end_ns",
+          "status",
+          "measurement",
+          "endpoint",
+          "detail",
+          "reading",
+          "late"
+        ],
+        "title": "JournalStepV11",
         "type": "object"
       },
       "JournalTest": {
@@ -6909,6 +7450,27 @@
         "title": "RepeatStep",
         "type": "object"
       },
+      "ReportCriterion": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "\\S",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "pattern": "\\S",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ReportCriterion",
+        "type": "object"
+      },
       "ReportMode": {
         "enum": [
           "minimal",
@@ -6959,6 +7521,36 @@
           "visible_details"
         ],
         "title": "ReportPolicy",
+        "type": "object"
+      },
+      "ReportTiming": {
+        "additionalProperties": false,
+        "properties": {
+          "criterion_ids": {
+            "items": {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "title": "Criterion Ids",
+            "type": "array"
+          },
+          "id": {
+            "pattern": "\\S",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "pattern": "\\S",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "criterion_ids"
+        ],
+        "title": "ReportTiming",
         "type": "object"
       },
       "ResetLink": {
@@ -7037,6 +7629,52 @@
           "reset"
         ],
         "title": "ResetStep",
+        "type": "object"
+      },
+      "ResolutionApproval": {
+        "additionalProperties": false,
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/CourseAccess"
+          },
+          "action": {
+            "$ref": "#/components/schemas/GradeAction"
+          },
+          "attempt_id": {
+            "format": "uuid",
+            "title": "Attempt Id",
+            "type": "string"
+          },
+          "conflict_id": {
+            "format": "uuid",
+            "title": "Conflict Id",
+            "type": "string"
+          },
+          "expected_revision": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "grade": {
+            "$ref": "#/components/schemas/Grade"
+          },
+          "schema_version": {
+            "const": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema_version",
+          "access",
+          "attempt_id",
+          "conflict_id",
+          "expected_revision",
+          "grade",
+          "action"
+        ],
+        "title": "ResolutionApproval",
         "type": "object"
       },
       "ResultManifest": {
@@ -10059,6 +10697,127 @@
         }
       }
     },
+    "/api/v1/lms/attempts/{id}/conflict-observations": {
+      "post": {
+        "operationId": "updateGradeConflict",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConflictObservation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryState"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request failed",
+            "headers": {
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "lms": []
+          }
+        ],
+        "tags": [
+          "lms"
+        ],
+        "x-idempotency": "attempt-revision-observation",
+        "x-lms-errors": {
+          "revision_conflict": 409
+        }
+      }
+    },
     "/api/v1/lms/attempts/{id}/conflicts": {
       "post": {
         "operationId": "reportGradeConflict",
@@ -10654,6 +11413,118 @@
         }
       }
     },
+    "/api/v1/lms/resolution-approvals": {
+      "post": {
+        "operationId": "approveResolution",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolutionApproval"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessReceipt"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request failed",
+            "headers": {
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "lms": []
+          }
+        ],
+        "tags": [
+          "lms"
+        ],
+        "x-idempotency": "single-use",
+        "x-lms-errors": {
+          "forbidden": 403,
+          "revision_conflict": 409
+        }
+      }
+    },
     "/api/v1/lms/teacher-links": {
       "post": {
         "operationId": "linkTeacher",
@@ -10776,6 +11647,7 @@
             "required": true,
             "schema": {
               "enum": [
+                "1.1",
                 "1.0"
               ],
               "type": "string"
@@ -10917,6 +11789,7 @@
             "required": true,
             "schema": {
               "enum": [
+                "1.1",
                 "1.0"
               ],
               "type": "string"
@@ -11049,6 +11922,7 @@
             "required": true,
             "schema": {
               "enum": [
+                "1.1",
                 "1.0"
               ],
               "type": "string"
@@ -11294,6 +12168,7 @@
             "required": true,
             "schema": {
               "enum": [
+                "1.1",
                 "1.0"
               ],
               "type": "string"
@@ -11416,6 +12291,7 @@
             "required": true,
             "schema": {
               "enum": [
+                "1.1",
                 "1.0"
               ],
               "type": "string"
@@ -11554,6 +12430,7 @@
             "required": true,
             "schema": {
               "enum": [
+                "1.1",
                 "1.0"
               ],
               "type": "string"
@@ -11702,6 +12579,7 @@
             "required": true,
             "schema": {
               "enum": [
+                "1.1",
                 "1.0"
               ],
               "type": "string"
@@ -11851,6 +12729,7 @@
             "required": true,
             "schema": {
               "enum": [
+                "1.1",
                 "1.0"
               ],
               "type": "string"
@@ -11986,6 +12865,7 @@
             "required": true,
             "schema": {
               "enum": [
+                "1.1",
                 "1.0"
               ],
               "type": "string"
@@ -12159,6 +13039,7 @@
             "required": true,
             "schema": {
               "enum": [
+                "1.1",
                 "1.0"
               ],
               "type": "string"
@@ -12309,6 +13190,7 @@
             "required": true,
             "schema": {
               "enum": [
+                "1.1",
                 "1.0"
               ],
               "type": "string"
@@ -12438,6 +13320,7 @@
             "required": true,
             "schema": {
               "enum": [
+                "1.1",
                 "1.0"
               ],
               "type": "string"
@@ -12555,6 +13438,116 @@
       }
     },
     "/api/v1/staff/assignments/{id}/report-policy": {
+      "get": {
+        "operationId": "getReportPolicy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentReportPolicy"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request failed",
+            "headers": {
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          }
+        ],
+        "tags": [
+          "staff"
+        ],
+        "x-idempotency": "safe",
+        "x-staff-errors": {
+          "forbidden": 403,
+          "not_found": 404
+        }
+      },
       "put": {
         "operationId": "setReportPolicy",
         "parameters": [
@@ -12689,7 +13682,6 @@
           "staff"
         ],
         "x-idempotency": "staff-key",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
@@ -13079,6 +14071,262 @@
         "x-staff-errors": {
           "forbidden": 403,
           "not_found": 404
+        }
+      }
+    },
+    "/api/v1/staff/attempts/{id}/grade-conflict": {
+      "get": {
+        "operationId": "getGradeConflict",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GradeConflictView"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request failed",
+            "headers": {
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          }
+        ],
+        "tags": [
+          "staff"
+        ],
+        "x-idempotency": "safe",
+        "x-staff-errors": {
+          "forbidden": 403,
+          "not_found": 404
+        }
+      }
+    },
+    "/api/v1/staff/attempts/{id}/grade-resolutions": {
+      "post": {
+        "operationId": "resolveGradeConflict",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GradeResolution"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GradeRevision"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request failed",
+            "headers": {
+              "X-Request-ID": {
+                "required": true,
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "csrf": [],
+            "staff": []
+          }
+        ],
+        "tags": [
+          "staff"
+        ],
+        "x-idempotency": "staff-key",
+        "x-staff-errors": {
+          "csrf_failed": 403,
+          "forbidden": 403,
+          "idempotency_conflict": 409,
+          "not_found": 404,
+          "revision_conflict": 409
         }
       }
     },
@@ -13473,7 +14721,6 @@
           "staff"
         ],
         "x-idempotency": "staff-key",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
@@ -13618,7 +14865,6 @@
           "staff"
         ],
         "x-idempotency": "staff-key",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
@@ -13763,7 +15009,6 @@
           "staff"
         ],
         "x-idempotency": "single-use",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
@@ -15109,7 +16354,6 @@
           "staff"
         ],
         "x-idempotency": "safe",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "forbidden": 403,
           "not_found": 404
@@ -15404,7 +16648,6 @@
           "staff"
         ],
         "x-idempotency": "safe",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "forbidden": 403,
           "not_found": 404
@@ -15544,7 +16787,6 @@
           "staff"
         ],
         "x-idempotency": "staff-key",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
@@ -16648,7 +17890,6 @@
           "staff"
         ],
         "x-idempotency": "safe",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "forbidden": 403,
           "not_found": 404
@@ -16781,7 +18022,6 @@
           "staff"
         ],
         "x-idempotency": "staff-key",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
@@ -16896,7 +18136,6 @@
           "staff"
         ],
         "x-idempotency": "safe",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "forbidden": 403,
           "not_found": 404
@@ -17038,7 +18277,6 @@
           "staff"
         ],
         "x-idempotency": "staff-key",
-        "x-implementation-status": "planned",
         "x-staff-errors": {
           "csrf_failed": 403,
           "forbidden": 403,
