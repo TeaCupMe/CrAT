@@ -845,6 +845,214 @@ def _deliveries(
     return rubric.reference(), deliveries
 
 
+def test_moodle_catalog_and_binding_routes(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from crat_contracts.staff import Login
+    from crat_server import lms_catalog, lms_http, lms_keys, sessions
+    from crat_server.main import app
+
+    monkeypatch.setattr(lms_http, "staff_engine", lambda: engine)
+    instance = uuid4()
+    _, deliveries = _deliveries(engine, uuid4())
+    (old, _), (new, _) = deliveries
+    lab = sessions.DEFAULT_LAB
+    with engine.begin() as db:
+        secret = lms_keys.issue(db, instance)
+        foreign = lms_keys.issue(db, uuid4())
+        login = Login(schema_version="1.0", username="teacher", password="private-2")
+        teacher = sessions.create_user(db, login, "Teacher")
+        db.execute(
+            text("""
+            INSERT INTO lab_members(lab_id,staff_id,roles)
+            VALUES(:lab,:teacher,ARRAY['teacher'])
+        """),
+            {"lab": lab, "teacher": teacher},
+        )
+        code = lms_catalog.issue_code(db, instance, teacher)
+        for meta in (old, new):
+            lms_catalog.publish_check(
+                db, lab, meta.check_version_id, "Lab", public_criteria=("initialization",)
+            )
+        assert (
+            db.scalar(text("SELECT digest FROM lms_link_codes"))
+            == hashlib.sha256(code.encode()).digest()
+        )
+
+    prefix = "/api/v1/lms"
+    wire = {"schema_version": "1.0", "teacher_id": "12", "code": code}
+    headers = {"Authorization": "Bearer " + secret}
+    wrong = {"Authorization": "Bearer " + foreign}
+    url = prefix + "/teacher-links"
+    with TestClient(app, base_url="https://testserver") as client:
+        assert client.post(url, json=wire).status_code == 401
+        assert client.post(url, json=wire, headers=wrong).status_code == 401
+        client.headers.update(headers)
+        linked = client.post(url, json=wire)
+        assert linked.status_code == 200 and code not in linked.text
+        assert linked.headers["cache-control"] == "no-store"
+        assert client.post(url, json=wire).json()["code"] == "invalid_link_code"
+        with engine.begin() as db:
+            expired = lms_catalog.issue_code(db, instance, teacher)
+            db.execute(text("UPDATE lms_link_codes SET expires_at=now()"))
+        assert client.post(url, json=wire | {"code": expired}).status_code == 401
+        with engine.begin() as db:
+            replacement = lms_catalog.issue_code(db, instance, teacher)
+        assert client.post(url, json=wire | {"code": replacement}).json() == linked.json()
+
+        context = {
+            "schema_version": "1.0",
+            "teacher_id": "12",
+            "link_id": linked.json()["id"],
+            "course_id": old.course_id,
+            "assignment_id": old.assignment_id,
+        }
+        catalog = prefix + "/check-catalog"
+        assert client.post(catalog, json=context, headers=wrong).status_code == 403
+        assert client.post(catalog, json=context | {"teacher_id": "13"}).status_code == 403
+        assert client.post(catalog, json=context | {"course_id": "\x00"}).status_code == 422
+        assert {
+            row["version"]["id"] for row in client.post(catalog, json=context).json()["items"]
+        } == {str(old.check_version_id), str(new.check_version_id)}
+        bindings = prefix + "/bindings"
+        request = context | {
+            "check_version_id": str(old.check_version_id),
+            "request_id": str(uuid4()),
+            "previous_id": None,
+        }
+        assert (
+            client.post(bindings, json=request | {"check_version_id": str(uuid4())}).status_code
+            == 403
+        )
+        bound = client.post(bindings, json=request)
+        assert bound.status_code == 200
+        change = request | {"check_version_id": str(new.check_version_id)}
+        assert client.post(bindings, json=change).json()["code"] == "request_conflict"
+        change["request_id"] = str(uuid4())
+        assert client.post(bindings, json=change).json()["code"] == "binding_conflict"
+        change["previous_id"] = bound.json()["id"]
+        newer = client.post(bindings, json=change)
+        assert newer.status_code == 200 and newer.json()["id"] != bound.json()["id"]
+        assert client.post(bindings, json=request).json() == bound.json()
+        assert client.post(bindings, json=change | {"request_id": str(uuid4())}).status_code == 409
+        with engine.begin() as db:
+            assert (
+                str(db.scalar(text("SELECT binding_id FROM lms_current_bindings")))
+                == newer.json()["id"]
+            )
+            db.execute(text("UPDATE lab_members SET roles=ARRAY['admin']"))
+        assert client.post(catalog, json=context).json()["items"] == []
+        assert client.post(bindings, json=change).status_code == 403
+
+
+def test_moodle_public_results_and_delivery_routes(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from crat_contracts.attempts import GradeRevision, GradeScale
+    from crat_contracts.moodle import GradeAcknowledgement, StudentReport
+    from crat_server import lms_http, lms_keys
+    from crat_server.lms_results import save_result
+    from crat_server.main import app
+
+    monkeypatch.setattr(lms_http, "staff_engine", lambda: engine)
+    monkeypatch.setenv("CRAT_ARTIFACT_ROOT", str(tmp_path))
+    instance = uuid4()
+    _, deliveries = _deliveries(engine, instance)
+    original, image = deliveries[0]
+    with engine.begin() as db:
+        secret = lms_keys.issue(db, instance)
+        wrong = {"Authorization": "Bearer " + lms_keys.issue(db, uuid4())}
+    service = Attempts(engine, LocalFiles(tmp_path))
+    attempt = service.submit(instance, original, image)
+    address = {
+        "course_id": original.course_id,
+        "assignment_id": original.assignment_id,
+        "student_id": original.student_id,
+    }
+    url = "/api/v1/lms/attempts/" + str(attempt.id)
+    report_url = url + "/report"
+    ack = url + "/acknowledgements"
+    conflicts = url + "/conflicts"
+    grade = GradeRevision(revision=1, value="85", scale=original.scale)
+    report = StudentReport(schema_version="1.0", attempt_id=attempt.id, revision=1, mode="minimal")
+    receipt = GradeAcknowledgement(
+        schema_version="1.0", address=attempt.address, grade=grade
+    ).model_dump(mode="json")
+    with TestClient(
+        app, base_url="https://testserver", headers={"Authorization": "Bearer " + secret}
+    ) as client:
+        assert client.get(report_url, params=address).status_code == 404
+        assert client.post(ack, json=receipt).status_code == 409
+        with engine.begin() as db:
+            save_result(db, attempt.id, grade, report, "OK")
+            save_result(db, attempt.id, grade, report, "OK")
+            with pytest.raises(ApiProblem, match="409"):
+                save_result(db, attempt.id, grade, report, "Changed")
+        approved = service.submit(instance, original, image)
+        assert (
+            approved.status == "COMPLETED" and approved.grade == grade and approved.feedback == "OK"
+        )
+        assert client.get(url, params=address).json() == approved.model_dump(mode="json")
+        assert client.get(report_url, params=address, headers=wrong).status_code == 404
+        for field in address:
+            assert client.get(report_url, params=address | {field: "other"}).status_code == 404
+        assert (
+            client.get(report_url, params=address | {"student_id": ["19", "20"]}).status_code == 400
+        )
+        public = client.get(report_url, params=address)
+        assert (
+            public.json() == report.model_dump(mode="json")
+            and public.headers["cache-control"] == "no-store"
+        )
+        assert client.post(ack, json=receipt, headers=wrong).status_code == 404
+        other = receipt | {"address": receipt["address"] | {"attempt_number": 42}}
+        assert client.post(ack, json=other).status_code == 404
+        altered = receipt | {"grade": receipt["grade"] | {"value": "87"}}
+        assert client.post(ack, json=altered).status_code == 409
+        conflict = receipt | {
+            "reason": "scale_changed",
+            "current_scale": {"maximum": "5"},
+            "observed": None,
+        }
+        blocked = client.post(conflicts, json=conflict)
+        assert blocked.status_code == 200 and blocked.json()["conflict_id"]
+        assert client.post(conflicts, json=conflict).json() == blocked.json()
+        assert client.post(ack, json=receipt).json()["code"] == "delivery_blocked"
+        resolution = UUID(blocked.json()["conflict_id"])
+        revised = GradeRevision(revision=2, value="4.25", scale=GradeScale(maximum="5"))
+        updated = report.model_copy(update={"revision": 2})
+        with engine.begin() as db:
+            with pytest.raises(ApiProblem) as exc:
+                save_result(db, attempt.id, revised, updated)
+            assert exc.value.code == "delivery_blocked"
+            with pytest.raises(ApiProblem) as exc:
+                save_result(
+                    db,
+                    attempt.id,
+                    grade.model_copy(update={"revision": 2}),
+                    updated,
+                    resolution_id=resolution,
+                )
+            assert exc.value.code == "scale_mismatch"
+            save_result(db, attempt.id, revised, updated, resolution_id=resolution)
+            save_result(db, attempt.id, grade, report, "OK")
+        fresh = client.get(url, params=address).json()
+        assert fresh["grade"] == revised.model_dump(mode="json") and fresh["resolution_id"] == str(
+            resolution
+        )
+        assert client.get(report_url, params=address).json()["revision"] == 2
+        assert client.post(conflicts, json=conflict).status_code == 409
+        second = receipt | {"grade": fresh["grade"]}
+        for msg in (second, second, receipt):
+            confirmed = client.post(ack, json=msg)
+            assert confirmed.json()["acknowledged_revision"] == 2
+            assert confirmed.json()["conflict_id"] is None
+        with engine.begin() as db:
+            assert db.scalar(text("SELECT count(*) FROM lms_results")) == 2
+
+
 def test_dut_selection_after_rebinding(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
