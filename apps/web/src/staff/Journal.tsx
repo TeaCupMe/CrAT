@@ -112,8 +112,8 @@ function Detail({ api, row, onSaved }: { api: StaffClient; row: Row; onSaved: ()
 
 type Filter = { search?: string; status?: Row["status"]; assignment_id?: string; cursor?: string };
 
-export function Journal({ api, lab }: ScreenProps) {
-  const [filter, change] = useState<Filter>({});
+export function Journal({ api, lab, initialAssignment }: ScreenProps & { initialAssignment?: string }) {
+  const [filter, change] = useState<Filter>({ assignment_id: initialAssignment });
   const [page, setPage] = useState<Schema["AttemptPage"]>();
   const [selected, select] = useState("");
   const [failed, fail] = useState(false);
