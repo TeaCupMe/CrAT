@@ -15,8 +15,9 @@ from crat_contracts import api
 from crat_contracts.attempts import VersionRef
 from crat_contracts.common import Artifact
 from crat_contracts.rest import API_PREFIX, SUPPORTED, ErrorResponse
+from crat_contracts.runs import RunStatus
 
-from . import runner_results, runner_store
+from . import pa1, runner_results, runner_store
 from .artifacts import Artifacts, IntegrityError, artifact_transaction, configured_files
 from .authorization import authorize
 from .catalog import physical_operation
@@ -184,6 +185,10 @@ def download(request: Request, response: Response, id: UUID, kind: str) -> Respo
     with _command(request, response) as runner:
         run = runner.load(id)
         file = run.download(now(runner.db), _lease_header(request), kind)
+        if runner.physical and kind == "firmware":
+            if run.status not in (RunStatus.ASSIGNED, RunStatus.PREPARING):
+                raise ApiProblem(409, "invalid_transition")
+            pa1.require_permit(runner.db, runner.bench["bench_id"], running=True)
         source = scenario_source(runner.db, run.assignment) if kind == "scenario" else None
         return _file(runner.db, file, scenario=source)
 

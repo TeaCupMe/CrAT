@@ -627,6 +627,8 @@ class Runner:
             if previous["run_id"] is None:
                 return None
             existing = self.load(previous["run_id"])
+            if self.physical and existing.status == RunStatus.ASSIGNED:
+                pa1.require_permit(self.db, self.bench["bench_id"], running=True)
             return existing.replay_claim(now(self.db), body)
         if ticket is not None:
             self.db.execute(
@@ -829,6 +831,8 @@ class Runner:
 
     def renew(self, run_id: UUID, body: api.Renewal) -> api.Lease:
         run = self.load(run_id)
+        if self.physical and run.status in (RunStatus.ASSIGNED, RunStatus.PREPARING):
+            pa1.require_permit(self.db, self.bench["bench_id"], running=True)
         params = {"id": run_id, "request": body.request_id}
         if not self.db.scalar(
             text("""
@@ -859,6 +863,8 @@ class Runner:
         run = self.load(run_id)
         previous = run.status
         if self.physical:
+            if previous != RunStatus.PREPARING:
+                raise ApiProblem(409, "invalid_transition")
             attempt = pa1.require_permit(self.db, self.bench["bench_id"], running=True)
             origin = run.assignment.run.origin
             if (
@@ -911,6 +917,15 @@ def main() -> None:
     with database().begin() as db:
         args = parser.parse_args()
         if args.action == "revoke":
+            if (
+                db.scalar(
+                    text("SELECT mode FROM runner_benches WHERE bench_id=:id"), {"id": args.bench}
+                )
+                == "physical"
+            ):
+                parser.error(
+                    "Используйте pa1_admin revoke с идентификатором оператора и основанием"
+                )
             revoke(db, args.bench)
         else:
             token = issue_invitation(

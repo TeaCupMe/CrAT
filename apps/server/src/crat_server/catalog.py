@@ -499,6 +499,16 @@ def operation(endpoint: Endpoint) -> Json:
     if endpoint.operation in _PHYSICAL:
         physical = operation(_PHYSICAL[endpoint.operation])
         physical["operationId"] = endpoint.operation
+        if endpoint.operation == "physicalStartFlashing":
+            physical["x-idempotency"] = "single-use"
+        if endpoint.operation in {
+            "physicalStartFlashing",
+            "physicalRegisterRunner",
+            "physicalClaimRun",
+            "physicalRenewLease",
+            "physicalDownloadRunFile",
+        }:
+            physical["x-runner-errors"]["forbidden"] = 403
         for parameter in physical["parameters"]:
             if parameter["name"] == api.PROTOCOL_HEADER:
                 parameter["schema"]["enum"] = ["1.1"]

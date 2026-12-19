@@ -193,14 +193,18 @@ class Control:
         )
         assert result.status_code == 204, result.text
 
-    def finish(self) -> api.Assignment:
+    def finish(self, *, late: bool = False) -> api.Assignment:
         job = self.prepare()
         assert self.client.post(
             self.run + "/flashing", headers=self.auth, json=self.lease
         ).is_success
+        assert (
+            self.client.post(self.run + "/flashing", headers=self.auth, json=self.lease).status_code
+            == 409
+        )
         self.progress("EXECUTING", 2)
         self.progress("UPLOADING", 3)
-        report, _, _ = synthetic_capture()
+        report, _, _ = synthetic_capture(late=late)
         for step in report.steps:
             item = step.reading
             if item and item.source.instrument == "host_gpio":
@@ -292,3 +296,42 @@ def test_pa1_control_revoke(control: Control) -> None:
         assert db.execute(
             text("SELECT status,flash_count FROM attempts WHERE id=:id"), {"id": control.attempt}
         ).one() == ("TECHNICAL_ERROR", 0)
+
+
+def test_pa1_control_partial_does_not_grade(control: Control) -> None:
+    control.finish(late=True)
+    result = evaluation_worker.process_one(control.engine, LocalFiles(control.root))
+    assert result and result.status == "SUCCEEDED"
+    with control.engine.begin() as db:
+        assert db.execute(text("SELECT status,grade FROM attempts")).one() == (
+            "TECHNICAL_ERROR",
+            None,
+        )
+        assert not db.scalar(text("SELECT 1 FROM lms_results"))
+
+
+def test_pa1_control_technical_teacher(control: Control) -> None:
+    target = control.root / "teacher"
+    with control.engine.begin() as db:
+        account, login = pa1_admin.teacher(db, control.actor, control.instance, target)
+        assert account != control.actor and login.startswith("pa1-")
+        assert db.execute(
+            text("""
+            SELECT u.can_create_laboratory,m.lab_id,m.roles FROM staff_users u
+            JOIN lab_members m ON m.staff_id=u.id WHERE u.id=:id
+        """),
+            {"id": account},
+        ).one() == (False, pa1.LAB, ["teacher"])
+        with pytest.raises(ValueError):
+            pa1_admin.invite(db, account, control.attempt, "No permission")
+        with pytest.raises(FileExistsError):
+            pa1_admin.teacher(db, control.actor, control.instance, target)
+    link = control.client.post(
+        K4 + "/teacher-links",
+        headers=control.moodle,
+        json=VERSION | {"code": (target / "code").read_text(), "teacher_id": "333"},
+    )
+    assert link.is_success, link.text
+    assert len((target / "password").read_text()) > 32
+    with control.engine.begin() as db:
+        assert db.scalar(text("SELECT count(*) FROM lms_teacher_links")) == 2

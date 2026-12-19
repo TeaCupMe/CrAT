@@ -5,18 +5,21 @@ import json
 import os
 from hashlib import sha256
 from pathlib import Path
+from secrets import token_urlsafe
 from uuid import UUID, uuid4
 
 from sqlalchemy import Connection, text
 
+from crat_contracts.staff import Login
 from crat_scenario import parse_scenario
 
 from . import pa1
 from .content import Content, Version
 from .database import database
 from .documents import Kind
-from .lms_catalog import publish_check
+from .lms_catalog import issue_code, publish_check
 from .runner_store import issue_invitation, revoke
+from .sessions import create_user
 
 
 def _audit(db: Connection, actor: UUID, action: str, target: UUID, reason: str) -> None:
@@ -103,8 +106,51 @@ def provision(db: Connection, staff: UUID, examples: Path) -> UUID:
     return check.id
 
 
+def _secret(path: Path, value: str) -> None:
+    with os.fdopen(
+        os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w", encoding="ascii"
+    ) as output:
+        output.write(value)
+        output.flush()
+        os.fsync(output.fileno())
+
+
+def teacher(db: Connection, actor: UUID, instance: UUID, output: Path) -> tuple[UUID, str]:
+    """Create an isolated login. Never claim an existing account or reuse its Moodle link."""
+    if not db.scalar(
+        text("""
+        SELECT 1 FROM lab_members m WHERE m.staff_id=:actor AND m.lab_id=:lab
+          AND 'admin'=ANY(m.roles) AND EXISTS(SELECT FROM pa1_control)
+          AND EXISTS(SELECT FROM lms_keys WHERE instance_id=:instance)
+        FOR SHARE OF m
+    """),
+        {"actor": actor, "lab": pa1.LAB, "instance": instance},
+    ):
+        raise ValueError("Требуются администратор физической лаборатории и настроенная LMS")
+    output.mkdir(mode=0o700)
+    login = Login(
+        schema_version="1.0", username="pa1-" + uuid4().hex[:16], password=token_urlsafe(32)
+    )
+    user = create_user(db, login, "Преподаватель демонстрации PA1")
+    db.execute(
+        text("""
+        INSERT INTO lab_members(lab_id,staff_id,roles) VALUES(:lab,:staff,ARRAY['teacher'])
+    """),
+        {"lab": pa1.LAB, "staff": user},
+    )
+    _audit(db, actor, "createPhysicalTeacher", user, "Отдельный преподаватель демонстрации")
+    _secret(output / "password", login.password)
+    _secret(output / "code", issue_code(db, instance, user))
+    return user, login.username
+
+
 def invite(db: Connection, staff: UUID, attempt: UUID, reason: str) -> tuple[UUID, str]:
-    if not reason.strip() or len(reason) > 1024 or not pa1.authorized(db, staff):
+    if (
+        not reason.strip()
+        or "\x00" in reason
+        or len(reason) > 1024
+        or not pa1.authorized(db, staff)
+    ):
         raise ValueError("Требуются основание и права инженера в физической лаборатории")
     db.execute(text("SELECT pg_advisory_xact_lock(152495604)"))
     pa1.expire_permits(db)
@@ -149,7 +195,12 @@ def invite(db: Connection, staff: UUID, attempt: UUID, reason: str) -> tuple[UUI
 
 
 def cancel(db: Connection, staff: UUID, bench: UUID, reason: str) -> None:
-    if not reason.strip() or len(reason) > 1024 or not pa1.authorized(db, staff):
+    if (
+        not reason.strip()
+        or "\x00" in reason
+        or len(reason) > 1024
+        or not pa1.authorized(db, staff)
+    ):
         raise ValueError("Проверьте права и основание")
     attempt = db.scalar(
         text("SELECT attempt_id FROM pa1_permits WHERE bench_id=:bench"), {"bench": bench}
@@ -171,6 +222,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("provision").add_argument("staff", type=UUID)
+    new_teacher = commands.add_parser("teacher")
+    new_teacher.add_argument("staff", type=UUID)
+    new_teacher.add_argument("output", type=Path)
     grant = commands.add_parser("invite")
     grant.add_argument("staff", type=UUID)
     grant.add_argument("attempt", type=UUID)
@@ -185,14 +239,14 @@ def main() -> None:
         with database().begin() as db:
             if args.command == "provision":
                 print("Lab", pa1.LAB, "Check", provision(db, args.staff, Path("examples")))
+            elif args.command == "teacher":
+                user, username = teacher(
+                    db, args.staff, UUID(os.environ["CRAT_MOODLE_INSTANCE"]), args.output
+                )
+                print("Teacher", user, "Login", username)
             elif args.command == "invite":
                 bench, token = invite(db, args.staff, args.attempt, args.reason)
-                with os.fdopen(
-                    os.open(args.output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600),
-                    "w",
-                    encoding="ascii",
-                ) as output:
-                    output.write(token)
+                _secret(args.output, token)
                 print(
                     "Bench",
                     bench,
