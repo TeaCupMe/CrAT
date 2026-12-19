@@ -1,0 +1,332 @@
+"""K5 virtual benches. Every configuration change locks the same row as K2."""
+
+from collections.abc import Generator
+from contextlib import contextmanager
+from typing import Annotated
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, Query, Request
+from sqlalchemy import Connection, RowMapping, text
+
+from crat_contracts import api, staff
+from crat_contracts.attempts import VersionRef
+from crat_contracts.rest import API_PREFIX, ErrorResponse, PageQuery
+
+from . import recalculations
+from . import runner_store as runners
+from . import staff_access as access
+from .authorization import Principal
+from .home_exchange import DEMO_LAB
+from .idempotency import command_key, execute_once
+from .jobs import Jobs
+from .pagination import Pagination, Position
+from .rest import ApiProblem
+from .sessions import authenticate
+
+router = APIRouter(
+    prefix=API_PREFIX + "/staff",
+    dependencies=[Depends(access.private_response)],
+    responses={422: {"model": ErrorResponse}},
+)
+
+# Never include the credential digests or lease IDs in the staff projection.
+BENCHES = f"""
+    SELECT b.bench_id,b.lab_id,b.name,b.revision,b.created_at,b.profile_id,b.maintenance,
+        b.heartbeat,b.heartbeat_at,b.registered_at,b.token_digest IS NOT NULL AS registered,
+        b.invite_expires>statement_timestamp() AS invited,p.version_number,p.sha256,
+        EXISTS(SELECT 1 FROM runner_runs WHERE bench_id=b.bench_id AND {runners.ACTIVE}) AS busy,
+        (SELECT action FROM bench_operations WHERE bench_id=b.bench_id
+           AND status IN ('PENDING','RUNNING')) AS pending,
+        statement_timestamp() AS observed
+    FROM runner_benches b JOIN published_versions p ON p.id=b.profile_id
+"""
+
+
+@contextmanager
+def session(request: Request) -> Generator[tuple[Connection, Principal], None, None]:
+    if request.url.scheme != "https":
+        raise ApiProblem(403, "forbidden")
+    with access.staff_engine().begin() as db:
+        yield db, authenticate(db, request)
+
+
+def _bench(row: RowMapping) -> staff.Bench:
+    profile = VersionRef(id=row["profile_id"], version=row["version_number"], sha256=row["sha256"])
+    heartbeat = api.Heartbeat.model_validate(row["heartbeat"]) if row["heartbeat"] else None
+    recent = row["heartbeat_at"] or row["registered_at"]
+    problem = None
+    if not row["registered"]:
+        state = "UNREGISTERED"
+        if row["invited"]:
+            problem = "Выдано приглашение, ожидается регистрация"
+    elif row["maintenance"]:
+        state = "MAINTENANCE"
+    elif not recent or (row["observed"] - recent).total_seconds() >= runners.TIMING.offline_seconds:
+        state = "OFFLINE"
+    elif row["busy"]:
+        state = "BUSY"
+    elif row["pending"]:
+        state = "RECOVERING" if row["pending"] == "recover" else "SELF_TEST"
+    elif heartbeat is None or heartbeat.profile != profile:
+        state = "INITIALIZING"
+    elif heartbeat.state == "BUSY":
+        # The last busy heartbeat is not evidence that the bench is idle.
+        state = "RECOVERING"
+    else:
+        state = heartbeat.state
+    return staff.Bench.model_validate(
+        {
+            "schema_version": "1.0",
+            "id": row["bench_id"],
+            "name": row["name"],
+            "profile": profile,
+            "revision": row["revision"],
+            "state": state,
+            "last_seen": row["heartbeat_at"],
+            "problem": problem,
+            "instruments": heartbeat.instruments
+            if heartbeat and heartbeat.profile == profile
+            else (),
+        }
+    )
+
+
+def _row(db: Connection, id: UUID, *, lock: bool = False) -> RowMapping:
+    # Take a fresh snapshot after any concurrent registration, claim or edit.
+    if lock:
+        db.execute(text("SELECT 1 FROM runner_benches WHERE bench_id=:id FOR UPDATE"), {"id": id})
+    row = db.execute(text(BENCHES + " WHERE b.bench_id=:id"), {"id": id}).mappings().one_or_none()
+    if not row:
+        raise ApiProblem(404, "not_found")
+    return row
+
+
+def _authorized(db: Connection, actor: Principal, id: UUID) -> RowMapping:
+    row = _row(db, id, lock=True)
+    access.require(db, actor, row["lab_id"], "manage_benches")
+    return row
+
+
+def _check(row: RowMapping, body: staff.Revision) -> None:
+    if row["revision"] != body.expected_revision:
+        raise ApiProblem(409, "revision_conflict")
+    if row["busy"]:
+        raise ApiProblem(409, "bench_busy")
+
+
+def _profile(db: Connection, lab: UUID, name: str, id: UUID) -> None:
+    if lab == DEMO_LAB:
+        raise ApiProblem(403, "forbidden")
+    if "\x00" in name or not name.strip():
+        raise ApiProblem(422, "validation_error")
+    if not runners.profile_allowed(db, lab, id):
+        raise ApiProblem(404, "not_found")
+
+
+@router.get("/laboratories/{lab}/benches", operation_id="listBenches")
+def list_benches(
+    request: Request, lab: UUID, query: Annotated[PageQuery, Query()]
+) -> staff.BenchPage:
+    with session(request) as (db, actor):
+        # All three laboratory roles have test_run and may view virtual benches.
+        access.require(db, actor, lab, "test_run")
+        page = Pagination(access.cursor_secret(), actor, "listBenches", {"lab": str(lab)})
+        point = page.after(query)
+        rows = (
+            db.execute(
+                text(
+                    BENCHES
+                    + """
+            WHERE b.lab_id=:lab AND
+              (CAST(:time AS timestamptz) IS NULL OR (b.created_at,b.bench_id)<(:time,:id))
+            ORDER BY b.created_at DESC,b.bench_id DESC LIMIT :limit
+        """
+                ),
+                {
+                    "lab": lab,
+                    "limit": query.limit + 1,
+                    "time": point.created_at if point else None,
+                    "id": point.id if point else None,
+                },
+            )
+            .mappings()
+            .all()
+        )
+        chunk = page.page(
+            query, rows, lambda row: Position(created_at=row["created_at"], id=row["bench_id"])
+        )
+        return staff.BenchPage(
+            schema_version="1.0",
+            items=tuple(map(_bench, chunk.items)),
+            next_cursor=chunk.next_cursor,
+        )
+
+
+@router.post("/laboratories/{lab}/benches", operation_id="createBench")
+def create(request: Request, lab: UUID, body: staff.BenchConfig) -> staff.Bench:
+    with session(request) as (db, actor):
+        access.require(db, actor, lab, "manage_benches")
+        _profile(db, lab, body.name, body.profile_version_id)
+
+        def apply() -> staff.Bench:
+            id = uuid4()
+            db.execute(
+                text("""
+                INSERT INTO runner_benches(bench_id,lab_id,name,profile_id)
+                VALUES(:id,:lab,:name,:profile)
+            """),
+                {"id": id, "lab": lab, "name": body.name, "profile": body.profile_version_id},
+            )
+            access.audit(db, actor, lab, "createBench", id, str(body.profile_version_id))
+            return _bench(_row(db, id))
+
+        return execute_once(
+            db, actor, "createBench", command_key(request), lab, body, staff.Bench, apply
+        )
+
+
+@router.put("/benches/{id}", operation_id="updateBench")
+def update(request: Request, id: UUID, body: staff.UpdateBench) -> staff.Bench:
+    with session(request) as (db, actor):
+        row = _authorized(db, actor, id)
+        lab = row["lab_id"]
+        if body.profile_version_id != row["profile_id"]:
+            _profile(db, lab, body.name, body.profile_version_id)
+        elif "\x00" in body.name:
+            raise ApiProblem(422, "validation_error")
+
+        def apply() -> staff.Bench:
+            _check(row, body)
+            if (
+                row["invited"]
+                or row["pending"]
+                or (
+                    row["registered"]
+                    and not row["maintenance"]
+                    and row["profile_id"] != body.profile_version_id
+                )
+            ):
+                raise ApiProblem(409, "bench_busy")
+            db.execute(
+                text("""
+                UPDATE runner_benches SET revision=revision+1,name=:name,profile_id=:profile
+                WHERE bench_id=:id
+            """),
+                {"id": id, "name": body.name, "profile": body.profile_version_id},
+            )
+            access.audit(db, actor, lab, "updateBench", id, str(body.profile_version_id))
+            return _bench(_row(db, id))
+
+        return execute_once(
+            db, actor, "updateBench", command_key(request), id, body, staff.Bench, apply
+        )
+
+
+@router.post("/benches/{id}/registration-tokens", operation_id="issueRegistrationToken")
+def invite(request: Request, id: UUID, body: staff.Revision) -> staff.RegistrationToken:
+    with session(request) as (db, actor):
+        row = _authorized(db, actor, id)
+        # Reserve a one-shot command key. A replay must never return or mint a secret.
+        if not db.scalar(
+            text("""
+            INSERT INTO staff_command_results(actor_id,operation,request_key,fingerprint,response)
+            VALUES(:actor,'issueRegistrationToken',:key,:target,'{}')
+            ON CONFLICT DO NOTHING RETURNING 1
+        """),
+            {"actor": actor.id, "key": command_key(request), "target": str(id)},
+        ):
+            raise ApiProblem(409, "idempotency_conflict")
+        _check(row, body)
+        if row["invited"] or row["registered"]:
+            raise ApiProblem(409, "bench_busy")
+        try:
+            token = runners.issue_invitation(db, id, row["lab_id"], row["profile_id"])
+        except ValueError:
+            raise ApiProblem(409, "bench_busy") from None
+        expires = db.execute(
+            text("SELECT invite_expires FROM runner_benches WHERE bench_id=:id"), {"id": id}
+        ).scalar_one()
+        access.audit(db, actor, row["lab_id"], "issueRegistrationToken", id, "virtual")
+        return staff.RegistrationToken(schema_version="1.0", token=token, expires_at=expires)
+
+
+def _operation(db: Connection, actor: Principal, id: UUID) -> api.Operation:
+    row = db.execute(
+        text("""
+        SELECT b.lab_id,o.status FROM bench_operations o JOIN runner_benches b USING(bench_id)
+        WHERE o.id=:id AND o.actor_id=:actor
+    """),
+        {"id": id, "actor": actor.id},
+    ).one_or_none()
+    if not row:
+        raise ApiProblem(404, "not_found")
+    access.require(db, actor, row.lab_id, "manage_benches")
+    errors = ()
+    if row.status == "FAILED":
+        errors = (
+            api.ApiError(code="diagnostic_failed", message="Диагностика не пройдена или прервана"),
+        )
+    return api.Operation(
+        schema_version="1.0",
+        id=id,
+        status=row.status,
+        total=1,
+        processed=int(row.status in ("SUCCEEDED", "FAILED")),
+        errors=errors,
+    )
+
+
+@router.get("/operations/{id}", operation_id="getOperation")
+def operation(request: Request, id: UUID) -> api.Operation:
+    with session(request) as (db, actor):
+        row = recalculations.lookup(db, actor, id)
+        if row:
+            return recalculations.progress(id, Jobs(db).get(row["job_id"]), len(row["attempt_ids"]))
+        return _operation(db, actor, id)
+
+
+@router.post("/benches/{id}/commands", operation_id="commandBench", status_code=202)
+def command(request: Request, id: UUID, body: staff.BenchCommand) -> api.Operation:
+    with session(request) as (db, actor):
+        row = _authorized(db, actor, id)
+
+        def apply() -> api.Operation:
+            _check(row, body)
+            if "\x00" in body.reason:
+                raise ApiProblem(422, "validation_error")
+            maintenance = body.action == "maintenance"
+            if not row["registered"] or (body.action == "resume") != row["maintenance"]:
+                raise ApiProblem(409, "invalid_transition")
+            if row["pending"]:
+                if not maintenance:
+                    raise ApiProblem(409, "bench_busy")
+                runners.cancel_operation(db, id)
+            operation_id = uuid4()
+            db.execute(
+                text("""
+                UPDATE runner_benches SET maintenance=:maintenance,revision=revision+1
+                WHERE bench_id=:id
+            """),
+                {"id": id, "maintenance": maintenance},
+            )
+            db.execute(
+                text("""
+                INSERT INTO bench_operations(id,bench_id,actor_id,action,status)
+                VALUES(:id,:bench,:actor,:action,:status)
+            """),
+                {
+                    "id": operation_id,
+                    "bench": id,
+                    "actor": actor.id,
+                    "action": body.action,
+                    "status": "SUCCEEDED" if maintenance else "PENDING",
+                },
+            )
+            access.audit(
+                db, actor, row["lab_id"], "commandBench", id, body.action + " " + body.reason
+            )
+            return _operation(db, actor, operation_id)
+
+        return execute_once(
+            db, actor, "commandBench", command_key(request), id, body, api.Operation, apply
+        )

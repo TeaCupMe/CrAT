@@ -16,6 +16,7 @@ from .authorization import Principal
 from .content import Content
 from .grading import Evaluation
 from .pagination import Pagination, Position
+from .report_policy import unchanged
 from .rest import ApiProblem
 
 
@@ -44,6 +45,25 @@ def scope(db: Connection, actor: Principal, attempt_id: UUID) -> UUID:
     if not lab:
         raise ApiProblem(404, "not_found")
     return lab
+
+
+def assignment_scope(db: Connection, actor: Principal, ids: tuple[UUID, ...]) -> UUID:
+    """All attempts must be authorized and belong to the same Moodle assignment."""
+    if not 1 <= len(ids) <= 100 or len(set(ids)) != len(ids):
+        raise ApiProblem(422, "validation_error")
+    rows = db.execute(
+        text(
+            "SELECT b.lab_id,b.instance_id,b.course_id,b.assignment_id "
+            + _ACCESS
+            + " WHERE i.attempt_id=ANY(:ids) FOR SHARE OF f,t"
+        ),
+        {"ids": list(ids), "staff": actor.id},
+    ).all()
+    if len(rows) != len(ids) or any(not r.lab_id for r in rows):
+        raise ApiProblem(404, "not_found")
+    if len(set(rows)) != 1:
+        raise ApiProblem(422, "validation_error")
+    return rows[0].lab_id
 
 
 def attempts(
@@ -159,14 +179,24 @@ def report(db: Connection, attempt_id: UUID) -> staff.StaffReport:
                AND c.conflict_id IS NOT NULL AND NOT EXISTS(
                  SELECT FROM lms_results s WHERE s.resolution_id=c.conflict_id
                )) AS blocked,
-             e.id AS evaluation_id, e.run_id, coalesce(e.evaluation,v.evaluation) AS evaluation
+             s.criteria AS allowed, x.rubric_id, coalesce(x.evaluation_id,e.id) AS evaluation_id,
+             coalesce(x.run_id,e.run_id) AS run_id,
+             coalesce(x.evaluation,e.evaluation,v.evaluation) AS evaluation
          FROM attempts a JOIN lms_results r ON r.attempt_id=a.id
            AND r.revision=(a.grade->>'revision')::bigint
+         LEFT JOIN submission_policies s ON s.attempt_id=a.id
          LEFT JOIN virtual_runs v ON v.attempt_id=a.id
          LEFT JOIN LATERAL (
              SELECT id,run_id,evaluation FROM evaluations WHERE attempt_id=a.id
              ORDER BY revision DESC LIMIT 1
          ) e ON true
+         LEFT JOIN LATERAL (
+             SELECT p.evaluation_id,p.evaluation,p.run_id,o.rubric_id
+             FROM confirmed_recalculations g
+             JOIN staff_recalculations o ON o.id=g.operation_id
+             JOIN recalculation_rows p USING(evaluation_id,attempt_id)
+             WHERE g.attempt_id=a.id ORDER BY g.revision DESC LIMIT 1
+         ) x ON true
          WHERE a.id=:id AND a.status='COMPLETED'
     """),
             {"id": attempt_id},
@@ -178,6 +208,13 @@ def report(db: Connection, attempt_id: UUID) -> staff.StaffReport:
         raise ApiProblem(404, "not_found")
     evaluation = Evaluation.model_validate(row["evaluation"])
     public = {item["name"] for item in row["report"].get("criteria", [])}
+    allowed: set[str] = set(row["allowed"] or ())
+    if row["rubric_id"] and allowed:
+        content = Content(db)
+        check = content.check_version(load_attempt(db, attempt_id).submission.check_version_id)
+        allowed.intersection_update(
+            unchanged(content.version(check.rubric.id), content.version(row["rubric_id"]))
+        )
     return staff.StaffReport(
         schema_version="1.0",
         attempt_id=attempt_id,
@@ -198,7 +235,7 @@ def report(db: Connection, attempt_id: UUID) -> staff.StaffReport:
                 earned=format(c.earned, "f"),
                 maximum=format(c.maximum, "f"),
                 explanation=c.reason or "Выполнено",
-                visible=c.name in public,
+                visible=c.applicable and c.id in allowed and c.name in public,
             )
             for c in evaluation.criteria
         ),

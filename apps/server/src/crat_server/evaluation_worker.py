@@ -16,6 +16,7 @@ from crat_runner.demo import samples
 from crat_scenario import parse_scenario
 from crat_scenario.hardware import validate_profile
 
+from . import recalculation_worker
 from .analysis import Analysis
 from .analysis.bundle import analyze_bundle
 from .artifacts import BlobStore, configured_files
@@ -122,7 +123,7 @@ def _persist(
         db,
         attempt.id,
         GradeRevision(value=result.grade.value, scale=result.grade.scale, revision=1),
-        public_report(db, attempt, result),
+        public_report(db, attempt, result, analysis),
         feedback="Расчёт по измерениям виртуального раннера. Прошивка не исполнялась.",
     )
 
@@ -131,7 +132,7 @@ def process_one(engine: Engine, files: BlobStore) -> JobSnapshot | None:
     with engine.begin() as db:
         job = Jobs(db).claim(uuid4(), kind="evaluate")
     if job is None:
-        return None
+        return recalculation_worker.process_one(engine)
     payload = job.request.payload
     if not job.token or not isinstance(payload, PrimaryEvaluation):
         raise ValueError("Missing evaluation lease")
@@ -160,6 +161,12 @@ def sweep(engine: Engine) -> int:
             if not Jobs(db).recover_one(_terminal, kind="evaluate"):
                 break
             count += 1
+    for kind in ("preview", "confirm"):
+        for _ in range(100):
+            with engine.begin() as db:
+                if not Jobs(db).recover_one(recalculation_worker.terminal, kind=kind):
+                    break
+                count += 1
     return count
 
 
@@ -181,6 +188,8 @@ def main() -> None:
                 if job:
                     print(job.id, job.status, job.last_error or "", flush=True)
                     if not args.once:
+                        if isinstance(job.request.payload, PrimaryEvaluation):
+                            recalculation_worker.process_one(engine)
                         continue
         except (LeaseLost, OperationalError):
             if args.once:

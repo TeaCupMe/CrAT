@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from secrets import token_urlsafe
+from typing import Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import Connection, text
@@ -34,9 +35,25 @@ def now(db: Connection) -> datetime:
     return db.execute(text("SELECT clock_timestamp()")).scalar_one()
 
 
+def profile_allowed(db: Connection, lab: UUID, profile: UUID, *, trusted: bool = False) -> bool:
+    # Console provisioning also uses unscoped service profiles. A staff-owned
+    # profile must be shared with the bench's laboratory even on that path.
+    return bool(
+        db.scalar(
+            text("""
+        SELECT 1 FROM published_versions p LEFT JOIN staff_content s USING(item_id)
+        WHERE p.id=:id AND p.kind='hardware_profile' AND (
+            s.visibility='GLOBAL' OR (s.visibility='LABORATORY' AND s.lab_id=:lab)
+            OR (s.item_id IS NULL AND :trusted))
+    """),
+            {"id": profile, "lab": lab, "trusted": trusted},
+        )
+    )
+
+
 def issue_invitation(db: Connection, bench_id: UUID, lab_id: UUID, profile_id: UUID) -> str:
     """Provision a virtual bench from a trusted console. Never move an existing bench."""
-    if lab_id == DEMO_LAB or Content(db).version(profile_id).kind != "hardware_profile":
+    if lab_id == DEMO_LAB or not profile_allowed(db, lab_id, profile_id, trusted=True):
         raise ValueError("Expected a non-demo lab and published hardware profile")
     token = token_urlsafe(32)
     issued = db.scalar(
@@ -44,9 +61,12 @@ def issue_invitation(db: Connection, bench_id: UUID, lab_id: UUID, profile_id: U
         INSERT INTO runner_benches(bench_id,lab_id,profile_id,invite_digest,invite_expires)
         VALUES(:bench,:lab,:profile,:digest,clock_timestamp()+interval '10 minutes')
         ON CONFLICT(bench_id) DO UPDATE
-        SET invite_digest=excluded.invite_digest,invite_expires=excluded.invite_expires
+        SET invite_digest=excluded.invite_digest,invite_expires=excluded.invite_expires,
+            revision=runner_benches.revision+1
         WHERE runner_benches.lab_id=excluded.lab_id
           AND runner_benches.profile_id=excluded.profile_id AND runner_benches.token_digest IS NULL
+          AND (runner_benches.invite_expires IS NULL
+               OR runner_benches.invite_expires<=clock_timestamp())
         RETURNING bench_id
     """),
         {
@@ -67,11 +87,13 @@ def revoke(db: Connection, bench_id: UUID) -> None:
     if not db.scalar(
         text("""
         UPDATE runner_benches SET invite_digest=NULL,invite_expires=NULL,token_digest=NULL,
-            heartbeat=NULL, heartbeat_at=NULL WHERE bench_id=:id RETURNING bench_id
+            registered_at=NULL,revision=revision+1,heartbeat=NULL, heartbeat_at=NULL
+        WHERE bench_id=:id RETURNING bench_id
     """),
         {"id": bench_id},
     ):
         raise KeyError(bench_id)
+    cancel_operation(db, bench_id)
 
 
 def register(db: Connection, request: api.Registration) -> api.RunnerCredentials:
@@ -97,7 +119,8 @@ def register(db: Connection, request: api.Registration) -> api.RunnerCredentials
     db.execute(
         text("""
         UPDATE runner_benches SET invite_digest=NULL,invite_expires=NULL,
-           token_digest=:digest,runner_id=:runner,heartbeat=NULL,heartbeat_at=NULL
+           token_digest=:digest,runner_id=:runner,heartbeat=NULL,heartbeat_at=NULL,
+           revision=revision+1,registered_at=clock_timestamp()
         WHERE bench_id=:bench
     """),
         {
@@ -187,7 +210,11 @@ class Capacity:
         rows = db.execute(
             text(f"""
             SELECT b.lab_id,b.profile_id,p.version_number,p.sha256,p.document_jsonb,
-                CASE WHEN b.heartbeat_at + :ttl > statement_timestamp() AND NOT EXISTS (
+                CASE WHEN NOT b.maintenance AND b.heartbeat_at + :ttl > statement_timestamp()
+                AND NOT EXISTS (
+                    SELECT 1 FROM bench_operations WHERE bench_id=b.bench_id
+                    AND status IN ('PENDING','RUNNING')
+                ) AND NOT EXISTS (
                     SELECT 1 FROM runner_runs WHERE bench_id=b.bench_id AND {ACTIVE}
                 ) THEN b.heartbeat END AS health
             FROM runner_benches b JOIN published_versions p ON p.id=b.profile_id
@@ -225,6 +252,25 @@ class Capacity:
         return compatible, available
 
 
+def cancel_operation(db: Connection, bench: UUID) -> None:
+    db.execute(
+        text("""
+        UPDATE bench_operations SET status='FAILED'
+        WHERE bench_id=:bench AND status IN ('PENDING','RUNNING')
+    """),
+        {"bench": bench},
+    )
+
+
+def diagnostic(db: Connection, bench: UUID) -> UUID | None:
+    return db.scalar(
+        text("""
+        SELECT id FROM bench_operations WHERE bench_id=:bench AND status IN ('PENDING','RUNNING')
+    """),
+        {"bench": bench},
+    )
+
+
 class Runner:
     def __init__(self, db: Connection, runner_id: UUID):
         self.db = db
@@ -235,6 +281,38 @@ class Runner:
             .one()
         )
         self.profile = Content(db).version(self.bench["profile_id"]).reference()
+
+    def _action(
+        self, body: api.Heartbeat
+    ) -> Literal["CONTINUE", "SELF_TEST", "RELOAD_PROFILE", "MAINTENANCE"]:
+        if body.profile != self.profile:
+            return "RELOAD_PROFILE"
+        if self.bench["maintenance"]:
+            return "MAINTENANCE"
+        # The heartbeat that receives the request cannot confirm it. Require a
+        # subsequent diagnosis and continue blocking claims until it arrives.
+        operation = self.db.execute(
+            text("""
+            SELECT id,status FROM bench_operations WHERE bench_id=:bench
+            AND status IN ('PENDING','RUNNING')
+        """),
+            {"bench": self.bench["bench_id"]},
+        ).one_or_none()
+        if not operation:
+            return "CONTINUE"
+        if operation.status == "PENDING":
+            status = "RUNNING"
+        elif body.state == "READY" and body.self_test == "PASSED":
+            status = "SUCCEEDED"
+        elif body.state == "FAULTED" or body.self_test == "FAILED":
+            status = "FAILED"
+        else:
+            return "SELF_TEST"
+        self.db.execute(
+            text("UPDATE bench_operations SET status=:status WHERE id=:id"),
+            {"id": operation.id, "status": status},
+        )
+        return "SELF_TEST" if status == "RUNNING" else "CONTINUE"
 
     def heartbeat(self, body: api.Heartbeat) -> api.HeartbeatAck:
         protocol = negotiate(body)
@@ -252,7 +330,7 @@ class Runner:
             profile=self.profile,
             protocol_version=protocol,
             timing=TIMING,
-            action="CONTINUE" if body.profile == self.profile else "RELOAD_PROFILE",
+            action=self._action(body),
         )
 
     def claim(self, body: api.Claim) -> api.Assignment | None:
@@ -281,6 +359,8 @@ class Runner:
             params,
         ):
             raise ApiProblem(409, "bench_busy")
+        if self.bench["maintenance"] or diagnostic(self.db, self.bench["bench_id"]):
+            raise ApiProblem(409, "bench_not_ready")
         if not self.bench["heartbeat"] or (
             self.bench["heartbeat_at"] + timedelta(seconds=TIMING.offline_seconds) <= now(self.db)
         ):

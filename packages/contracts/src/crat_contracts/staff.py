@@ -7,8 +7,9 @@ from uuid import UUID
 from pydantic import AwareDatetime, Field, StrictBool, model_validator
 
 from .api import InstrumentHealth
-from .attempts import AttemptStatus, AttemptSummary, Grade, GradeRevision, VersionRef
+from .attempts import AttemptStatus, AttemptSummary, Grade, GradeRevision, GradeScale, VersionRef
 from .common import Amount, Artifact, Contract, Count, Document, PositiveCount, Text
+from .moodle import GradeAction
 from .rest import Page
 
 type Role = Literal["teacher", "engineer", "admin"]
@@ -263,6 +264,24 @@ class ReportPolicy(Revision):
         return self
 
 
+class ReportCriterion(Contract):
+    id: Text
+    name: Text
+
+
+class ReportTiming(Contract):
+    id: Text
+    name: Text
+    criterion_ids: tuple[Text, ...]
+
+
+class AssignmentReportPolicy(Document):
+    effective_from: AwareDatetime | None
+    policy: ReportPolicy
+    criteria: tuple[ReportCriterion, ...]
+    details: tuple[ReportTiming, ...]
+
+
 class AttemptRow(AttemptSummary):
     assignment_id: UUID
     student: Text
@@ -316,6 +335,27 @@ class StaffReport(Document):
         if len({c.id for c in self.criteria}) != len(self.criteria):
             raise ValueError("Duplicate criterion")
         return self
+
+
+class GradeConflictView(Document):
+    conflict_id: UUID
+    reason: Literal["manual_change", "scale_changed"]
+    disputed_grade: GradeRevision
+    current_grade: GradeRevision
+    observed: Grade | None
+    current_scale: GradeScale
+    automatic_proposal: Grade | None
+    approved_grade: Grade | None
+    approved_action: GradeAction | None
+    approval_expires_at: AwareDatetime | None
+
+
+class GradeResolution(Document):
+    conflict_id: UUID
+    expected_revision: PositiveCount
+    action: GradeAction
+    grade: Grade
+    reason: Annotated[Text, Field(max_length=1000)]
 
 
 class PreviewRow(Contract):
