@@ -235,6 +235,20 @@ def analyze(parsed: ParsedScenario, data: dict[str, Any]) -> Analysis:
     ):
         raise ValueError("Отчёт не соответствует сценарию или требованиям")
     records = Records(journal)
+    if any(
+        item is not None and ("block_sizes" in item or item.get("timestamp_granularity") == "block")
+        for step in journal.steps
+        for item in (step.reading, step.late)
+    ):
+        # Local CP2102 captures are diagnostic only, even when replayed with another rubric.
+        return Analysis(
+            status="technical_error",
+            error="uncalibrated_uart",
+            metrics=(),
+            run_sha256=report_digest(data),
+            scenario_sha256=digest,
+            image_sha256=journal.image_sha256,
+        )
     plans = metric_plans(parsed)
     # Determine skip causes independently of the declaration order of metrics.
     causes: dict[tuple[str, int], tuple[int, Outcome]] = {}

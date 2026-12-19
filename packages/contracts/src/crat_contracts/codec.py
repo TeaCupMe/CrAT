@@ -2,8 +2,8 @@
 
 from struct import Struct
 
-from .bundle import IndexedStep, Journal, uart_mode
-from .measurements import Event
+from .bundle import IndexedStep, Journal, RecordRef, uart_mode
+from .measurements import Event, UartStream
 
 EMPTY_TX = "uart.send.timeout.empty"
 
@@ -145,3 +145,185 @@ def check_empty_tx(index: Journal, step: IndexedStep, event: Event) -> None:
     )
     if not 0 < (step.end_ns - step.start_ns) * mode.baudrate < halves * 500_000_000:
         raise ValueError("Impossible empty UART prefix")
+
+
+# Linux read() blocks have their own kind. Equal timestamps do not merge reads.
+_RX_BLOCKS = 5
+_BLOCK = Struct("<QI")
+_MAX_RX = 65_536
+_MAX_BLOCK = 4_096
+
+
+def encode_rx_blocks(data: bytes, times: tuple[int, ...], sizes: tuple[int, ...]) -> bytes:
+    """Encode ordered read fragments; every byte of a fragment shares the host timestamp."""
+    if len(data) != len(times) or len(data) > _MAX_RX or len(sizes) > len(data):
+        raise ValueError("Invalid UART block dimensions")
+    output = bytearray(_header(_RX_BLOCKS, len(sizes)))
+    previous = offset = 0
+    for size in sizes:
+        if type(size) is not int or not 1 <= size <= min(_MAX_BLOCK, len(data) - offset):
+            raise ValueError("Invalid UART block size")
+        at = times[offset]
+        _check_time(previous, at)
+        end = offset + size
+        if any(type(value) is not int or value != at for value in times[offset:end]):
+            raise ValueError("Mixed timestamps in UART block")
+        output.extend(_BLOCK.pack(at, size))
+        output.extend(data[offset:end])
+        offset, previous = end, at
+    if offset != len(data):
+        raise ValueError("Unassigned UART bytes")
+    return bytes(output)
+
+
+def rx_block_dimensions(data: bytes) -> tuple[int, int]:
+    """Validate every extent and count before allocating any expanded byte vectors."""
+    if len(data) < _HEADER.size:
+        raise ValueError("Truncated UART block header")
+    magic, version, kind, count = _HEADER.unpack_from(data)
+    total = len(data) - _HEADER.size - count * _BLOCK.size
+    if (magic, version, kind) != (b"CRAT", 1, _RX_BLOCKS) or not count <= total <= _MAX_RX:
+        raise ValueError("Invalid UART block header")
+    previous = 0
+    offset = _HEADER.size
+    for _ in range(count):
+        if len(data) < offset + _BLOCK.size:
+            raise ValueError("Truncated UART block metadata")
+        at, size = _BLOCK.unpack_from(data, offset)
+        _check_time(previous, at)
+        previous = at
+        offset += _BLOCK.size
+        if not 1 <= size <= min(_MAX_BLOCK, len(data) - offset):
+            raise ValueError("Invalid UART block extent")
+        offset += size
+    if offset != len(data):
+        raise ValueError("Trailing UART block data")
+    return count, total
+
+
+def decode_rx_blocks(data: bytes) -> tuple[bytes, tuple[int, ...], tuple[int, ...]]:
+    count, _ = rx_block_dimensions(data)
+    values = bytearray()
+    times: list[int] = []
+    sizes: list[int] = []
+    offset = _HEADER.size
+    for _ in range(count):
+        at, size = _BLOCK.unpack_from(data, offset)
+        offset += _BLOCK.size
+        values.extend(data[offset : offset + size])
+        times.extend([at] * size)
+        sizes.append(size)
+        offset += size
+    return bytes(values), tuple(times), tuple(sizes)
+
+
+def check_block_budget(blocks: int, payload: int) -> None:
+    if blocks > 65_536 or payload > 1_048_576:
+        raise ValueError("Physical journal exceeds UART block budget")
+
+
+def check_physical_uart(
+    index: Journal,
+    step: IndexedStep,
+    item: UartStream,
+    ref: RecordRef,
+    late: bool,
+    times: tuple[int, ...],
+) -> None:
+    """Local CP2102 evidence only. No byte-level clocks, calibrated timing, or grading."""
+    warnings = set(item.quality.warnings)
+    if (
+        index.clock_id != "linux.monotonic"
+        or item.clock_id != index.clock_id
+        or item.interface != "USART1"
+        or item.interface != step.endpoint
+        or (item.baudrate, item.data_bits, item.parity, item.stop_bits) != (115_200, 8, "none", "1")
+        or not any(
+            device.driver == "linux.cp210x"
+            and device.instrument == item.source.instrument
+            and not device.virtual
+            and "uart" in device.capabilities
+            for device in index.devices
+        )
+        or not any(
+            b.capability == "uart"
+            and b.endpoint == item.interface
+            and b.instrument == item.source.instrument
+            and b.channel == item.source.channel
+            for b in index.bindings
+        )
+        or item.quality.timing_uncertainty_ns is not None
+        or "uncalibrated_uart" not in warnings
+        or item.errors
+        or ref.first_loss_ns is not None
+        or item.end_ns > step.end_ns
+    ):
+        raise ValueError("Invalid physical UART context")
+    if step.operation == "uart.send":
+        if (
+            item.direction != "to_dut"
+            or item.timestamp_granularity != "operation"
+            or not step.start_ns <= item.start_ns
+            or step.status != "completed"
+            or not item.quality.complete
+            or "host_tx_queue_empty" not in warnings
+            or "host_block_timestamps" in warnings
+            or ref.status is not None
+            or late
+        ):
+            raise ValueError("Invalid physical TX")
+        return
+    flush = late or step.operation == "uart.flush"
+    complete = item.quality.complete
+    counter_error = warnings.intersection(
+        {"loss_detection_unavailable", "uart_error_counters_changed"}
+    )
+    overflow = bool(item.quality.buffer_overflow)
+    if (
+        step.operation not in ("uart.flush", "uart.receive.wait")
+        or item.direction != "from_dut"
+        or item.timestamp_granularity != "block"
+        or "host_block_timestamps" not in warnings
+        or "host_tx_queue_empty" in warnings
+        or (ref.status == "incomplete") == complete
+        or overflow != bool(item.quality.lost_events)
+        or complete == bool(counter_error or overflow)
+        or (times and (times[0] < item.start_ns or times[-1] > item.end_ns))
+        or flush != (ref.deadline_ns is None)
+    ):
+        raise ValueError("Invalid physical RX")
+    if flush:
+        if (
+            ref.status not in ("flushed", "incomplete")
+            or (not late and step.status != "completed")
+            or (
+                late
+                and (
+                    not step.reading
+                    or step.reading.deadline_ns is None
+                    or step.reading.deadline_ns >= item.start_ns
+                )
+            )
+        ):
+            raise ValueError("Invalid physical flush")
+    elif (
+        ref.deadline_ns is None
+        or ref.status not in ("received", "timeout", "incomplete")
+        or item.end_ns > ref.deadline_ns
+        or (
+            ref.status == "received"
+            and (not times or times[-1] != item.end_ns or step.status != "completed")
+        )
+        or (
+            ref.status == "timeout"
+            and (
+                item.end_ns != ref.deadline_ns
+                or (
+                    step.status != "timeout"
+                    and not (step.status == "failed" and index.status == "limit_exceeded")
+                )
+            )
+        )
+        or (ref.status == "incomplete" and step.status != "failed")
+    ):
+        raise ValueError("Invalid physical receive window")

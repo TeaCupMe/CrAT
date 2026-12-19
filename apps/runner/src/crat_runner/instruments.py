@@ -162,6 +162,13 @@ class Reception(Record):
     last_loss_ns: int | None = None
 
 
+@dataclass(frozen=True, kw_only=True)
+class BlockReception(Reception):
+    """Ordered fragments of kernel reads. Their lengths also bind the journal digest."""
+
+    block_sizes: tuple[int, ...]
+
+
 class Receiver(Protocol):
     def wait(self, deadline_ns: int) -> Reception: ...
     def cancel(self) -> None: ...

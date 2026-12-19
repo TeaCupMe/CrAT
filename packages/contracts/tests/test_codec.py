@@ -74,3 +74,46 @@ def test_sample_invalid_channels_or_unused_bits(channels: int) -> None:
         codec.encode_samples(b"\x80", channels)
     with pytest.raises(ValueError):
         codec.decode_samples(bytes.fromhex("43524154 01 04 01000000 80"), channels)
+
+
+def test_rx_blocks_preserve_equal_time_reads_and_empty_capture() -> None:
+    wire = bytes.fromhex(
+        "43524154 01 05 03000000 "
+        "0100000000000000 02000000 00ff "
+        "0100000000000000 01000000 0d "
+        "0001000000000000 01000000 0a"
+    )
+    expected = (b"\x00\xff\r\n", (1, 1, 1, 256), (2, 1, 1))
+    assert codec.encode_rx_blocks(*expected) == wire
+    assert codec.decode_rx_blocks(wire) == expected
+    assert codec.decode_rx_blocks(codec.encode_rx_blocks(b"", (), ())) == (b"", (), ())
+    with pytest.raises(ValueError):
+        codec.decode_rx(wire)
+    for broken in (
+        wire[:4],
+        wire[:-1],
+        wire + b"x",
+        wire[:5] + b"\x02" + wire[6:],
+        wire[:6] + bytes(4) + wire[10:],
+        wire[:6] + b"\xff" * 4,
+        wire[:18] + bytes(4) + wire[22:],
+        wire[:18] + b"\xff" * 4 + wire[22:],
+        wire[:24] + bytes(8) + wire[32:],
+        wire[:10] + b"\xff" * 8 + wire[18:],
+        codec.encode_rx(b"ab", (1, 2)),
+    ):
+        with pytest.raises(ValueError):
+            codec.decode_rx_blocks(broken)
+
+
+def test_bad_fragment_bounds_and_mixed_times() -> None:
+    for sizes in [(), (1,), (1, 2), (0, 2), (True, 1)]:
+        with pytest.raises(ValueError):
+            codec.encode_rx_blocks(b"ab", (1, 1), sizes)
+    with pytest.raises(ValueError):
+        codec.encode_rx_blocks(b"ab", (1, 2), (2,))
+    with pytest.raises(ValueError):
+        codec.encode_rx_blocks(bytes(4097), (1,) * 4097, (4097,))
+    record = codec.encode_rx_blocks(bytes(4096), (1,) * 4096, (4096,))
+    with pytest.raises(ValueError):
+        codec.decode_rx_blocks(record[:6] + bytes.fromhex("11000000") + record[10:] * 17)
