@@ -207,7 +207,7 @@ class LocalRun:
         self,
         process: asyncio.subprocess.Process,
         approve: FlashApproval,
-        observe: Callable[[ipc.WorkerEvent], None],
+        observe: Callable[[ipc.WorkerEvent], Awaitable[None] | None],
     ) -> Bundle | None:
         writer, reader = process.stdin, process.stdout
         assert writer and reader
@@ -228,7 +228,9 @@ class LocalRun:
                 if event.kind != stage and not (stage == "iteration" and event.kind == "finished"):
                     raise ValueError("Unexpected execution stage")
             self._events.append(message)
-            observe(message)
+            observed = observe(message)
+            if observed is not None:
+                await observed
             self._remaining()
             if isinstance(event, ipc.Cancelled):
                 raise _Stop(event.reason)
@@ -271,7 +273,7 @@ class LocalRun:
         self,
         process: asyncio.subprocess.Process,
         approve: FlashApproval,
-        observe: Callable[[ipc.WorkerEvent], None],
+        observe: Callable[[ipc.WorkerEvent], Awaitable[None] | None],
     ) -> Bundle | None:
         exchange = asyncio.create_task(self._exchange(process, approve, observe))
         cancel = asyncio.create_task(self._cancel.wait())
@@ -322,7 +324,7 @@ class LocalRun:
         approve: FlashApproval,
         recover: Callable[[], bool],
         *,
-        observe: Callable[[ipc.WorkerEvent], None] = lambda _: None,
+        observe: Callable[[ipc.WorkerEvent], Awaitable[None] | None] = lambda _: None,
     ) -> RunOutcome:
         if self._started:
             raise RuntimeError("An interrupted run cannot be resumed")

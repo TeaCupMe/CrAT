@@ -4,6 +4,7 @@ import sqlite3
 import ssl
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from hashlib import sha256
 from http.client import HTTPException, HTTPResponse, HTTPSConnection
 from time import monotonic_ns
 from urllib.parse import urlsplit
@@ -11,8 +12,12 @@ from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 
-from crat_contracts import api
+from crat_contracts import api, ipc
+from crat_contracts.attempts import VersionRef
+from crat_contracts.common import Artifact, Contract
 from crat_contracts.rest import API_PREFIX, REQUEST_ID, SUPPORTED, ErrorResponse
+from crat_contracts.runs import RunStatus
+from crat_contracts.transfer import missing_blocks, run_file, verify_download
 
 type Send = Callable[[api.RunnerCredentials, api.Claim], api.Assignment | None]
 
@@ -117,20 +122,133 @@ class HTTPSClaims:
             raise ClaimError("Unexpected run snapshot")
         return snapshot
 
+    def register(self, request: api.Registration) -> api.RunnerCredentials:
+        body = self._request(None, "/registrations", request.model_dump_json().encode())
+        credentials = _model(api.RunnerCredentials, body)
+        if credentials.protocol_version not in request.supported_protocols:
+            raise ClaimError("Unsupported registration protocol")
+        return credentials
+
+    def profile(self, credentials: api.RunnerCredentials) -> bytes:
+        ref = credentials.profile
+        return _required(self._request(credentials, f"/profiles/{ref.id}", download=ref))
+
+    def file(self, credentials: api.RunnerCredentials, job: api.Assignment, kind: str) -> bytes:
+        ref = run_file(job, kind)
+        return _required(
+            self._request(
+                credentials,
+                f"/runs/{job.run.id}/files/{kind}",
+                lease=job.lease.lease_id,
+                download=ref,
+            )
+        )
+
+    def progress(self, credentials: api.RunnerCredentials, run: UUID, update: api.Progress) -> None:
+        body = self._request(
+            credentials, f"/runs/{run}/progress", update.model_dump_json().encode(), put=True
+        )
+        if body is not None:
+            raise ClaimError("Expected empty progress acknowledgement")
+
+    def flashing(self, credentials: api.RunnerCredentials, current: api.Lease) -> api.Lease:
+        request = api.LeaseRequest(schema_version="1.0", lease_id=current.lease_id)
+        body = self._request(
+            credentials, f"/runs/{current.run_id}/flashing", request.model_dump_json().encode()
+        )
+        lease = _model(api.Lease, body)
+        if (lease.run_id, lease.lease_id) != (current.run_id, current.lease_id):
+            raise ClaimError("Unexpected flash permission")
+        return lease
+
+    def fail(
+        self, credentials: api.RunnerCredentials, run: UUID, failure: api.RunFailure
+    ) -> api.RunSnapshot:
+        body = self._request(
+            credentials, f"/runs/{run}/failures", failure.model_dump_json().encode()
+        )
+        state = _model(api.RunSnapshot, body)
+        if (state.run.id, state.run.bench_id, state.run.status) != (
+            run,
+            credentials.bench_id,
+            RunStatus.FAILED,
+        ):
+            raise ClaimError("Unexpected failure acknowledgement")
+        return state
+
+    def manifest(
+        self, credentials: api.RunnerCredentials, lease: api.Lease, data: bytes
+    ) -> dict[tuple[UUID, int], tuple[int, int]]:
+        body = self._request(
+            credentials, f"/runs/{lease.run_id}/manifest", data, put=True, lease=lease.lease_id
+        )
+        plan = _model(api.UploadPlan, body)
+        if plan.run_id != lease.run_id:
+            raise ClaimError("Unexpected upload plan")
+        try:
+            return missing_blocks(plan, data)
+        except ValueError:
+            raise ClaimError("Invalid missing parts") from None
+
+    def part(
+        self,
+        credentials: api.RunnerCredentials,
+        lease: api.Lease,
+        key: UUID,
+        index: int,
+        data: bytes,
+    ) -> None:
+        body = self._request(
+            credentials,
+            f"/runs/{lease.run_id}/objects/{key}/parts/{index}",
+            data,
+            put=True,
+            lease=lease.lease_id,
+            binary=True,
+        )
+        if body is not None:
+            raise ClaimError("Expected empty block acknowledgement")
+
+    def complete(
+        self, credentials: api.RunnerCredentials, lease: api.Lease, digest: str
+    ) -> api.Receipt:
+        request = api.Completion(
+            schema_version="1.0", lease_id=lease.lease_id, manifest_sha256=digest
+        )
+        body = self._request(
+            credentials, f"/runs/{lease.run_id}/complete", request.model_dump_json().encode()
+        )
+        receipt = _model(api.Receipt, body)
+        if receipt.run_id != lease.run_id or receipt.manifest_sha256 != digest:
+            raise ClaimError("Unexpected receipt")
+        return receipt
+
     def _request(
-        self, credentials: api.RunnerCredentials, path: str, payload: bytes | None = None
+        self,
+        credentials: api.RunnerCredentials | None,
+        path: str,
+        payload: bytes | None = None,
+        *,
+        put: bool = False,
+        lease: UUID | None = None,
+        download: VersionRef | Artifact | None = None,
+        binary: bool = False,
     ) -> bytes | None:
         conn = HTTPSConnection(self.host, self.port, context=self.tls, timeout=self.timeout)
         try:
-            headers = {
-                "Accept": "application/json",
-                api.PROTOCOL_HEADER: credentials.protocol_version,
-                "Authorization": "Bearer " + credentials.token,
-            }
+            octets = "application/octet-stream"
+            headers = {"Accept": octets if download else "application/json"}
+            if credentials:
+                headers[api.PROTOCOL_HEADER] = credentials.protocol_version
+                headers["Authorization"] = "Bearer " + credentials.token
+            if lease:
+                headers[api.LEASE_HEADER] = str(lease)
             if payload is not None:
-                headers["Content-Type"] = "application/json"
+                headers["Content-Type"] = octets if binary else "application/json"
+                if lease:
+                    headers[api.DIGEST_HEADER] = sha256(payload).hexdigest()
             conn.request(
-                "GET" if payload is None else "POST",
+                "PUT" if put else "GET" if payload is None else "POST",
                 API_PREFIX + "/runner" + path,
                 payload,
                 headers,
@@ -149,6 +267,26 @@ class HTTPSClaims:
                 return None
             if response.status != 200 and not 400 <= response.status < 600:
                 raise ClaimError("Unexpected HTTP status")
+            if download and response.status == 200:
+                media = response.getheader("Content-Type")
+                length = response.getheader("Content-Length") or ""
+                if (
+                    media != octets
+                    or response.getheader("Content-Encoding") is not None
+                    or response.getheader("Transfer-Encoding") is not None
+                    or not length.isascii()
+                    or not length.isdecimal()
+                    or int(length) > ipc.SOURCE_LIMIT
+                ):
+                    raise ClaimError("Invalid resource metadata")
+                data = response.read(int(length))
+                verify_download(
+                    download,
+                    data,
+                    length=int(length),
+                    digest=response.getheader(api.DIGEST_HEADER) or "",
+                )
+                return data
             body = _read_json(response)
             if response.status == 200:
                 return body
@@ -166,6 +304,19 @@ class HTTPSClaims:
             raise ClaimError("Runner response unavailable or invalid") from None
         finally:
             conn.close()
+
+
+def _required(body: bytes | None) -> bytes:
+    if body is None:
+        raise ClaimError("Missing response body")
+    return body
+
+
+def _model[T: Contract](model: type[T], body: bytes | None) -> T:
+    try:
+        return model.model_validate_json(_required(body), strict=True)
+    except ValidationError:
+        raise ClaimError("Invalid runner response") from None
 
 
 def _read_json(response: HTTPResponse) -> bytes:

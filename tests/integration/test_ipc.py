@@ -9,7 +9,6 @@ from dataclasses import replace
 from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
-from struct import pack
 from time import monotonic_ns
 from typing import Any
 from uuid import uuid4
@@ -22,17 +21,19 @@ from crat_contracts.hardware import HardwareProfile
 from crat_contracts.runs import RunStatus
 from crat_runner import supervisor
 from crat_runner.bench import VirtualBench
+from crat_runner.demo import samples
 from crat_runner.resources import RunFiles, load_resources
-from crat_runner.simulation import Failure, Simulation
+from crat_runner.simulation import Failure, Firmware, Simulation
 from crat_runner.supervisor import LocalRun, recover_bench, restart_action
 from crat_scenario import parse_scenario
 from crat_scenario.check_hardware import parse_document
+from crat_scenario.hardware import get_platform
 from crat_server.analysis.bundle import analyze_bundle
 
 ROOT = Path(__file__).resolve().parents[2] / "examples"
 RUNNER = json.loads((ROOT / "contracts/runner.json").read_bytes())
 # The seven-byte K2 example is a wire fixture, not an executable lab image.
-IMAGE = pack("<II", 0x20005000, 0x08000009) + bytes(2)
+IMAGE = samples(get_platform("stm32f103c8t6"))[Firmware.REFERENCE]
 WIRE = Assignment.model_validate(RUNNER["assignment"])
 ASSIGNMENT = WIRE.model_copy(
     update={
@@ -372,7 +373,7 @@ message=dict(schema_version='1.0',run_id=request['run_id'],sequence=1,event={'ki
 def test_f411_ipc_and_cross_target_image_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    image = pack("<II", 0x20020000, 0x08000009) + bytes(2)
+    image = samples(get_platform("stm32f411ceu6"))[Firmware.REFERENCE]
     artifact = ASSIGNMENT.firmware.model_copy(update={"sha256": sha256(image).hexdigest()})
     wrong = replace(FILES, firmware=image)
     with pytest.raises(ValueError, match="стека"):
@@ -412,3 +413,18 @@ def test_f411_ipc_and_cross_target_image_refusal(
     )
     lab = parse_scenario(files.scenario.decode())
     assert len(analyze_bundle(result.bundle, job, receipt, lab, files.profile).metrics) == 28
+
+
+def test_unknown_image_never_gets_virtual_flash_approval() -> None:
+    image = IMAGE[:-1] + b"x"
+    artifact = ASSIGNMENT.firmware.model_copy(update={"sha256": sha256(image).hexdigest()})
+    run = LocalRun(
+        ASSIGNMENT.model_copy(update={"firmware": artifact}),
+        monotonic_ns(),
+        replace(FILES, firmware=image),
+        max_result_bytes=LIMIT,
+        timeout_seconds=30,
+    )
+    result = asyncio.run(run.run(approved, lambda: True))
+    assert result.status == "failed" and result.bundle is None
+    assert [m.event.kind for m in result.events] == ["failed"]

@@ -12,6 +12,7 @@ from crat_scenario.check_hardware import read_document
 from .bench import VirtualBench
 from .diagnostic import CASES, diagnose
 from .execution import execute
+from .service import register, serve
 from .simulation import Firmware, Simulation
 
 
@@ -35,7 +36,20 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="Подавить ответ на команду с указанным номером (с 1)",
     )
+    registration = commands.add_parser(
+        "register-virtual", help="Регистрация виртуального стенда K2"
+    )
+    registration.add_argument("--origin", required=True)
+    service = commands.add_parser("serve-virtual", help="Выполнять задания K2 на симуляторе")
+    service.add_argument("--once", action="store_true")
+    for command in (registration, service):
+        command.add_argument("--state", required=True, type=Path)
+        command.add_argument("--ca-file")
     args = parser.parse_args(argv)
+    if args.command == "register-virtual":
+        return register(args.state, args.origin, args.ca_file)
+    if args.command == "serve-virtual":
+        return serve(args.state, args.ca_file, args.once)
     if args.command is None:
         parser.print_help()
         return 0
