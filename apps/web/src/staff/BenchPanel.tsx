@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   allowedCommands, benchFailure, canConfigure, canInvite, commands, configureBenches,
-  invite, localDemo, mayManage, readBenches, readOperation, requestCommand, states,
+  invite, localDemo, mayManage, readBenches, readOperation, requestCommand,
   type Bench, type Command, type Profile,
 } from "./benchControl";
 import { Icon, type ScreenProps } from "./ui";
+import PiDiagnostics from "./PiDiagnostics";
 import BenchHealth from "./BenchHealth";
+import BenchOverview, { BenchState, Instruments } from "./BenchOverview";
+import { profileLabel } from "./benchFilters";
 import "./benches.css";
 
 type Directory = Awaited<ReturnType<typeof readBenches>>;
@@ -74,17 +77,16 @@ function Ticket({ value, dismiss }: { value: Invitation; dismiss: () => void }) 
 }
 
 function Card({ api, lab, bench, profiles }: ScreenProps & { bench: Bench; profiles: Profile[] }) {
-  const known = profiles.find((profile) => profile.published.id === bench.profile.id);
-  const color = bench.state === "READY" ? "COMPLETED"
-    : ["OFFLINE", "FAULTED"].includes(bench.state) ? "TECHNICAL_ERROR"
-    : bench.state === "BUSY" ? "RUNNING" : "QUEUED";
+
   return (
     <>
       <div className="heading">
         <h2>{bench.name}</h2>
-        <span className={"badge " + color}>{states[bench.state]}</span>
+        <BenchState bench={bench} />
       </div>
-      <p>{known ? profileName(known) : "Профиль v" + bench.profile.version} · r{bench.revision}</p>
+      <p>{profileLabel(bench, profiles)} · r{bench.revision}</p>
+      <small>Виртуальный раннер · имя хоста не передаётся</small>
+      <Instruments bench={bench} />
       <small>Последняя связь · {bench.last_seen ? new Date(bench.last_seen).toLocaleString("ru") : "Нет данных"}</small>
       {bench.problem && <p className="note">{bench.problem}</p>}
       <BenchHealth api={api} lab={lab} bench={bench} />
@@ -92,7 +94,7 @@ function Card({ api, lab, bench, profiles }: ScreenProps & { bench: Bench; profi
   );
 }
 
-export default function BenchPanel({ api, lab, exit }: ScreenProps & { exit: () => void }) {
+export default function BenchPanel({ api, lab, exit, actor }: ScreenProps & { actor: string; exit: () => void }) {
   const [directory, show] = useState<Directory>();
   const [sequence, refresh] = useState(0);
   const [config, edit] = useState("");
@@ -200,6 +202,7 @@ export default function BenchPanel({ api, lab, exit }: ScreenProps & { exit: () 
           <button disabled={busy} onClick={exit}>К лабораториям</button>
         </div>
       </section>
+      {manage && <PiDiagnostics />}
       {error && <p className="note error" role="alert">{error}</p>}
       {message && <p className="note" role="status">{message}</p>}
       {waiting && <p className="note" role="status">{commands[waiting.action]} · Ждём подтверждения от раннера
@@ -225,8 +228,9 @@ export default function BenchPanel({ api, lab, exit }: ScreenProps & { exit: () 
             <p>Используйте отдельную тестовую лабораторию. Физическое оборудование не подключается.</p>
             {settings()}
           </section>}
-          <div className="tiles">
-            {directory.items.map((bench) => (
+          <BenchOverview actor={actor} lab={lab.id} items={directory.items} profiles={directory.profiles}
+            locked={busy || !!config || !!ticket}>
+            {(bench) => (
               <section className="card box bench" key={bench.id}>
                 <Card api={api} lab={lab} bench={bench} profiles={directory.profiles} />
                 {manage && ticket?.bench === bench.id && bench.state === "UNREGISTERED" &&
@@ -271,8 +275,8 @@ export default function BenchPanel({ api, lab, exit }: ScreenProps & { exit: () 
                   </>
                 )}
               </section>
-            ))}
-          </div>
+            )}
+          </BenchOverview>
         </>
       )}
     </>

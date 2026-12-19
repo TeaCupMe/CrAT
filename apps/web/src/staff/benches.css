@@ -58,3 +58,64 @@
     &.quarantined strong { color: var(--red); }
   }
 }
+
+.panel .bench-screen {
+  .instrument-tags, .bench-filters fieldset {
+    display: flex;
+    align-items: end;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .instrument-tags {
+    margin-bottom: 10px;
+    span { border-left: 3px solid; padding: 3px 7px; font-size: 13px; background: var(--bg); }
+    .seen { border-color: var(--green); }
+    .absent { border-color: var(--warning); }
+  }
+  .bench-filters {
+    margin-block: 16px;
+    .heading { margin-bottom: 12px; }
+    fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+    label { min-width: 0; flex: 1 1 162px; display: grid; gap: 6px; font-size: 14px; }
+    label:first-child { flex-basis: 300px; }
+    select { text-overflow: ellipsis; }
+  }
+  .bench-list {
+    overflow: auto;
+    table { width: 100%; border-collapse: collapse; text-align: left; font-size: 14px; }
+    th, td { padding: 8px 12px; border-bottom: 1px solid var(--line); }
+    button { text-align: left; }
+    th button { border: 0; padding: 3px; font-weight: 600; }
+    thead th, thead button { background: var(--bg); }
+    th[aria-sort] button, [aria-expanded="true"] { color: var(--link); }
+    @media (max-width: 740px) {
+      table, tbody, tr, td, th { display: block; }
+      thead { display: none; }
+      th, td { padding: 4px 8px; border: 0; }
+      .summary-row {
+        border-bottom: 1px solid var(--line);
+        padding: 10px;
+        display: grid;
+        grid-template-columns: 1fr auto;
+        align-items: center;
+        td:nth-child(4)::before { content: "Приборов · "; }
+        td:last-child { grid-column: 1 / -1; color: var(--muted); }
+      }
+      .bench.box { padding: 14px; }
+    }
+  }
+}
+
+.panel .bench-screen .pi-report {
+  margin-bottom: 16px;
+  summary { color: var(--link); cursor: pointer; font-weight: 600; }
+  summary::before { content: "＋"; }
+  &[open] summary::before { content: "−"; }
+  input[hidden] { display: none; }
+  .pi-instruments {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%,230px),1fr));
+    gap: 10px;
+    > div { background: var(--bg); padding: 14px; border-radius: 10px; }
+  }
+}
