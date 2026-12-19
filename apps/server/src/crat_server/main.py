@@ -10,6 +10,7 @@ from .lms_http import router as lms_router
 from .rest import install_rest, public_responses
 from .runner_http import router as runner_router
 from .staff_access import router
+from .staff_content import router as content_router
 
 
 class Server(FastAPI):
@@ -22,6 +23,7 @@ class Server(FastAPI):
 app = Server(title="CrAT API", version=version("crat-server"))
 install_rest(app)
 app.include_router(router)
+app.include_router(content_router)
 app.include_router(lms_router)
 app.include_router(runner_router)
 

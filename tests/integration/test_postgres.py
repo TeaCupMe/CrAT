@@ -17,6 +17,7 @@ from alembic.runtime.migration import MigrationContext
 from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import IntegrityError as ConstraintError
 from sqlalchemy.schema import CreateSchema, DropSchema
+from tests.integration.test_claim_client import certificate as certificate
 
 from crat_contracts.api import Assignment, Operation, Reason, RunSnapshot
 from crat_contracts.attempts import Attempt, Submission, VersionRef
@@ -78,7 +79,9 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
     with engine.begin() as connection:
         upgrade(connection)
         context = MigrationContext.configure(connection)
-        assert context.get_current_heads() == ("0013_grade_approvals",)
+        assert context.get_current_heads() == ("0014_staff_content",)
+        command.downgrade(migration_config(connection), "0013_grade_approvals")
+        assert connection.scalar(text("SELECT to_regclass('staff_content')")) is None
         command.downgrade(migration_config(connection), "0012_evaluations")
         assert connection.scalar(text("SELECT to_regclass('moodle_grade_approvals')")) is None
         command.downgrade(migration_config(connection), "0011_runner_results")
@@ -109,7 +112,7 @@ def test_migrate_twice_and_reverse(engine: Engine) -> None:
         )
         lookup = text("SELECT name FROM laboratories WHERE id=:id")
         upgrade(connection)
-        assert context.get_current_heads() == ("0013_grade_approvals",)
+        assert context.get_current_heads() == ("0014_staff_content",)
         assert connection.scalar(text("SELECT count(*) FROM attempts")) == 0
         assert connection.scalar(lookup, {"id": lab}) == "Lab S1"
         command.downgrade(migration_config(connection), "0004_access")
@@ -397,7 +400,7 @@ def test_recover_primary_evaluation_after_crashes(engine: Engine) -> None:
     # S5/S6 boundary doubles. No unique constraint on effects to mask duplicate callbacks.
     with engine.begin() as db:
         db.execute(text("CREATE TABLE accepted (run_id uuid PRIMARY KEY)"))
-        db.execute(text("CREATE TABLE evaluations (run_id uuid, score text)"))
+        db.execute(text("CREATE TABLE trial_evaluations (run_id uuid, score text)"))
 
     def accept(db: Connection) -> JobSnapshot:
         db.execute(text("INSERT INTO accepted VALUES (:id)"), {"id": assignment.run.id})
@@ -469,7 +472,7 @@ def test_recover_primary_evaluation_after_crashes(engine: Engine) -> None:
     def persist(db: Connection, job: JobSnapshot) -> None:
         assert job.request == request
         db.execute(
-            text("INSERT INTO evaluations VALUES (:id,:score)"),
+            text("INSERT INTO trial_evaluations VALUES (:id,:score)"),
             {"id": task.receipt.run_id, "score": score},
         )
         Jobs(db).enqueue(delivery)
@@ -491,7 +494,7 @@ def test_recover_primary_evaluation_after_crashes(engine: Engine) -> None:
 
         with pytest.raises(LeaseLost):
             queue.complete(current.id, token, expires_during_write)
-        assert db.scalar(text("SELECT count(*) FROM evaluations")) == 0
+        assert db.scalar(text("SELECT count(*) FROM trial_evaluations")) == 0
         assert db.scalar(text("SELECT count(*) FROM background_jobs")) == 1
         _expire(db)
     with engine.begin() as db:
@@ -513,7 +516,9 @@ def test_recover_primary_evaluation_after_crashes(engine: Engine) -> None:
         assert follow_up and follow_up.request == delivery and follow_up.token
         queue.fail(follow_up.id, follow_up.token, "service_unavailable", _unexpected)
         assert queue.claim(uuid4()) is None
-        assert db.execute(text("SELECT * FROM evaluations")).all() == [(assignment.run.id, "4.25")]
+        assert db.execute(text("SELECT * FROM trial_evaluations")).all() == [
+            (assignment.run.id, "4.25")
+        ]
         assert db.scalar(text("SELECT count(*) FROM background_jobs")) == 2
         next_delivery = JobRequest(
             schema_version="1.0",
@@ -691,6 +696,219 @@ def test_home_teacher_link(engine: Engine, tmp_path: Path, monkeypatch: pytest.M
                 home_exchange.enroll(db, instance, keyfile)
             assert lms_keys.verify(db, "lms", original) is None
         assert client.get(sites).json()["items"] == []
+
+
+def test_staff_content(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from crat_contracts.api import Registration
+    from crat_contracts.staff import Login
+    from crat_server import runner_store, sessions, staff_access
+    from crat_server.main import app
+
+    for module in (sessions, staff_access):
+        monkeypatch.setattr(module, "staff_engine", lambda: engine)
+    owner = Login(schema_version="1.0", username="alice", password="private-1")
+    guest = Login(schema_version="1.0", username="bob", password="private-2")
+    root = "/api/v1/staff"
+    lab = sessions.DEFAULT_LAB
+    other = uuid4()
+    bench = uuid4()
+    with engine.begin() as db:
+        author = sessions.create_user(db, owner, "Alice", bootstrap=True)
+        colleague = sessions.create_user(db, guest, "Bob")
+        db.execute(text("INSERT INTO laboratories(id,name) VALUES(:id,'B')"), {"id": other})
+        db.execute(
+            text("""
+            INSERT INTO lab_members(lab_id,staff_id,roles) VALUES
+                (:lab,:actor,ARRAY['engineer']),(:other,:actor,ARRAY['teacher'])
+        """),
+            {"lab": lab, "actor": colleague, "other": other},
+        )
+        content = Content(db)
+        profile = content.create(
+            "hardware_profile", (EXAMPLES / "profiles/bluepill_basic.yaml").read_text("utf8")
+        )
+        version = content.publish(profile.item_id, expected_revision=1)
+        token = runner_store.issue_invitation(db, bench, lab, version.id)
+        runner_store.register(
+            db,
+            Registration(
+                schema_version="1.0",
+                runner_version="0.1.0",
+                supported_schemas=("1.0",),
+                supported_protocols=("1.0",),
+                token=token,
+            ),
+        )
+
+    def enter(client: TestClient, credentials: Login) -> str:
+        path = root + "/session"
+        csrf = client.get(path).json()["csrf_token"]
+        response = client.post(
+            path,
+            headers={"Idempotency-Key": str(uuid4()), "X-CSRF-Token": csrf},
+            json=credentials.model_dump(),
+        )
+        return response.json()["csrf_token"]
+
+    path = f"{root}/laboratories/{lab}/content"
+    second = f"{root}/laboratories/{other}/content"
+    initial = {"schema_version": "1.0", "expected_revision": 1}
+    publish = initial | {"comment": "published"}
+    with (
+        TestClient(app, base_url="https://testserver") as a,
+        TestClient(app, base_url="https://testserver") as b,
+    ):
+        assert a.get(path).status_code == 401
+        csrf = enter(a, owner)
+        bcsrf = enter(b, guest)
+
+        def command(secret: str = csrf) -> dict[str, str]:
+            return {"X-CSRF-Token": secret, "Idempotency-Key": str(uuid4())}
+
+        assert a.get(second).status_code == 404
+        assert a.get(path).json()["items"] == []
+        assert a.get(root + f"/versions/{version.id}").status_code == 404
+        create = {
+            "schema_version": "1.0",
+            "name": "UART GPIO",
+            "kind": "scenario",
+            "visibility": "PRIVATE",
+            "source_yaml": LAB + "\ninvalid: [",
+        }
+        assert a.post(path, json=create).status_code == 403
+        assert (
+            b.post(path, headers=command(bcsrf), json=create | {"kind": "rubric"}).status_code
+            == 403
+        )
+        assert (
+            b.post(
+                second, headers=command(bcsrf), json=create | {"kind": "hardware_profile"}
+            ).status_code
+            == 403
+        )
+        key = command()
+        draft = a.post(path, headers=key, json=create).json()
+        assert a.post(path, headers=key, json=create).json() == draft
+        assert a.post(path, headers=key, json=create | {"name": "other"}).status_code == 409
+        item = root + "/content/" + draft["item_id"]
+        assert a.get(item + "/draft").json() == draft
+        assert (
+            b.get(item + "/draft").status_code == 404
+            and b.get(item + "/versions").status_code == 404
+        )
+        assert b.get(path).json()["items"] == []
+        errors = a.post(item + "/validate", headers=command(), json=initial).json()
+        assert errors["diagnostics"][0]["line"] > 1 and errors["compatible_benches"] == []
+        assert a.post(item + "/versions", headers=command(), json=publish).status_code == 422
+        save = initial | {"source_yaml": LAB}
+        key = command()
+        updated = a.put(item + "/draft", headers=key, json=save).json()
+        assert updated["revision"] == 2
+        assert a.put(item + "/draft", headers=key, json=save).json() == updated
+        assert (
+            a.put(item + "/draft", headers=command(), json=save).json()["code"]
+            == "revision_conflict"
+        )
+        assert a.post(item + "/versions", headers=command(), json=publish).status_code == 409
+        valid = a.post(
+            item + "/validate", headers=command(), json=initial | {"expected_revision": 2}
+        ).json()
+        assert valid["diagnostics"] == [] and valid["compatible_benches"] == [str(bench)]
+        v1 = a.post(
+            item + "/versions", headers=command(), json=publish | {"expected_revision": 2}
+        ).json()
+        assert v1["reference"]["sha256"] == hashlib.sha256(LAB.encode()).hexdigest()
+        original = root + "/versions/" + v1["reference"]["id"]
+        assert a.get(original).json() == v1 and b.get(original).status_code == 404
+        assert (
+            a.put(
+                item + "/draft",
+                headers=command(),
+                json=save | {"expected_revision": 2, "source_yaml": LAB + "\n# v2"},
+            ).status_code
+            == 200
+        )
+        v2 = a.post(
+            item + "/versions", headers=command(), json=publish | {"expected_revision": 3}
+        ).json()
+        history = a.get(item + "/versions?limit=1").json()
+        assert history["items"] == [v2["reference"]]
+        cursor = history["next_cursor"]
+        assert a.get(item + "/versions?cursor=" + cursor).json()["items"] == [v1["reference"]]
+        assert a.get(path + "?cursor=" + cursor).status_code == 400
+        restored = a.post(
+            original + "/restore", headers=command(), json=initial | {"expected_revision": 3}
+        ).json()
+        assert (
+            restored["source_yaml"] == LAB
+            and restored["revision"] == 4
+            and restored["published"] == v2["reference"]
+        )
+        assert a.get(original).json() == v1
+
+        shared = create | {"visibility": "LABORATORY", "source_yaml": LAB}
+        card = a.post(path, headers=command(), json=shared).json()
+        shared_path = root + "/content/" + card["item_id"]
+        assert not b.get(shared_path + "/draft").json()["editable"]
+        assert b.put(shared_path + "/draft", headers=command(bcsrf), json=save).status_code == 403
+        assert not b.get(second).json()["items"]
+        global_card = a.post(path, headers=command(), json=shared | {"visibility": "GLOBAL"}).json()
+        assert b.get(second).json()["items"][0]["item_id"] == global_card["item_id"]
+        page = a.get(path + "?limit=1").json()
+        assert len(a.get(path + "?cursor=" + page["next_cursor"]).json()["items"]) == 2
+
+        def material(kind: str, source: str, visibility: str = "PRIVATE") -> str:
+            body = create | {"kind": kind, "source_yaml": source, "visibility": visibility}
+            row = a.post(path, json=body, headers=command()).json()
+            return root + "/content/" + row["item_id"]
+
+        def published_id(item_url: str) -> str:
+            response = a.post(item_url + "/versions", headers=command(), json=publish)
+            assert response.status_code == 200
+            return response.json()["reference"]["id"]
+
+        rubric_file = (EXAMPLES / "rubrics/uart_gpio_points.yaml").read_text("utf8")
+        rubric = published_id(material("rubric", rubric_file))
+        requirements = published_id(
+            material("hardware_requirements", parse_scenario(LAB).requirements.model_dump_json())
+        )
+        spec = {
+            "schema_version": "1.0",
+            "kind": "check",
+            "scenario_version_id": v1["reference"]["id"],
+            "rubric_version_id": rubric,
+            "requirements_version_id": requirements,
+            "analysis": [
+                {"function": name, "version": "1.0.0"} for name in ("uart_line", "gpio_window")
+            ],
+        }
+        check = material("check", json.dumps(spec))
+        assert a.post(check + "/validate", headers=command(), json=initial).json()[
+            "compatible_benches"
+        ] == [str(bench)]
+        assert published_id(check)
+        wider = material("check", json.dumps(spec), "LABORATORY")
+        assert a.post(wider + "/validate", headers=command(), json=initial).json()["diagnostics"]
+        assert a.post(wider + "/versions", headers=command(), json=publish).status_code == 422
+        with engine.begin() as db:
+            assert (
+                db.scalar(
+                    text("""
+                SELECT count(*) FROM staff_audit WHERE actor_id=:author AND action='restoreDraft'
+                """),
+                    {"author": author},
+                )
+                == 1
+            )
+
+        with engine.begin() as db:
+            assert db.scalar(text("SELECT count(*) FROM staff_audit WHERE action='saveDraft'")) == 2
+            db.execute(text("UPDATE lab_members SET roles='{}' WHERE lab_id=:lab"), {"lab": lab})
+        assert b.get(shared_path + "/draft").status_code == 404
+        assert a.put(item + "/draft", headers=key, json=save).status_code == 404
+        assert a.get(original).status_code == 404
 
 
 def test_staff_http_access(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1533,6 +1751,162 @@ def test_moodle_attempt_routes(
         assert client.get(target, headers=wrong, params=query).status_code == 404
 
 
+def test_network_runner_exchange(
+    engine: Engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    certificate: tuple[Path, Path],
+) -> None:
+    import socket
+    import ssl
+    from io import StringIO
+    from threading import Thread
+    from time import monotonic, sleep
+
+    import httpx2
+    import uvicorn
+
+    from crat_contracts.moodle import GradeAcknowledgement, StudentReport
+    from crat_runner.cli import main
+    from crat_runner.demo import samples
+    from crat_scenario.hardware import get_platform
+    from crat_server import lms_http, lms_keys, runner_http, runner_store
+    from crat_server.evaluation_worker import process_one, sweep
+    from crat_server.main import app
+    from crat_server.sessions import DEFAULT_LAB
+
+    instance = uuid4()
+    monkeypatch.setattr(runner_http, "staff_engine", lambda: engine)
+    monkeypatch.setattr(lms_http, "staff_engine", lambda: engine)
+    monkeypatch.setenv("CRAT_ARTIFACT_ROOT", str(tmp_path / "artifacts"))
+    lab = (EXAMPLES / "scenarios/uart_gpio_control_f411.yaml").read_text("utf8")
+    _, deliveries = _deliveries(engine, instance, lab=DEFAULT_LAB, first_scenario=lab)
+    original, _ = deliveries[0]
+    image = samples(get_platform("stm32f411ceu6"))[Firmware.PARTIAL]
+    firmware = original.firmware.model_copy(
+        update={"size_bytes": len(image), "sha256": hashlib.sha256(image).hexdigest()}
+    )
+    metadata = original.model_copy(update={"firmware": firmware})
+    with engine.begin() as db:
+        secret = lms_keys.issue(db, instance)
+        content = Content(db)
+        source = (EXAMPLES / "profiles/blackpill_basic.yaml").read_text("utf8")
+        draft = content.create("hardware_profile", source)
+        profile = content.publish(draft.item_id, expected_revision=1)
+        invite = runner_store.issue_invitation(db, uuid4(), DEFAULT_LAB, profile.id)
+    cert, key = certificate
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app,
+            ssl_certfile=str(cert),
+            ssl_keyfile=str(key),
+            log_config=None,
+            access_log=False,
+            proxy_headers=False,
+            ws="none",
+            lifespan="off",
+        )
+    )
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        origin = f"https://127.0.0.1:{listener.getsockname()[1]}"
+        thread = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        thread.start()
+        try:
+            deadline = monotonic() + 10
+            while not server.started:
+                assert thread.is_alive() and monotonic() < deadline
+                sleep(0.01)
+            args = ["--state", str(tmp_path / "agent"), "--ca-file", str(cert)]
+            monkeypatch.setattr("sys.stdin", StringIO(invite + "\n"))
+            assert main(["register-virtual", "--origin", origin, *args]) == 0
+            launch = ["serve-virtual", "--once", *args]
+            assert main(launch) == 0
+            with httpx2.Client(
+                base_url=origin,
+                verify=ssl.create_default_context(cafile=str(cert)),
+                headers={"Authorization": "Bearer " + secret},
+                trust_env=False,
+            ) as client:
+                path = "/api/v1/lms/attempts"
+                submitted = client.post(
+                    path,
+                    files={
+                        "metadata": (None, metadata.model_dump_json(), "application/json"),
+                        "firmware": ("partial.bin", image, "application/octet-stream"),
+                    },
+                )
+                attempt = LmsAttempt.model_validate(submitted.json())
+                assert attempt.status == "QUEUED"
+                assert main(launch) == 0
+                assert main(launch) == 0
+                with engine.begin() as db:
+                    assert load_attempt(db, attempt.id).status == "EVALUATING"
+                    assert (
+                        db.scalar(text("SELECT count(*) FROM runner_runs WHERE status='COMPLETED'"))
+                        == 1
+                    )
+                    assert db.scalar(text("SELECT count(*) FROM background_jobs")) == 1
+                    # Lose a worker after assignment, then recover the same job
+                    # without touching pending work for unrelated consumers.
+                    lost = Jobs(db).claim(uuid4(), kind="evaluate")
+                    assert lost and lost.token
+                    _expire(db)
+                    unrelated = Jobs(db).schedule("cleanup", every_seconds=60)
+                assert sweep(engine) == 1
+                with engine.begin() as db:
+                    assert Jobs(db).get(lost.id).status == "RETRY_WAIT"
+                    _ready(db)
+                files = LocalFiles(tmp_path / "artifacts")
+                job = process_one(engine, files)
+                assert job and job.status == "SUCCEEDED" and job.id == lost.id and job.tries == 2
+                assert process_one(engine, files) is None
+                with engine.begin() as db:
+                    assert Jobs(db).get(unrelated.id).status == "PENDING"
+                    with pytest.raises(LeaseLost):
+                        Jobs(db).complete(lost.id, lost.token, _unexpected)
+                    assert db.scalar(text("SELECT count(*) FROM runner_runs")) == 1
+                url = path + "/" + str(attempt.id)
+                address = {
+                    "course_id": metadata.course_id,
+                    "assignment_id": metadata.assignment_id,
+                    "student_id": metadata.student_id,
+                }
+                approved = LmsAttempt.model_validate(client.get(url, params=address).json())
+                assert approved.status == "COMPLETED" and approved.grade
+                assert approved.grade.value == "85.00" and approved.grade.revision == 1
+                report = StudentReport.model_validate(
+                    client.get(url + "/report", params=address).json()
+                )
+                assert report.mode == "minimal" and not report.criteria and not report.details
+                receipt = GradeAcknowledgement(
+                    schema_version="1.0", address=approved.address, grade=approved.grade
+                ).model_dump(mode="json")
+                for _ in range(2):
+                    ack = client.post(url + "/acknowledgements", json=receipt)
+                    assert ack.json()["acknowledged_revision"] == 1
+                with engine.begin() as db:
+                    assert db.scalar(text("SELECT count(*) FROM evaluations")) == 1
+                    assert (
+                        db.scalar(
+                            text("SELECT jsonb_array_length(analysis->'metrics') FROM evaluations")
+                        )
+                        == 28
+                    )
+                    assert (
+                        db.scalar(
+                            text(
+                                "SELECT count(*) FROM lms_results WHERE acknowledged_at IS NOT NULL"
+                            )
+                        )
+                        == 1
+                    )
+        finally:
+            server.should_exit = True
+            thread.join(timeout=10)
+            assert not thread.is_alive()
+
+
 def test_demo_worker_samples(tmp_path: Path) -> None:
     from crat_server.demo_worker import main
 
@@ -1692,6 +2066,218 @@ def test_demo_worker(
             else:
                 assert public.mode == "educational"
                 assert [c.name for c in public.criteria] == ["Инициализация"]
+
+
+def test_live_runner(engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+    from httpx2 import Response
+
+    from crat_contracts.api import Receipt
+    from crat_runner.demo import DEMO_LAB_ID, samples
+    from crat_scenario.hardware import validate_profile
+    from crat_server import runner_http, runner_store
+    from crat_server.main import app
+    from crat_server.runner_results import accepted_bundle
+    from crat_server.sessions import DEFAULT_LAB
+
+    instance = uuid4()
+    _, deliveries = _deliveries(engine, instance, lab=DEFAULT_LAB)
+    (old, other_image), (new, _) = deliveries
+    profile_file = EXAMPLES / "profiles/bluepill_basic.yaml"
+    profile = read_document(profile_file, HardwareProfile)
+    image = samples(validate_profile(profile))[Firmware.PARTIAL]
+    files = LocalFiles(tmp_path)
+    attempts = Attempts(engine, files)
+    unknown = attempts.submit(instance, old.model_copy(update={"student_id": "11358"}), other_image)
+    assert unknown.status == "QUEUED"
+    firmware = old.firmware.model_copy(
+        update={"size_bytes": len(image), "sha256": hashlib.sha256(image).hexdigest()}
+    )
+    first, second = (
+        attempts.submit(instance, m.model_copy(update={"firmware": firmware}), image)
+        for m in (old, new)
+    )
+    assert first.status == second.status == "QUEUED"
+    monkeypatch.setattr(runner_http, "staff_engine", lambda: engine)
+    monkeypatch.setenv("CRAT_ARTIFACT_ROOT", str(tmp_path))
+    example = json.loads((EXAMPLES / "contracts/runner.json").read_bytes())
+    foreign = uuid4()
+    with engine.begin() as db:
+        db.execute(text("INSERT INTO laboratories(id,name) VALUES(:id,'foreign')"), {"id": foreign})
+        content = Content(db)
+        draft = content.create("hardware_profile", profile_file.read_text("utf8"))
+        version = content.publish(draft.item_id, expected_revision=1)
+        with pytest.raises(ValueError):
+            runner_store.issue_invitation(db, uuid4(), DEMO_LAB_ID, version.id)
+    heartbeat = example["heartbeat"] | {"profile": version.reference().model_dump(mode="json")}
+    claim = example["claim"]
+    base = "/api/v1/runner"
+    with TestClient(app, base_url="https://testserver") as client:
+
+        def enroll(lab: UUID = DEFAULT_LAB) -> dict[str, str]:
+            with engine.begin() as db:
+                token = runner_store.issue_invitation(db, uuid4(), lab, version.id)
+            registration = {
+                "schema_version": "1.0",
+                "token": token,
+                "runner_version": "0.1.0",
+                "supported_schemas": ["1.0"],
+                "supported_protocols": ["1.0"],
+            }
+            path = base + "/registrations"
+            assert (
+                client.post(path, json=registration | {"supported_protocols": ["2.0"]}).status_code
+                == 409
+            )
+            response = client.post(path, json=registration)
+            assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+            assert client.post(path, json=registration).status_code == 401
+            headers = {
+                "Authorization": "Bearer " + response.json()["token"],
+                "X-Runner-Protocol": "1.0",
+            }
+            assert client.post(base + "/claims", headers=headers, json=claim).status_code == 409
+            ack = client.post(base + "/heartbeats", headers=headers, json=heartbeat)
+            assert ack.json()["action"] == "CONTINUE"
+            return headers
+
+        def poll(headers: dict[str, str]) -> Response:
+            return client.post(base + "/claims", headers=headers, json=claim)
+
+        outsider = enroll(foreign)
+        assert poll(outsider).status_code == 204
+        benches = [enroll(), enroll()]
+        with ThreadPoolExecutor(2) as pool:
+            outcomes = list(pool.map(poll, benches))
+        assert sorted(o.status_code for o in outcomes) == [200, 204]
+        with engine.begin() as db:
+            capacity = runner_store.Capacity(db, {DEFAULT_LAB})
+            assert capacity.counts(DEFAULT_LAB, parse_scenario(LAB).requirements) == (2, 1)
+        winner = next(i for i, o in enumerate(outcomes) if o.status_code == 200)
+        auth = benches[winner]
+        spare = benches[1 - winner]
+        assignment = Assignment.model_validate(outcomes[winner].json())
+        assert (
+            assignment.run.origin.type == "STUDENT" and assignment.run.origin.attempt_id == first.id
+        )
+        run = base + "/runs/" + str(assignment.run.id)
+        assert poll(auth).json()["run"] == outcomes[winner].json()["run"]
+        assert poll(spare).status_code == 204
+        assert client.get(run, headers=spare).status_code == 404
+        assert client.get(run, headers=outsider).status_code == 404
+        assert client.get(run).status_code == 401
+        assert client.get(run, headers=auth | {"X-Runner-Protocol": "9.0"}).status_code == 409
+        assert (
+            client.post(
+                base + "/claims", headers=auth, json=claim | {"request_id": str(uuid4())}
+            ).status_code
+            == 409
+        )
+        lease = {"schema_version": "1.0", "lease_id": str(assignment.lease.lease_id)}
+        headers = auth | {"X-Lease-ID": lease["lease_id"]}
+        assert client.get(run + "/files/firmware", headers=auth).status_code == 409
+        assert (
+            client.get(base + f"/profiles/{version.id}", headers=auth).content
+            == version.source_yaml.encode()
+        )
+        for kind, data in (
+            ("scenario", LAB.encode()),
+            ("firmware", image),
+            ("profile", version.source_yaml.encode()),
+        ):
+            response = client.get(run + "/files/" + kind, headers=headers)
+            assert (
+                response.content == data
+                and response.headers["X-Content-SHA256"] == hashlib.sha256(data).hexdigest()
+            )
+        renewal = lease | {"request_id": str(uuid4())}
+        deadline = client.post(run + "/renewals", headers=auth, json=renewal).json()["expires_at"]
+        assert (
+            client.post(run + "/renewals", headers=auth, json=renewal).json()["expires_at"]
+            == deadline
+        )
+        assert client.post(run + "/flashing", headers=auth, json=lease).status_code == 409
+        for index, state in enumerate(("PREPARING", "EXECUTING", "UPLOADING"), 1):
+            progress = lease | {"sequence": index, "status": state}
+            for _ in range(2):
+                assert client.put(run + "/progress", headers=auth, json=progress).status_code == 204
+            if index == 1:
+                for _ in range(2):
+                    assert (
+                        client.post(run + "/flashing", headers=auth, json=lease).status_code == 200
+                    )
+        lab = parse_scenario(LAB)
+        bench = VirtualBench(profile, lab.requirements, Simulation(firmware=Firmware.PARTIAL))
+        report = execute(lab, bench, image, sha256=assignment.firmware.sha256)
+        bundle = pack_report(report, assignment)
+
+        def upload(path: str, data: bytes, *, digest: str | None = None) -> Response:
+            return client.put(
+                run + path,
+                headers=headers
+                | {
+                    "Content-Type": "application/json"
+                    if path == "/manifest"
+                    else "application/octet-stream",
+                    "X-Content-SHA256": digest or hashlib.sha256(data).hexdigest(),
+                },
+                content=data,
+            )
+
+        completion = lease | {"manifest_sha256": hashlib.sha256(bundle.manifest).hexdigest()}
+        assert upload("/manifest", bundle.manifest, digest="0" * 64).status_code == 422
+        assert upload("/manifest", bundle.manifest.replace(b"virtual.", b"")).status_code == 409
+        assert upload("/manifest", bundle.manifest).json()["missing"]
+        assert upload("/manifest", bundle.manifest + b" ").status_code == 409
+        assert client.post(run + "/complete", headers=auth, json=completion).status_code == 409
+        for key, data in bundle.objects.items():
+            if not data:
+                continue
+            path = f"/objects/{key}/parts/0"
+            assert upload(path, data[:-1]).status_code == 422
+            assert upload(path, data).status_code == 204
+            assert upload(path, data).status_code == 204
+            assert upload(path, bytes([data[0] ^ 1]) + data[1:]).status_code == 409
+        engine.dispose()
+        assert upload("/manifest", bundle.manifest).json()["missing"] == []
+        receipt = Receipt.model_validate(
+            client.post(run + "/complete", headers=auth, json=completion).json()
+        )
+        with engine.begin() as db:
+            assert accepted_bundle(db, files, receipt) == bundle
+            with pytest.raises(ValueError):
+                accepted_bundle(db, files, receipt.model_copy(update={"manifest_sha256": "0" * 64}))
+            assert db.scalar(text("SELECT count(*) FROM background_jobs")) == 1
+            assert (
+                db.scalar(text("SELECT flash_count FROM attempts WHERE id=:id"), {"id": first.id})
+                == 1
+            )
+            assert load_attempt(db, first.id).status == "EVALUATING"
+            assert load_attempt(db, second.id).status == "QUEUED"
+            assert load_attempt(db, unknown.id).status == "QUEUED"
+            db.execute(text("UPDATE runner_runs SET expires_at=clock_timestamp()"))
+        assert (
+            Receipt.model_validate(
+                client.post(run + "/complete", headers=auth, json=completion).json()
+            )
+            == receipt
+        )
+        assert (
+            client.post(
+                run + "/complete", headers=auth, json=completion | {"manifest_sha256": "0" * 64}
+            ).status_code
+            == 409
+        )
+        assert client.get(run, headers=auth).json()["run"]["status"] == "COMPLETED"
+        assert (
+            client.post(
+                base + "/claims", headers=spare, json=claim | {"request_id": str(uuid4())}
+            ).status_code
+            == 204
+        )
+        with engine.begin() as db:
+            runner_store.revoke(db, assignment.run.bench_id)
+        assert client.get(run, headers=auth).status_code == 401
 
 
 def test_staff_attempt_journal(
@@ -1888,3 +2474,235 @@ def test_staff_attempt_journal(
             )
         assert client.get(path).json()["items"] == []
         assert client.get(detail + "/report").status_code == 404
+
+
+def test_live_runner_capacity(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from crat_contracts.moodle import TeacherCode
+    from crat_contracts.staff import Login
+    from crat_server import lms_catalog, lms_http, lms_keys, runner_http, runner_store, sessions
+    from crat_server.main import app
+
+    lab = sessions.DEFAULT_LAB
+    other = uuid4()
+    instance = uuid4()
+    _, deliveries = _deliveries(engine, instance, lab=lab)
+    meta, _ = deliveries[0]
+    with engine.begin() as db:
+        token = lms_keys.issue(db, instance)
+        member = sessions.create_user(
+            db, Login(schema_version="1.0", username="teacher", password="private-3"), "Teacher"
+        )
+        db.execute(
+            text(
+                "INSERT INTO lab_members(lab_id,staff_id,roles) "
+                "VALUES(:lab,:member,ARRAY['teacher'])"
+            ),
+            {"lab": lab, "member": member},
+        )
+        db.execute(text("INSERT INTO laboratories(id,name) VALUES(:id,'Other')"), {"id": other})
+        code = lms_catalog.issue_code(db, instance, member)
+        link = lms_catalog.link_teacher(
+            db, instance, TeacherCode(schema_version="1.0", teacher_id="12", code=code)
+        )
+        lms_catalog.publish_check(db, lab, meta.check_version_id, "Available")
+        content = Content(db)
+
+        def profile(name: str) -> UUID:
+            draft = content.create(
+                "hardware_profile", (EXAMPLES / "profiles" / (name + ".yaml")).read_text("utf8")
+            )
+            return content.publish(draft.item_id, expected_revision=1).id
+
+        blue = profile("bluepill_basic")
+        black = profile("blackpill_basic")
+        runner_store.issue_invitation(db, uuid4(), lab, blue)
+    for module in (lms_http, runner_http):
+        monkeypatch.setattr(module, "staff_engine", lambda: engine)
+    base = "/api/v1/runner"
+    access = {
+        "schema_version": "1.0",
+        "teacher_id": "12",
+        "link_id": str(link.id),
+        "course_id": meta.course_id,
+        "assignment_id": meta.assignment_id,
+    }
+    with TestClient(app, base_url="https://testserver") as client:
+
+        def counts() -> tuple[int, int]:
+            response = client.post(
+                "/api/v1/lms/check-catalog",
+                json=access,
+                headers={"Authorization": "Bearer " + token},
+            )
+            assert response.status_code == 200
+            (row,) = response.json()["items"]
+            return row["compatible"], row["available"]
+
+        def register(lab_id: UUID, profile_id: UUID) -> tuple[UUID, dict[str, str]]:
+            bench = uuid4()
+            with engine.begin() as db:
+                invitation = runner_store.issue_invitation(db, bench, lab_id, profile_id)
+            registration = {
+                "schema_version": "1.0",
+                "token": invitation,
+                "runner_version": "0.1.0",
+                "supported_schemas": ["1.0"],
+                "supported_protocols": ["1.0"],
+            }
+            credentials = client.post(base + "/registrations", json=registration).json()
+            return bench, {
+                "Authorization": "Bearer " + credentials["token"],
+                "X-Runner-Protocol": "1.0",
+            }
+
+        register(other, blue)
+        register(lab, black)
+        assert counts() == (0, 0)
+        bench, auth = register(lab, blue)
+        assert counts() == (1, 0)
+        example = json.loads((EXAMPLES / "contracts/runner.json").read_bytes())
+        url = base + "/heartbeats"
+        health = example["heartbeat"]
+        assert client.post(url, headers=auth, json=health).json()["action"] == "RELOAD_PROFILE"
+        assert counts() == (1, 0)
+        with engine.begin() as db:
+            health["profile"] = Content(db).version(blue).reference().model_dump(mode="json")
+        for change in ({"status": "MISSING"}, {"channels": ["BCM4"]}, {"driver": "unknown"}):
+            instruments = [health["instruments"][0] | change, *health["instruments"][1:]]
+            assert client.post(
+                url, headers=auth, json=health | {"instruments": instruments}
+            ).is_success
+            assert counts() == (1, 0)
+        assert client.post(url, headers=auth, json=health).is_success
+        assert counts() == (1, 1)
+        with engine.begin() as db:
+            db.execute(
+                text(
+                    "UPDATE runner_benches SET heartbeat_at=clock_timestamp()-interval "
+                    "'60 seconds' WHERE bench_id=:bench"
+                ),
+                {"bench": bench},
+            )
+        assert counts() == (1, 0)
+        assert (
+            client.post(base + "/claims", headers=auth, json=example["claim"]).json()["code"]
+            == "bench_not_ready"
+        )
+        assert client.post(url, headers=auth, json=health).is_success
+        assert counts() == (1, 1)
+        with engine.begin() as db:
+            runner_store.revoke(db, bench)
+        assert counts() == (0, 0)
+
+
+def test_live_runner_expiry_and_retries(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from crat_contracts.api import Registration
+    from crat_runner.demo import samples
+    from crat_scenario.hardware import validate_profile
+    from crat_server import runner_http, runner_store
+    from crat_server.main import app
+    from crat_server.sessions import DEFAULT_LAB
+
+    instance = uuid4()
+    _, deliveries = _deliveries(engine, instance, lab=DEFAULT_LAB)
+    meta, _ = deliveries[0]
+    path = EXAMPLES / "profiles/bluepill_basic.yaml"
+    image = samples(validate_profile(read_document(path, HardwareProfile)))[Firmware.REFERENCE]
+    firmware = meta.firmware.model_copy(
+        update={"size_bytes": len(image), "sha256": hashlib.sha256(image).hexdigest()}
+    )
+    attempt = Attempts(engine, LocalFiles(tmp_path)).submit(
+        instance, meta.model_copy(update={"firmware": firmware}), image
+    )
+    bench = uuid4()
+    with engine.begin() as db:
+        content = Content(db)
+        profile = content.publish(
+            content.create("hardware_profile", path.read_text("utf8")).item_id, expected_revision=1
+        )
+
+    def provision() -> dict[str, str]:
+        with engine.begin() as db:
+            invitation = runner_store.issue_invitation(db, bench, DEFAULT_LAB, profile.id)
+            creds = runner_store.register(
+                db,
+                Registration(
+                    schema_version="1.0",
+                    runner_version="0.1.0",
+                    supported_schemas=("1.0",),
+                    supported_protocols=("1.0",),
+                    token=invitation,
+                ),
+            )
+        return {"Authorization": "Bearer " + creds.token, "X-Runner-Protocol": "1.0"}
+
+    monkeypatch.setattr(runner_http, "staff_engine", lambda: engine)
+    example = json.loads((EXAMPLES / "contracts/runner.json").read_bytes())
+    heartbeat = example["heartbeat"] | {"profile": profile.reference().model_dump(mode="json")}
+    base = "/api/v1/runner"
+    with TestClient(app, base_url="https://testserver") as client:
+        auth = provision()
+
+        def poll(number: int) -> tuple[str, dict[str, str]]:
+            assert client.post(base + "/heartbeats", headers=auth, json=heartbeat).is_success
+            claim = example["claim"] | {"request_id": str(uuid4())}
+            assigned = Assignment.model_validate(
+                client.post(base + "/claims", headers=auth, json=claim).json()
+            )
+            assert assigned.run.number == number
+            return base + "/runs/" + str(assigned.run.id), {
+                "schema_version": "1.0",
+                "lease_id": str(assigned.lease.lease_id),
+            }
+
+        original, lease = poll(1)
+        with engine.begin() as db:
+            db.execute(text("UPDATE runner_runs SET expires_at=clock_timestamp()"))
+        expired = client.post(
+            original + "/renewals", headers=auth, json=lease | {"request_id": str(uuid4())}
+        )
+        assert expired.status_code == 409 and expired.json()["code"] == "lease_expired"
+        assert client.get(original, headers=auth).json()["run"]["status"] == "EXPIRED"
+        with engine.begin() as db:
+            assert runner_store.expire_runs(db) == 0
+            assert load_attempt(db, attempt.id).status == "QUEUED"
+            assert db.scalar(text("SELECT assignment_losses FROM attempts")) == 1
+            db.execute(text("UPDATE attempts SET available_at=clock_timestamp()"))
+        busy, lease = poll(2)
+        with engine.begin() as db:
+            runner_store.revoke(db, bench)
+        assert client.get(busy, headers=auth).status_code == 401
+        auth = provision()
+        assert client.get(busy, headers=auth).status_code == 404
+        assert client.post(base + "/heartbeats", headers=auth, json=heartbeat).is_success
+        assert (
+            client.post(base + "/claims", headers=auth, json=example["claim"]).json()["code"]
+            == "bench_busy"
+        )
+        with engine.begin() as db:
+            db.execute(text("UPDATE runner_runs SET expires_at=clock_timestamp()"))
+            assert runner_store.expire_runs(db) == 1
+            db.execute(text("UPDATE attempts SET available_at=clock_timestamp()"))
+        for number in range(3, 6):
+            run, lease = poll(number)
+            progress = lease | {"sequence": 1, "status": "PREPARING"}
+            assert client.put(run + "/progress", headers=auth, json=progress).is_success
+            fail = lease | {"stage": "PREPARING", "code": "INVALID_FILE"}
+            for _ in range(2):
+                assert (
+                    client.post(run + "/failures", headers=auth, json=fail).json()["run"]["status"]
+                    == "FAILED"
+                )
+            with engine.begin() as db:
+                assert db.scalar(text("SELECT assignment_losses FROM attempts")) == number
+                db.execute(text("UPDATE attempts SET available_at=clock_timestamp()"))
+        with engine.begin() as db:
+            assert load_attempt(db, attempt.id).status == "TECHNICAL_ERROR"
+            assert db.scalar(text("SELECT flash_count FROM attempts")) == 0
+            assert db.scalar(text("SELECT count(*) FROM background_jobs")) == 0

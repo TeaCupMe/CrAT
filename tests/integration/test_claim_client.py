@@ -627,7 +627,8 @@ def test_live_virtual_cli(
             )
         if operation == "heartbeats":
             assert api.Heartbeat.model_validate_json(body).state in {"READY", "BUSY"}
-            return Reply(200, ACK.model_dump_json().encode())
+            timing = api.RunnerTiming(renewal_seconds=1) if drop == "part" else ACK.timing
+            return Reply(200, ACK.model_copy(update={"timing": timing}).model_dump_json().encode())
         if operation == "claims":
             assert not runs
             claim = api.Claim.model_validate_json(body)
@@ -639,7 +640,14 @@ def test_live_virtual_cli(
             assert method == "PUT"
             run.report(now, api.Progress.model_validate_json(body))
             return Reply(204)
+        if operation == "renewals":
+            lease = run.renew(now, api.Renewal.model_validate_json(body))
+            return Reply(200, lease.model_dump_json().encode())
         if operation == "flashing":
+            if drop == "part":
+                from time import sleep
+
+                sleep(1.1)
             lease = run.start_flashing(now, api.LeaseRequest.model_validate_json(body))
             return None if drop == operation else Reply(200, lease.model_dump_json().encode())
         if operation == "failures":
@@ -692,6 +700,8 @@ def test_live_virtual_cli(
         assert main(launch) == 0
         run = runs[0]
         assert run.receipt
+        if drop == "part":
+            assert run.renewals
         analysis = analyze_bundle(
             run.accepted_bundle(),
             run.assignment,

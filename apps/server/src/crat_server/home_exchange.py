@@ -18,6 +18,8 @@ from .documents import Kind
 
 DEMO_LAB = UUID("15aee64c-147f-4bef-894b-fcfc58f9e3fa")
 DEMO_TITLE = "CrAT · BlackPill (симуляция)"
+NETWORK_LAB = UUID("b69b95a3-b196-47a4-a189-04714d45c5b0")
+NETWORK_TITLE = "CrAT · BlackPill (сетевой раннер)"
 TOKEN = Path("/var/lib/crat/exchange/token")
 
 
@@ -51,19 +53,20 @@ def enroll(db: Connection, instance: UUID, path: Path, *, rotate: bool = False) 
         pending.unlink(missing_ok=True)
 
 
-def publish_demo(db: Connection, staff: UUID, examples: Path) -> UUID:
+def publish_demo(db: Connection, staff: UUID, examples: Path, *, network: bool = False) -> UUID:
     """Publish the teaching example once. Grant access only to the specified staff member."""
     from .lms_catalog import publish_check
 
     db.execute(text("SELECT pg_advisory_xact_lock(152495602)"))
-    params = {"lab": DEMO_LAB, "name": DEMO_TITLE, "staff": staff}
+    lab, title = (NETWORK_LAB, NETWORK_TITLE) if network else (DEMO_LAB, DEMO_TITLE)
+    params = {"lab": lab, "name": title, "staff": staff}
     if not db.scalar(text("SELECT 1 FROM staff_users WHERE id=:staff"), params):
         raise ValueError("Unknown CrAT staff member")
     db.execute(
         text("INSERT INTO laboratories(id,name) VALUES (:lab,:name) ON CONFLICT DO NOTHING"),
         params,
     )
-    if db.scalar(text("SELECT name FROM laboratories WHERE id=:lab"), params) != DEMO_TITLE:
+    if db.scalar(text("SELECT name FROM laboratories WHERE id=:lab"), params) != title:
         raise ValueError("Unexpected lab at the reserved demonstration UUID")
     added = db.scalar(
         text("""
@@ -90,7 +93,7 @@ def publish_demo(db: Connection, staff: UUID, examples: Path) -> UUID:
 
     def publish(kind: Kind, source: str) -> Version:
         draft = content.create(kind, source)
-        return content.publish(draft.item_id, expected_revision=1, comment=DEMO_TITLE)
+        return content.publish(draft.item_id, expected_revision=1, comment=title)
 
     source = (examples / "scenarios/uart_gpio_control_f411.yaml").read_text("utf8")
     scenario = publish("scenario", source)
@@ -109,10 +112,26 @@ def publish_demo(db: Connection, staff: UUID, examples: Path) -> UUID:
         ],
     }
     check = publish("check", json.dumps(config))
-    publish_check(
-        db, DEMO_LAB, check.id, DEMO_TITLE, public_criteria=("initialization", "switching")
-    )
+    publish_check(db, lab, check.id, title, public_criteria=("initialization", "switching"))
     return check.id
+
+
+def network_profile(db: Connection, examples: Path) -> UUID:
+    source = (examples / "profiles/blackpill_basic.yaml").read_text("utf8")
+    db.execute(text("SELECT pg_advisory_xact_lock(152495603)"))
+    existing = db.scalar(
+        text("""
+        SELECT id FROM published_versions
+        WHERE kind='hardware_profile' AND source_yaml=:source AND version_number=1
+        ORDER BY published_at LIMIT 1
+        """),
+        {"source": source},
+    )
+    if existing:
+        return UUID(str(existing))
+    content = Content(db)
+    profile = content.create("hardware_profile", source)
+    return content.publish(profile.item_id, expected_revision=1, comment=NETWORK_TITLE).id
 
 
 def main() -> None:
@@ -121,11 +140,16 @@ def main() -> None:
     actions.add_parser("enroll")
     actions.add_parser("rotate")
     actions.add_parser("demo").add_argument("staff", type=UUID)
+    actions.add_parser("network").add_argument("staff", type=UUID)
     args = parser.parse_args()
     instance = UUID(os.environ["CRAT_MOODLE_INSTANCE"])
     with database().begin() as db:
-        if args.command == "demo":
-            print(publish_demo(db, args.staff, Path("examples")))
+        if args.command in ("demo", "network"):
+            network = args.command == "network"
+            print("Check", publish_demo(db, args.staff, Path("examples"), network=network))
+            if network:
+                print("Lab", NETWORK_LAB)
+                print("Profile", network_profile(db, Path("examples")))
         else:
             enroll(db, instance, TOKEN, rotate=args.command == "rotate")
     print("Moodle instance", instance)

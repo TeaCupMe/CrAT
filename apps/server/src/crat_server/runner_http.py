@@ -155,9 +155,11 @@ def fail(request: Request, response: Response, id: UUID, body: api.RunFailure) -
         return runner.fail(id, body)
 
 
-def _check_upload(request: Request, response: Response, id: UUID, lease: UUID) -> None:
+def _check_upload(request: Request, response: Response, id: UUID) -> UUID:
     with _command(request, response) as runner:
+        lease = _lease_header(request)
         runner.load(id).require_upload(now(runner.db), lease)
+        return lease
 
 
 def _write(
@@ -178,10 +180,9 @@ def _write(
 async def _upload(
     request: Request, response: Response, id: UUID, part: tuple[UUID, int] | None = None
 ) -> api.UploadPlan | None:
-    lease = _lease_header(request)
     # Do not hold a connection or a bench lock while reading a slow client.
     # Verify ownership again in the transaction which durably stores the data.
-    await run_in_threadpool(_check_upload, request, response, id, lease)
+    lease = await run_in_threadpool(_check_upload, request, response, id)
     media_type = "application/json" if part is None else "application/octet-stream"
     if request.headers.get("content-type", "").partition(";")[0].lower() != media_type:
         raise ApiProblem(415, "unsupported_media_type")

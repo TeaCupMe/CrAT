@@ -2,6 +2,7 @@
 
 import argparse
 import os
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -11,10 +12,13 @@ from uuid import UUID, uuid4
 from sqlalchemy import Connection, text
 
 from crat_contracts import api
+from crat_contracts.attempts import VersionRef
+from crat_contracts.hardware import HardwareProfile, HardwareRequirements
 from crat_contracts.rest import Audience
 from crat_contracts.runs import Run, RunStatus, StudentOrigin
+from crat_scenario.hardware import HardwareError, check_hardware
 
-from .assignment_queue import select_attempt
+from .assignment_queue import available_channels, select_attempt
 from .authorization import Principal
 from .content import Content
 from .database import database
@@ -145,13 +149,80 @@ def expire_runs(db: Connection) -> int:
         text(f"""
         SELECT r.id,r.status FROM runner_runs r JOIN runner_benches b USING(bench_id)
         WHERE {ACTIVE} AND expires_at<=clock_timestamp()
-        ORDER BY expires_at LIMIT 100 FOR UPDATE OF b,r SKIP LOCKED
+        ORDER BY expires_at LIMIT 100 FOR UPDATE OF b SKIP LOCKED
     """)
     ).all()
+    expired = 0
     for row in rows:
-        db.execute(text("UPDATE runner_runs SET status='EXPIRED' WHERE id=:id"), {"id": row.id})
-        _release(db, row.id, row.status not in ("ASSIGNED", "PREPARING"))
-    return len(rows)
+        # A renewal or completion may have committed while this sweep was
+        # acquiring bench locks. Recheck the deadline after taking the lock.
+        if db.scalar(
+            text(f"""
+            UPDATE runner_runs SET status='EXPIRED'
+            WHERE id=:id AND {ACTIVE} AND expires_at<=clock_timestamp() RETURNING id
+        """),
+            {"id": row.id},
+        ):
+            _release(db, row.id, row.status not in ("ASSIGNED", "PREPARING"))
+            expired += 1
+    return expired
+
+
+@dataclass
+class _Pool:
+    hardware: HardwareProfile
+    registered: int = 0
+    ready: list[dict[str, tuple[str, ...]]] = field(
+        default_factory=list[dict[str, tuple[str, ...]]]
+    )
+
+
+class Capacity:
+    """Point-in-time virtual bench counts. Only the claim transaction reserves a bench."""
+
+    def __init__(self, db: Connection, labs: set[UUID]):
+        self.pools: dict[UUID, dict[UUID, _Pool]] = {}
+        if not labs:
+            return
+        rows = db.execute(
+            text(f"""
+            SELECT b.lab_id,b.profile_id,p.version_number,p.sha256,p.document_jsonb,
+                CASE WHEN b.heartbeat_at + :ttl > statement_timestamp() AND NOT EXISTS (
+                    SELECT 1 FROM runner_runs WHERE bench_id=b.bench_id AND {ACTIVE}
+                ) THEN b.heartbeat END AS health
+            FROM runner_benches b JOIN published_versions p ON p.id=b.profile_id
+            WHERE b.lab_id=ANY(CAST(:labs AS uuid[])) AND b.token_digest IS NOT NULL
+        """),
+            {"labs": list(labs), "ttl": timedelta(seconds=TIMING.offline_seconds)},
+        )
+        for row in rows:
+            profiles = self.pools.setdefault(row.lab_id, {})
+            if row.profile_id not in profiles:
+                profiles[row.profile_id] = _Pool(HardwareProfile.model_validate(row.document_jsonb))
+            pool = profiles[row.profile_id]
+            pool.registered += 1
+            if row.health:
+                health = api.Heartbeat.model_validate(row.health)
+                if health.profile == VersionRef(
+                    id=row.profile_id, version=row.version_number, sha256=row.sha256
+                ):
+                    channels = available_channels(pool.hardware, health)
+                    if channels:
+                        pool.ready.append(channels)
+
+    def counts(self, lab: UUID, requirements: HardwareRequirements) -> tuple[int, int]:
+        compatible = available = 0
+        for pool in self.pools.get(lab, {}).values():
+            try:
+                bindings = check_hardware(pool.hardware, requirements)
+            except HardwareError:
+                continue
+            compatible += pool.registered
+            available += sum(
+                all(b.channel in channels.get(b.instrument, ()) for b in bindings)
+                for channels in pool.ready
+            )
+        return compatible, available
 
 
 class Runner:
@@ -216,7 +287,7 @@ class Runner:
             raise ApiProblem(409, "bench_not_ready")
         heartbeat = api.Heartbeat.model_validate(self.bench["heartbeat"])
         candidate = select_attempt(
-            self.db, self.bench["lab_id"], self.profile, heartbeat, body, enforce_order=True
+            self.db, self.bench["lab_id"], self.profile, heartbeat, body, virtual_queue=True
         )
         assignment = None
         if candidate:

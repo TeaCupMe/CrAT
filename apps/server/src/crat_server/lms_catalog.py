@@ -11,11 +11,29 @@ from sqlalchemy import Connection, text
 
 from crat_contracts import moodle as m
 from crat_contracts.attempts import VersionRef
+from crat_contracts.hardware import HardwareRequirements
 
 from .attempts import record_binding, record_firmware_access
 from .content import Content
 from .database import database
 from .rest import ApiProblem
+from .runner_store import Capacity
+
+
+def require_linked_teacher(db: Connection, staff: UUID, lab: UUID) -> None:
+    """Catalog exposure is lab-wide. Assignment capabilities stay with the Moodle plugin."""
+    if not db.scalar(
+        text("""
+        SELECT 1 FROM lab_members m
+        JOIN lms_teacher_links t ON t.staff_id=m.staff_id
+        JOIN lms_keys k ON k.instance_id=t.instance_id
+        WHERE m.lab_id=:lab AND m.staff_id=:staff AND 'teacher'=ANY(m.roles)
+          AND (CAST(:instance AS text) IS NULL OR CAST(t.instance_id AS text)=:instance)
+        ORDER BY t.instance_id LIMIT 1 FOR SHARE OF m,t,k
+    """),
+        {"lab": lab, "staff": staff, "instance": os.getenv("CRAT_MOODLE_INSTANCE")},
+    ):
+        raise ApiProblem(403, "forbidden")
 
 
 def publish_check(
@@ -33,10 +51,11 @@ def publish_check(
     allowed = {c["id"] for c in rubric["criteria"]}
     if not name.strip() or not allowed.issuperset(public_criteria):
         raise ValueError("Invalid check name or unknown public criterion")
-    db.execute(
+    inserted = db.scalar(
         text("""
         INSERT INTO lms_checks(check_version_id,lab_id,name,report_mode,public_criteria)
         VALUES(:id,:lab,:name,:mode,:criteria)
+        ON CONFLICT (check_version_id) DO NOTHING RETURNING check_version_id
     """),
         {
             "id": check.id,
@@ -46,6 +65,20 @@ def publish_check(
             "criteria": list(public_criteria),
         },
     )
+    if inserted is None and not db.scalar(
+        text("""
+        SELECT 1 FROM lms_checks WHERE check_version_id=:id AND lab_id=:lab AND name=:name
+        AND report_mode=:mode AND public_criteria=CAST(:criteria AS text[])
+    """),
+        {
+            "id": check.id,
+            "lab": lab_id,
+            "name": name,
+            "mode": "educational" if public_criteria else "minimal",
+            "criteria": list(public_criteria),
+        },
+    ):
+        raise ApiProblem(409, "conflict")
 
 
 def issue_code(db: Connection, instance: UUID, staff_id: UUID) -> str:
@@ -112,10 +145,11 @@ def catalog(db: Connection, instance: UUID, access: m.CourseAccess) -> m.CheckCa
     if staff is None:
         raise ApiProblem(403, "forbidden")
     record_firmware_access(db, instance, staff, access, allowed=True)
-    rows = db.execute(
-        text("""
+    rows = (
+        db.execute(
+            text("""
         SELECT c.lab_id,l.name AS laboratory,c.name,p.item_id,p.id,p.version_number,p.sha256,
-               r.document_jsonb->'target'->>'platform' AS target
+               r.document_jsonb AS requirements
         FROM lms_checks c JOIN laboratories l ON l.id=c.lab_id
         JOIN lab_members m ON m.lab_id=c.lab_id
         JOIN published_versions p ON p.id=c.check_version_id
@@ -123,11 +157,17 @@ def catalog(db: Connection, instance: UUID, access: m.CourseAccess) -> m.CheckCa
         WHERE m.staff_id=:staff AND 'teacher'=ANY(m.roles)
         ORDER BY c.lab_id,c.name,p.item_id,p.version_number DESC FOR SHARE OF m,c
     """),
-        {"staff": staff},
-    ).mappings()
-    return m.CheckCatalog(
-        schema_version="1.0",
-        items=tuple(
+            {"staff": staff},
+        )
+        .mappings()
+        .all()
+    )
+    capacity = Capacity(db, {row["lab_id"] for row in rows})
+    items: list[m.CheckOption] = []
+    for row in rows:
+        requirements = HardwareRequirements.model_validate(row["requirements"])
+        compatible, available = capacity.counts(row["lab_id"], requirements)
+        items.append(
             m.CheckOption(
                 laboratory_id=row["lab_id"],
                 laboratory=row["laboratory"],
@@ -136,13 +176,12 @@ def catalog(db: Connection, instance: UUID, access: m.CourseAccess) -> m.CheckCa
                 version=VersionRef(
                     id=row["id"], version=row["version_number"], sha256=row["sha256"]
                 ),
-                target=row["target"],
-                compatible=0,
-                available=0,
+                target=requirements.target.platform,
+                compatible=compatible,
+                available=available,
             )
-            for row in rows
-        ),
-    )
+        )
+    return m.CheckCatalog(schema_version="1.0", items=tuple(items))
 
 
 def bind(db: Connection, instance: UUID, request: m.BindingRequest) -> m.AssignmentBinding:

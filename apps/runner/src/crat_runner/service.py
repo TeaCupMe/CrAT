@@ -95,7 +95,9 @@ def serve(directory: Path, ca_file: str | None, once: bool) -> int:
         # A second process must not mark an executing run as interrupted.
         with closing(sqlite3.connect(directory / "owner.sqlite", timeout=0)) as lock:
             lock.execute("BEGIN EXCLUSIVE")
-            with closing(sqlite3.connect(directory / "controller.sqlite")) as db:
+            with closing(
+                sqlite3.connect(directory / "controller.sqlite", check_same_thread=False)
+            ) as db:
                 return _loop(Controller(db, identity.credentials, remote), once)
     except (OSError, ValueError, sqlite3.Error):
         print("Проверьте параметры, доступ и каталог состояния раннера", file=sys.stderr)
