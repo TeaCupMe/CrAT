@@ -62,7 +62,7 @@ def health(auth: api.RunnerCredentials, profile: HardwareProfile) -> api.Heartbe
     )
 
 
-class Controller:
+class LocalTransfer:
     """Single owner of a check_same_thread=False journal. All access is serialized."""
 
     def __init__(
@@ -107,6 +107,8 @@ class Controller:
         )
         return self.finish(self.remote.fail(self.auth, lease.run_id, failure))
 
+
+class Controller(LocalTransfer):
     def _diagnose(self, auth: api.RunnerCredentials) -> tuple[HardwareProfile, api.Heartbeat]:
         try:
             profile = parse_document(self.remote.profile(auth).decode(), HardwareProfile)
@@ -185,9 +187,9 @@ class Controller:
         return active.upload(bundle, state.run.status == RunStatus.EXECUTING)
 
 
-class _Active:
+class ActiveTransfer:
     def __init__(
-        self, owner: Controller, reservation: Reservation, ready: api.Heartbeat, sequence: int
+        self, owner: LocalTransfer, reservation: Reservation, ready: api.Heartbeat, sequence: int
     ):
         self.owner = owner
         self.remote = owner.remote
@@ -235,6 +237,25 @@ class _Active:
         )
         self.remote.progress(self.auth, self.job.run.id, update)
 
+    def upload(self, bundle: Bundle, advance: bool) -> str:
+        self.maintain()
+        if advance:
+            self.progress("UPLOADING")
+        self.maintain()
+        lease = self.job.lease
+        missing = self.remote.manifest(self.auth, lease, bundle.manifest)
+        for (key, index), (start, end) in missing.items():
+            self.maintain()
+            self.remote.part(self.auth, lease, key, index, bundle.objects[key][start:end])
+        self.maintain()
+        receipt = self.remote.complete(self.auth, lease, sha256(bundle.manifest).hexdigest())
+        state = self.remote.snapshot(self.auth, lease.run_id)
+        if state.receipt != receipt:
+            raise ClaimError("Inconsistent terminal receipt")
+        return self.owner.finish(state)
+
+
+class _Active(ActiveTransfer):
     def execute(self, profile: HardwareProfile) -> str:
         self.maintain()
         self.progress("PREPARING")
@@ -308,20 +329,3 @@ class _Active:
             if not task.done():
                 local.cancel()
                 await asyncio.gather(task, return_exceptions=True)
-
-    def upload(self, bundle: Bundle, advance: bool) -> str:
-        self.maintain()
-        if advance:
-            self.progress("UPLOADING")
-        self.maintain()
-        lease = self.job.lease
-        missing = self.remote.manifest(self.auth, lease, bundle.manifest)
-        for (key, index), (start, end) in missing.items():
-            self.maintain()
-            self.remote.part(self.auth, lease, key, index, bundle.objects[key][start:end])
-        self.maintain()
-        receipt = self.remote.complete(self.auth, lease, sha256(bundle.manifest).hexdigest())
-        state = self.remote.snapshot(self.auth, lease.run_id)
-        if state.receipt != receipt:
-            raise ClaimError("Inconsistent terminal receipt")
-        return self.owner.finish(state)
