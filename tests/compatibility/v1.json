@@ -316,6 +316,7 @@
   "operation/logoutStaff": "9fde0732cf20df12c2c697e5baade4bd48e4a170a5a6771ecdb27a7ed93e61de",
   "operation/previewRecalculation": "4f152c8aa6a5bfac357c510cc720faee98af6a406ed20fb31c8e16820475d637",
   "operation/publishDraft": "7b0cee6f5f42c745ad6d5feeaea6f13cb5d90a1b9b74f56bf8268f97648af9e7",
+  "operation/publishMoodleCheck": "dce942cc339d1d51aad57fcb206183eb63c4f2e2d4872a7deb97999565d6ce07",
   "operation/putBlock": "dd4dda192b5f0291cf8804a811b79f7ba4a884ad394321f667d632873168041c",
   "operation/putManifest": "11551e35ef313b2847817da7454b98de83d991c2c03387c794bcc08809dadf3c",
   "operation/registerRunner": "316ebd53cb3911c783ce6d77349df615417a58218e1794b8696dcc4194937069",

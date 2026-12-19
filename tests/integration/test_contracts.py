@@ -210,7 +210,14 @@ def test_staff_routes() -> None:
         if "/staff/" in path
         for op in methods.values()
     }
-    assert len(ops) == 38
+    assert len(ops) == 39
+    publish = paths["/api/v1/staff/versions/{id}/moodle"]["post"]
+    assert publish["operationId"] == "publishMoodleCheck"
+    assert publish["security"] == [{"staff": [], "csrf": []}]
+    assert publish["x-idempotency"] == "staff-key"
+    assert "requestBody" not in publish
+    published = publish["responses"]["200"]["content"]["application/json"]["schema"]
+    assert published["$ref"].endswith("/PublishedContent")
     assert ops["issueTeacherCode"]["x-idempotency"] == "single-use"
     assert "application/octet-stream" in ops["downloadFirmware"]["responses"]["200"]["content"]
     assert ops["getSession"]["security"] == [{}, {"staff": []}]
