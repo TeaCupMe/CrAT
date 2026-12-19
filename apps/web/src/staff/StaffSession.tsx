@@ -117,7 +117,7 @@ export function StaffSession() {
           <p role="status">Проверяем сеанс…</p>
         ) : assignments ? (
           <Suspense fallback={<p role="status">Загружаем задания…</p>}>
-            <Assignments key={assignments.id} api={api} lab={assignments} exit={() => void load()}
+            <Assignments key={assignments.id} actor={view.user!.id} api={api} lab={assignments} exit={() => void load()}
               openJournal={(id) => {
                 setBinding(id);
                 setJournal(assignments.id);

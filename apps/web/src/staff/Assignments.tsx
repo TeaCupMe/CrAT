@@ -4,6 +4,8 @@ import {
   type Card, type Policy, type Settings,
 } from "./reportPolicies";
 import { Icon, type ScreenProps } from "./ui";
+import { restore } from "./recalculation";
+import GradePreview from "./GradePreview";
 import "./assignments.css";
 
 const formatTime = new Intl.DateTimeFormat("ru", {
@@ -32,7 +34,7 @@ function Summary({ settings }: { settings: Settings }) {
 }
 
 type Reader = ReturnType<typeof policyClient>;
-type PanelProps = ScreenProps & { exit: () => void; openJournal: (id: string) => void };
+type PanelProps = ScreenProps & { actor: string; exit: () => void; openJournal: (id: string) => void };
 
 function PolicyEditor({ client, card, onCurrent, onDenied, onLocked, openJournal }: {
   client: Reader; card: Card; onCurrent: (card: Card) => void;
@@ -208,14 +210,16 @@ function PolicyEditor({ client, card, onCurrent, onDenied, onLocked, openJournal
   );
 }
 
-export default function Assignments({ api, lab, exit, openJournal }: PanelProps) {
+export default function Assignments({ api, lab, actor, exit, openJournal }: PanelProps) {
   const [client] = useState(() => policyClient(api, lab));
   const [cards, setCards] = useState<Card[]>();
   const [selected, choose] = useState("");
+  const [grading, grade] = useState(false);
   const [locked, lock] = useState(false);
   const [error, fail] = useState("");
   const [reload, refresh] = useState(0);
   function clear(reason: string) {
+    grade(false);
     setCards(undefined);
     choose("");
     fail(reason);
@@ -226,7 +230,8 @@ export default function Assignments({ api, lab, exit, openJournal }: PanelProps)
     client.list(signal).then((items) => {
       if (!controller.signal.aborted) {
         setCards(items);
-        choose(items[0]?.id ?? "");
+        const previous = items.find((card) => restore({ actor, lab, card }));
+        choose(previous?.id ?? items[0]?.id ?? "");
       }
     }).catch((error) => {
       if (!controller.signal.aborted) clear(policyError(error));
@@ -276,7 +281,7 @@ export default function Assignments({ api, lab, exit, openJournal }: PanelProps)
         : <div className="policy-layout">
           <nav aria-label="Задания с подтверждённым доступом" className="card box">
             {cards.map((item) => (
-              <button disabled={locked} key={item.id} aria-pressed={selected === item.id} onClick={() => choose(item.id)}>
+              <button disabled={locked} key={item.id} aria-pressed={selected === item.id} onClick={() => { grade(false); choose(item.id); }}>
                 <b>{item.name}</b>
                 <small>{item.course} · v{item.check.version}</small>
                 <small>{modes[item.report_mode]}</small>
@@ -284,10 +289,24 @@ export default function Assignments({ api, lab, exit, openJournal }: PanelProps)
             ))}
           </nav>
           <article className="card box">
-            <PolicyEditor key={card.id} card={card} client={client} openJournal={openJournal}
-              onLocked={lock} onDenied={() => clear(help)}
-              onCurrent={(next) => setCards((current) => current?.map((item) => item.id === next.id ? next : item))}
-            />
+            {grading ? (
+              <GradePreview api={api} key={card.id} scope={{ actor, lab, card }}
+                onLocked={lock} onDenied={() => clear(help)} openJournal={() => openJournal(card.id)}
+                close={() => grade(false)} />
+            ) : (
+              <>
+                {lab.permissions.includes("read_attempts") && (
+                  <button className="grade-link" disabled={locked} onClick={() => grade(true)}>
+                    <Icon name="chart" />
+                    {restore({ actor, lab, card }) ? "Продолжить перерасчёт" : "Перерасчёт оценок"}
+                  </button>
+                )}
+                <PolicyEditor key={card.id} card={card} client={client} openJournal={openJournal}
+                  onLocked={lock} onDenied={() => clear(help)}
+                  onCurrent={(next) => setCards((current) => current?.map((item) => item.id === next.id ? next : item))}
+                />
+              </>
+            )}
           </article>
         </div>}
     </section>
